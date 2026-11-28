@@ -365,7 +365,7 @@ WantedBy=multi-user.target
 EOF
 
 # Apps modulares (.japp en volumen de datos, 0 bytes en NAND): pre-crear usuarios dedicados sin privilegios
-for app_spec in "airdcpp:AirDC++ Web Client" "rustdesk:RustDesk Server"; do
+for app_spec in "airdcpp:AirDC++ Web Client" "rustdesk:RustDesk Server" "transmission:Transmission BitTorrent"; do
     APP_USER="${app_spec%%:*}"
     APP_DESC="${app_spec#*:}"
     if ! grep -q "^${APP_USER}:" "$ROOTFS/etc/passwd"; then

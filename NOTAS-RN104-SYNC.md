@@ -31,11 +31,29 @@ Durante el port de JecoNAS 1.6.3 a `x86-64` (`amd64`), se han adoptado convencio
 ## 4. Actualizador Online desde GitHub Releases (v1.7.0)
 - **Versión subida a `1.7.0` (MINOR)** en `config.env`, `panel/web/index.html` y `panel/web/changelog.json` (`platforms: ["rn104", "amd64"]`).
 - **Nuevo módulo compartido `panel/fw_online.go`** + rutas `/api/firmware/online`, `/api/firmware/online/check`, `/api/firmware/online/download` (soporta `armhf` -> `.img` y `amd64` -> `.jup` con verificación contra `SHA256SUMS.txt`).
-- **Para `x86-64`**: tras re-compilar `jeconas-panel-amd64` con `-X main.Version=1.7.0` y actualizar `config-amd64.env`, ya funcionará la comprobación y descarga directa de `.jup` desde GitHub Releases.
-- **Para `Github`**: cuando el usuario indique subir la v1.7.0, recordar añadir también `CHANGELOG.md` actualizado y los artefactos `1.7.0` + `SHA256SUMS.txt`.
+- **Completado en `x86-64` (1.7.0+amd64)**:
+  - Corregido en `panel/fw_online.go` el staging PC para descargar y validar `.jup` sin depender de `.pc-up-staging` inexistente (`verifyPCUpdateArchive(tmpPath, "")`) y adaptados los textos PC en `index.html` / `app.js`.
+  - Recompilado también `jeconas-panel-arm` (`v1.7.0`) y pasados los 20 tests Go con `-race` + `go vet`. *(Nota para RN104: `panel/fw_online.go` ahora solo corrigió la rama `platformName() != "rn104"`; `jeconas-panel-arm` ya quedó recompilado con ello).*
+  - Archivados `JecoNAS-1.6.3-amd64.iso` y `JecoNAS-1.6.3-amd64.jup` en `firmware/historico/`.
+  - Generados y verificados:
+    - `firmware/JecoNAS-1.7.0-amd64.iso` (`962M`, BIOS+UEFI, SHA-256: `d59090754840a392b762d849b6b932c2fd9778db32c343c3d4f1f02c62f9911c`)
+    - `firmware/JecoNAS-1.7.0-amd64.jup` (`7.4M`, SHA-256: `32892ed491a89be28c9428cc6d75c8daa8361e7ed451a9cfd5d14a179c2f4a18`)
+- **Para `Github`**: siguiendo la separación por conversaciones, no se ha hecho `git commit` / `git push` ni Release `v1.7.0` desde aquí. Todos los artefactos `1.7.0` (`-arm.img`, `-amd64.iso`, `-amd64.jup`), `CHANGELOG.md` y el fix de `fw_online.go` están listos para que la conversación de `Github` haga commit/push y publique la Release `v1.7.0` con `SHA256SUMS.txt`.
 
 ## 5. Ramas en GitHub (`main`, `rn104`, `amd64`)
 - `main`: rama principal compartida con las mejoras comunes y el código unificado.
 - `rn104`: rama específica del firmware ReadyNAS RN104 (`armhf`).
 - `amd64`: rama específica para PC/servidor `x86-64` (`.iso` y `.jup`).
-- En `/home/phenom/jeconas-1.0.0/` mantener `main` checked out para no pisar el trabajo de la conversación paralela, actualizando y haciendo push a `rn104` / `amd64` según corresponda.
+- Desarrollo centralizado (core + RN104 + x86-64 + GitHub) en una única conversación, manteniendo `apps/` en la conversación dedicada a `.japp`.
+
+## 6. Release unificada `v1.8.0` (`1.8.0+armhf` y `1.8.0+amd64`)
+- **Contenido:** Actualizador online GitHub Releases *fail-closed* (`SHA256SUMS.txt` obligatorio cuando está publicado, bloqueo anti-SSRF/HTTP en descargas `.deb`/`.japp`), app modular **Transmission 4.1.4** (`armhf` sin NEON + `amd64`) con `User=transmission`, `ProtectSystem=strict` y `chattr +C` Btrfs, y auditoría profunda (`21/21` tests Go `-race` PASS + prueba en vivo en `JecoNAS-775`).
+- **SHA-256 finales verificados (`v1.8.0`):**
+  - `JecoNAS-1.8.0-arm.img` (`93,077,504` B): `a91818f08486fbc5bff1e961daba65787d7c3c925f8bd6d356b271e001b4de7a`
+  - `JecoNAS-1.8.0-amd64.iso` (`1,008,730,112` B): `6938cc8103d6aa331ca53d653eb83607a2db13bfc97d574da697a2cdad19dd2e`
+  - `JecoNAS-1.8.0-amd64.jup` (`7,694,988` B): `08775d80d977327a64362111543f2e7b7ab1a8d6909d48213cbc5a7572dea479`
+  - `JecoBackUpDrive-Setup.exe` (`8,575,488` B): `553c63d3023aa610da4f5c037230226214ec8d6dca9e7516be583fe5a2f8d679`
+  - `airdcpp-2.14.0-armhf.japp` (`14,620,430` B): `d8729ac6be3aa7ee0b3137359e7bd45f7f3e2bf3ab4cbf67cdded791c6ecc370`
+  - `rustdesk-server-1.1.16-armhf.japp` (`5,060,396` B): `add19c56663e4c03bca72bab2e7a957289df6c0aec1dea3a84114da73f0dec2e`
+  - `transmission-4.1.4-armhf.japp` (`1,860,162` B): `141d81d70ccf6e5bd68baeacc01b75a309b5c526dae597f389cdf055cd190881`
+  - `transmission-4.1.4-amd64.japp` (`2,454,952` B): `cd413c3dfc9ff344974c4932a956972ccd1ee269442b767ab9df7ab755ed1d76`

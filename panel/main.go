@@ -249,6 +249,9 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/apps/airdcpp", api(getAirDCPP))
 	m.HandleFunc("POST /api/apps/airdcpp", api(postAirDCPP))
 	m.HandleFunc("POST /api/apps/airdcpp/action", api(postAirDCPPAction))
+	m.HandleFunc("GET /api/apps/transmission", api(getTransmission))
+	m.HandleFunc("POST /api/apps/transmission", api(postTransmission))
+	m.HandleFunc("POST /api/apps/transmission/action", api(postTransmissionAction))
 	// JECOBACKUP DRIVE
 	m.HandleFunc("GET /api/apps/drive", api(getDriveAdmin))
 	m.HandleFunc("POST /api/apps/drive/toggle", api(postDriveToggle))

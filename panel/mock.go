@@ -120,6 +120,7 @@ var mockSvcList = []SystemdUnit{
 	{Name: "rustdesk-hbbs", LoadState: "loaded", ActiveState: "inactive", SubState: "dead", Description: "JecoNAS RustDesk ID Server", Enabled: false},
 	{Name: "rustdesk-hbbr", LoadState: "loaded", ActiveState: "inactive", SubState: "dead", Description: "JecoNAS RustDesk Relay Server", Enabled: false},
 	{Name: "airdcppd", LoadState: "loaded", ActiveState: "inactive", SubState: "dead", Description: "AirDC++ Web Client 2.14.0 (P2P)", Enabled: false},
+	{Name: "transmission-daemon", LoadState: "loaded", ActiveState: "inactive", SubState: "dead", Description: "Transmission 4.1.4 (BitTorrent)", Enabled: false},
 }
 
 func mockInit() {

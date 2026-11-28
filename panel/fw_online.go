@@ -231,6 +231,11 @@ func fetchGitHubLatestRelease(apiURL string, allowAnyHost bool) (*OnlineFWReleas
 		notes = notes[:4000] + "\n..."
 	}
 
+	htmlURL := strings.TrimSpace(gh.HTMLURL)
+	if !isAllowedGitHubDownloadURL(htmlURL) {
+		htmlURL = "https://github.com/" + githubRepoSlug + "/releases"
+	}
+
 	rel := &OnlineFWRelease{
 		CheckedAt:     time.Now().Format("2006-01-02 15:04:05"),
 		Repo:          githubRepoSlug,
@@ -239,7 +244,7 @@ func fetchGitHubLatestRelease(apiURL string, allowAnyHost bool) (*OnlineFWReleas
 		Tag:           gh.TagName,
 		Title:         gh.Name,
 		PublishedAt:   gh.PublishedAt,
-		ReleaseURL:    gh.HTMLURL,
+		ReleaseURL:    htmlURL,
 		Notes:         notes,
 		UpdateAvail:   compareSemVer(latestVer, Version) > 0,
 		AssetName:     assetName,
@@ -281,32 +286,36 @@ func postFWOnlineCheck(r *http.Request) (any, error) {
 	return H{"ok": true, "release": rel}, nil
 }
 
-func downloadGitHubSHA256(shaURL, assetName string, allowAnyHost bool) string {
+func downloadGitHubSHA256(shaURL, assetName string, allowAnyHost bool) (string, error) {
 	if shaURL == "" {
-		return ""
+		return "", nil
 	}
 	if !allowAnyHost && !isAllowedGitHubDownloadURL(shaURL) {
-		return ""
+		return "", bad("URL de SHA256SUMS.txt no autorizada")
 	}
 	cli := newGitHubHTTPClient(15*time.Second, allowAnyHost)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, shaURL, nil)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("error preparando descarga de SHA256SUMS.txt: %w", err)
 	}
 	req.Header.Set("User-Agent", "JecoNAS/"+Version)
 	resp, err := cli.Do(req)
-	if err != nil || resp.StatusCode != 200 {
-		if resp != nil {
-			resp.Body.Close()
-		}
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("error descargando SHA256SUMS.txt: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", bad("SHA256SUMS.txt devolvió HTTP %d", resp.StatusCode)
+	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("error leyendo SHA256SUMS.txt: %w", err)
 	}
-	return parseSHA256Sums(string(b), assetName)
+	h := parseSHA256Sums(string(b), assetName)
+	if h == "" {
+		return "", bad("SHA256SUMS.txt no contiene firma para %s", assetName)
+	}
+	return h, nil
 }
 
 func postFWOnlineDownload(r *http.Request) (any, error) {
@@ -357,7 +366,10 @@ func postFWOnlineDownload(r *http.Request) (any, error) {
 		}
 	}()
 
-	expSHA := downloadGitHubSHA256(rel.sha256URL, rel.AssetName, false)
+	expSHA, shaErr := downloadGitHubSHA256(rel.sha256URL, rel.AssetName, false)
+	if shaErr != nil {
+		return nil, shaErr
+	}
 
 	cli := newGitHubHTTPClient(10*time.Minute, false)
 	httpReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rel.assetURL, nil)
@@ -432,9 +444,7 @@ func postFWOnlineDownload(r *http.Request) (any, error) {
 	setTaskProgress(taskOp, 88, "Validando imagen de firmware...")
 	var staged *FWStagedInfo
 	if platformName() != "rn104" {
-		extractDir := filepath.Join(dataDir, ".pc-up-staging")
-		_ = os.RemoveAll(extractDir)
-		man, files, verr := verifyPCUpdateArchive(tmpPath, extractDir)
+		man, files, verr := verifyPCUpdateArchive(tmpPath, "")
 		if verr != nil {
 			os.Remove(tmpPath)
 			return nil, verr

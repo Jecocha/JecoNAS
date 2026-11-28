@@ -260,7 +260,7 @@ BANEOF
 systemctl enable jeconas-panel.service jeconas-router.service jeconas-mount-btrfs.service jeconas-issue.service
 
 echo "=== [JecoNAS \${JN_VERSION}] Usuarios, SSH y servicios opcionales ==="
-for app_spec in "airdcpp:AirDC++ Web Client" "rustdesk:RustDesk Server"; do
+for app_spec in "airdcpp:AirDC++ Web Client" "rustdesk:RustDesk Server" "transmission:Transmission BitTorrent"; do
     APP_USER="\${app_spec%%:*}"
     APP_DESC="\${app_spec#*:}"
     if ! id "\$APP_USER" >/dev/null 2>&1; then
@@ -395,7 +395,7 @@ chmod 755 "$PAYLOAD_AMD64/install-jeconas-target.sh"
 
 echo "[amd64-payload] Generando preseeds..."
 cat > "$PAYLOAD_AMD64/preseed-common.cfg" <<'EOF'
-# JecoNAS 1.6.3 - Preseed comun (Debian 13 trixie amd64)
+# JecoNAS - Preseed comun (Debian 13 trixie amd64)
 d-i debian-installer/language string es
 d-i debian-installer/country string ES
 d-i debian-installer/locale string es_ES.UTF-8

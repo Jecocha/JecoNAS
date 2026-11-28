@@ -49,6 +49,7 @@ var keyServices = []string{
 	"rustdesk-hbbs",
 	"rustdesk-hbbr",
 	"airdcppd",
+	"transmission-daemon",
 }
 
 func getServices(r *http.Request) (any, error) {
@@ -1118,15 +1119,17 @@ func postSystemReset(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("error escribiendo %s: %w", flagFile, err)
 	}
 	if req.Mode == "os_reinstall" {
-		for _, jf := range []string{"auth.json", "bridge.json", "router.json", "router.nft", "apps-installed.json", "rustdesk.json", "airdcpp.json", "pppoe.json", "bond.json"} {
+		for _, jf := range []string{"auth.json", "bridge.json", "router.json", "router.nft", "apps-installed.json", "rustdesk.json", "airdcpp.json", "transmission.json", "pppoe.json", "bond.json"} {
 			_ = os.Remove(filepath.Join(dataDir, jf))
 		}
 		for _, sf := range []string{
 			"/etc/systemd/system/airdcppd.service",
+			"/etc/systemd/system/transmission-daemon.service",
 			"/etc/systemd/system/rustdesk-hbbs.service",
 			"/etc/systemd/system/rustdesk-hbbr.service",
 			"/etc/systemd/system/multi-user.target.wants/jeconas-pppoe.service",
 			"/etc/systemd/system/multi-user.target.wants/airdcppd.service",
+			"/etc/systemd/system/multi-user.target.wants/transmission-daemon.service",
 			"/etc/systemd/system/multi-user.target.wants/rustdesk-hbbs.service",
 			"/etc/systemd/system/multi-user.target.wants/rustdesk-hbbr.service",
 			"/etc/systemd/network/05-bond0.netdev",
@@ -1166,7 +1169,7 @@ func postSystemReset(r *http.Request) (any, error) {
 	logCmd("Restablecimiento programado: " + req.Mode + " (" + flagFile + ")")
 
 	go func() {
-		for _, svc := range []string{"rustdesk-hbbs", "rustdesk-hbbr", "airdcppd", "smbd", "nmbd", "nfs-server", "vsftpd", "rsync"} {
+		for _, svc := range []string{"rustdesk-hbbs", "rustdesk-hbbr", "airdcppd", "transmission-daemon", "smbd", "nmbd", "nfs-server", "vsftpd", "rsync"} {
 			_, _ = run("systemctl", "stop", svc)
 		}
 		_, _ = run("sync")

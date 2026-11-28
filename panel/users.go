@@ -254,7 +254,7 @@ func postUserDelete(r *http.Request) (any, error) {
 	if !reUsername.MatchString(req.Username) {
 		return nil, bad("Nombre de usuario inválido")
 	}
-	if req.Username == "root" || req.Username == "admin" || req.Username == "nobody" || req.Username == "airdcpp" || req.Username == "nut" {
+	if req.Username == "root" || req.Username == "admin" || req.Username == "nobody" || req.Username == "airdcpp" || req.Username == "transmission" || req.Username == "nut" {
 		return nil, bad("No se puede eliminar un usuario protegido del sistema")
 	}
 
@@ -328,7 +328,7 @@ type GroupInfo struct {
 
 var protectedGroups = map[string]bool{
 	"root": true, "admin": true, "users": true, "sudo": true,
-	"airdcpp": true, "nut": true, "nogroup": true, "input": true,
+	"airdcpp": true, "transmission": true, "nut": true, "nogroup": true, "input": true,
 	"shadow": true, "adm": true,
 }
 

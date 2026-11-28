@@ -49,6 +49,12 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
   if (airNot) airNot.innerHTML = '<b>AirDC++ no está instalado.</b> Pulsa <b>Instalar Online</b> en el Gestor de Paquetes arriba o sube <code>airdcpp-2.14.0-amd64.japp</code>. Tu configuración previa se mantiene intacta.';
   const airInfo = document.getElementById('air-info-txt');
   if (airInfo && airInfo.innerText.includes('Armada 370')) airInfo.innerText = 'Binario oficial amd64 2.14.0 verificado por SHA256.';
+  const trNot = document.getElementById('tr-not-installed');
+  if (trNot) trNot.innerHTML = '<b>Transmission no está instalado.</b> Pulsa <b>Instalar Online</b> en el Gestor de Paquetes arriba o sube <code>transmission-4.1.4-amd64.japp</code>. Tu configuración previa se mantiene intacta.';
+  const trInfo = document.getElementById('tr-info-txt');
+  if (trInfo && trInfo.innerText.includes('Armada 370')) trInfo.innerText = 'Paquete oficial Debian 13 amd64 (Transmission 4.1.4) verificado por SHA256.';
+  const trMemEl = document.getElementById('tr-mem');
+  if (trMemEl) trMemEl.max = '4096';
   const rdInfo = document.getElementById('rd-info-txt');
   if (rdInfo && !rdRunning && rdInfo.innerText.includes('ARMv7')) rdInfo.innerText = 'RustDesk Server 1.1.16 x86-64 (hbbs + hbbr) — pendiente de instalar desde el Gestor de Paquetes.';
   const rtcLbl = document.getElementById('rtc-manual-lbl');
@@ -58,6 +64,8 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
   const upsUsb = document.getElementById('ups-usb-opt');
   if (upsUsb) upsUsb.innerText = 'Local USB (conectado al servidor)';
 
+  const fwOnSub = document.getElementById('fw-online-sub');
+  if (fwOnSub) fwOnSub.innerText = 'Comprueba la última Release pública oficial y descarga el paquete .jup con verificación SHA-256 + manifest.json + ELF64';
   const fwTitle = document.getElementById('fw-card-title');
   if (fwTitle) fwTitle.innerText = 'ACTUALIZACIÓN OFFLINE DE JECONAS (.JUP)';
   const fwDropT = document.getElementById('fw-drop-title');
@@ -2790,7 +2798,7 @@ let airTLSPort = 0;
 let pendingAppsSubtab = '';
 
 function switchAppsSubtab(sub) {
-  if (!['pkg', 'rustdesk', 'airdcpp', 'drive', 'dlna'].includes(sub)) sub = 'pkg';
+  if (!['pkg', 'rustdesk', 'airdcpp', 'transmission', 'drive', 'dlna'].includes(sub)) sub = 'pkg';
   const targetBtn = document.getElementById('apps-subtab-' + sub);
   if (targetBtn && targetBtn.style.display === 'none') {
     pendingAppsSubtab = sub;
@@ -2799,7 +2807,7 @@ function switchAppsSubtab(sub) {
     pendingAppsSubtab = '';
   }
   activeAppsSubtab = sub;
-  ['pkg', 'rustdesk', 'airdcpp', 'drive', 'dlna'].forEach(s => {
+  ['pkg', 'rustdesk', 'airdcpp', 'transmission', 'drive', 'dlna'].forEach(s => {
     document.getElementById('apps-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('apps-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
@@ -2814,6 +2822,10 @@ async function loadApps() {
   try {
     const res = await req('/api/apps/airdcpp');
     renderAirDCPP(res.config, res.status, res.hasPassword);
+  } catch (e) { toast(e.message, 'err'); }
+  try {
+    const res = await req('/api/apps/transmission');
+    renderTransmission(res.config, res.status, res.hasPassword, res.maxMemMB);
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -3137,6 +3149,90 @@ async function saveAirDCPP(e) {
   } catch (err) { toast(err.message, 'err'); }
 }
 
+let trRunning = false;
+let trPort = 9091;
+
+function renderTransmission(c, st, hasPass, maxMem) {
+  if (maxMem && maxMem >= 64) {
+    const memInput = document.getElementById('tr-mem');
+    if (memInput) memInput.max = String(maxMem);
+  }
+  if (c) {
+    document.getElementById('tr-enabled').checked = !!c.enabled;
+    document.getElementById('tr-port').value = c.port || 9091;
+    document.getElementById('tr-peer-port').value = c.peerPort || 51413;
+    document.getElementById('tr-upnp').checked = c.upnp !== false;
+    document.getElementById('tr-mem').value = c.memMaxMB || (currentArch === 'amd64' ? 256 : 160);
+    document.getElementById('tr-user').value = c.user || 'admin';
+    const passEl = document.getElementById('tr-pass');
+    passEl.value = '';
+    passEl.placeholder = hasPass ? '•••••••• (guardada)' : 'Clave inicial obligatoria (mín. 8)';
+    document.getElementById('tr-cfgdir').value = c.configDir || '/data/transmission/config';
+    document.getElementById('tr-dldir').value = c.downloadDir || '/data/transmission/downloads';
+    document.getElementById('tr-incdir').value = c.incompleteDir || '';
+    document.getElementById('tr-watchdir').value = c.watchDir || '';
+    trPort = c.port || 9091;
+  }
+  if (st) {
+    trRunning = !!st.running;
+    const tban = document.getElementById('tr-not-installed');
+    if (tban) tban.style.display = st.installed ? 'none' : 'block';
+    const tag = document.getElementById('tr-status-tag');
+    tag.className = 'status-tag ' + (trRunning ? 'status-green' : '');
+    tag.innerText = trRunning ? `ACTIVO :${trPort}` + (st.memMB ? ` (${st.memMB} MB)` : '') : (st.installed ? 'DETENIDO' : 'NO INSTALADO');
+    const subBtn = document.getElementById('apps-subtab-transmission');
+    if (subBtn) subBtn.style.display = st.installed ? 'inline-flex' : 'none';
+    const uBtn = document.getElementById('btn-tr-uninstall');
+    if (uBtn) uBtn.style.display = st.installed ? 'inline-flex' : 'none';
+    if (!st.installed && activeAppsSubtab === 'transmission') switchAppsSubtab('pkg');
+    else if (st.installed && pendingAppsSubtab === 'transmission') { pendingAppsSubtab = ''; switchAppsSubtab('transmission'); }
+    setSubtabDot('dot-app-transmission', trRunning ? 'on' : '');
+
+    const btn = document.getElementById('btn-tr-toggle');
+    btn.disabled = !st.installed;
+    btn.className = 'wb-btn ' + (trRunning ? 'danger' : 'success');
+    btn.innerText = trRunning ? 'Detener Transmission' : 'Iniciar Transmission';
+    const openBtn = document.getElementById('btn-tr-open');
+    openBtn.style.display = trRunning ? 'inline-flex' : 'none';
+    openBtn.innerText = `↗ Abrir Transmission (HTTP :${trPort})`;
+  }
+}
+
+function openTransmissionUI() {
+  window.open(`http://${window.location.hostname}:${trPort}/transmission/web/`, '_blank', 'noopener');
+}
+
+async function toggleTransmission() {
+  const action = trRunning ? 'stop' : 'start';
+  try {
+    await req('/api/apps/transmission/action', { method: 'POST', body: JSON.stringify({ action }) });
+    toast(action === 'start' ? `Transmission iniciado en el puerto ${trPort}` : 'Transmission detenido', 'ok');
+    loadApps();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function saveTransmission(e) {
+  e.preventDefault();
+  const payload = {
+    enabled: document.getElementById('tr-enabled').checked,
+    port: parseInt(document.getElementById('tr-port').value) || 9091,
+    peerPort: parseInt(document.getElementById('tr-peer-port').value) || 51413,
+    upnp: document.getElementById('tr-upnp').checked,
+    memMaxMB: parseInt(document.getElementById('tr-mem').value) || (currentArch === 'amd64' ? 256 : 160),
+    user: document.getElementById('tr-user').value.trim() || 'admin',
+    password: document.getElementById('tr-pass').value,
+    configDir: document.getElementById('tr-cfgdir').value.trim(),
+    downloadDir: document.getElementById('tr-dldir').value.trim(),
+    incompleteDir: document.getElementById('tr-incdir').value.trim(),
+    watchDir: document.getElementById('tr-watchdir').value.trim(),
+  };
+  try {
+    await req('/api/apps/transmission', { method: 'POST', body: JSON.stringify(payload) });
+    toast(payload.enabled ? `Transmission guardado y activo en :${payload.port}` : 'Configuración de Transmission guardada (detenido)', 'ok');
+    loadApps();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
 async function toggleShareService(svc, enable) {
   try {
     await req('/api/shares/service', { method: 'POST', body: JSON.stringify({ service: svc, enable }) });
@@ -3422,10 +3518,14 @@ function renderFWOnline(rel) {
   const notesHtml = rel.notes
     ? `<pre class="log-console" style="max-height:110px; margin-top:6px; font-size:10px; white-space:pre-wrap; user-select:text;">${esc(rel.notes)}</pre>`
     : '';
+  const safeReleaseUrl = String(rel.releaseUrl || '').startsWith('https://') ? rel.releaseUrl : '';
+  const releaseLinkHtml = safeReleaseUrl
+    ? ` · <a href="${esc(safeReleaseUrl)}" target="_blank" rel="noopener" style="color:var(--accent-text);">Ver en GitHub ↗</a>`
+    : '';
   box.style.display = 'block';
   box.innerHTML = `
     <div class="kv-list">
-      <div class="kv-row"><span class="k">Última Release:</span><span class="v"><b>${esc(rel.title || rel.tag)}</b> (<code>${esc(rel.tag)}</code> · ${esc(pubDate)}) · <a href="${esc(rel.releaseUrl)}" target="_blank" rel="noopener" style="color:var(--accent-text);">Ver en GitHub ↗</a></span></div>
+      <div class="kv-row"><span class="k">Última Release:</span><span class="v"><b>${esc(rel.title || rel.tag)}</b> (<code>${esc(rel.tag)}</code> · ${esc(pubDate)})${releaseLinkHtml}</span></div>
       <div class="kv-row"><span class="k">Instalada / Última:</span><span class="v"><code>${esc(rel.currentVersion || '')}</code> → <code>${esc(rel.latestVersion || '')}</code> (comprobado ${esc(rel.checkedAt || '-')})</span></div>
       ${assetRow}
     </div>
@@ -3465,7 +3565,10 @@ async function downloadOnlineFirmware() {
     if (pct) pct.innerText = '100%';
     if (txt) txt.innerText = 'Descarga y validación completadas.';
     if (r && r.staged) renderStagedFW(r.staged);
-    toast(r && r.sha256Verified ? 'Firmware descargado y verificado (SHA-256 + MD5 OK)' : 'Firmware descargado y validado correctamente', 'ok');
+    const okMsg = currentPlatform === 'pc'
+      ? (r && r.sha256Verified ? 'Paquete .jup descargado y verificado (SHA-256 + ELF64 OK)' : 'Paquete .jup descargado y validado correctamente')
+      : (r && r.sha256Verified ? 'Firmware descargado y verificado (SHA-256 + MD5 OK)' : 'Firmware descargado y validado correctamente');
+    toast(okMsg, 'ok');
   } catch (e) {
     toast(e.message, 'err');
   } finally {
@@ -4498,6 +4601,8 @@ const TASK_LABELS = {
   '/api/apps/rustdesk/action': 'Control de RustDesk Server',
   '/api/apps/airdcpp': 'Guardar configuración AirDC++',
   '/api/apps/airdcpp/action': 'Control de AirDC++',
+  '/api/apps/transmission': 'Guardar configuración Transmission',
+  '/api/apps/transmission/action': 'Control de Transmission',
   '/api/apps/drive/toggle': 'Activar/Desactivar JecoBackUp Drive',
   '/api/apps/drive/folder/save': 'Guardar carpeta JecoBackUp Drive',
   '/api/apps/drive/folder/delete': 'Quitar carpeta JecoBackUp Drive',

@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/json"
 	"encoding/hex"
 	"net"
 	"net/http"
@@ -746,7 +748,7 @@ func TestAdminRedirectAndNetwork709Defaults(t *testing.T) {
 
 func TestChangelogEndpoint760(t *testing.T) {
 	origVer := Version
-	Version = "1.7.0"
+	Version = "1.8.0"
 	defer func() { Version = origVer }()
 
 	req := httptest.NewRequest("GET", "/api/changelog", nil)
@@ -755,7 +757,7 @@ func TestChangelogEndpoint760(t *testing.T) {
 		t.Fatalf("getChangelog failed: %v", err)
 	}
 	doc, ok := res.(map[string]any)
-	if !ok || doc["current"] != "1.7.0" {
+	if !ok || doc["current"] != "1.8.0" {
 		t.Fatalf("unexpected changelog root: %#v", res)
 	}
 	rels, ok := doc["releases"].([]any)
@@ -763,8 +765,8 @@ func TestChangelogEndpoint760(t *testing.T) {
 		t.Fatalf("expected >= 10 changelog releases, got %T len=%d", doc["releases"], len(rels))
 	}
 	first, _ := rels[0].(map[string]any)
-	if first["version"] != "1.7.0" || first["type"] != "minor" {
-		t.Fatalf("expected newest release 1.7.0 (minor), got %#v", first)
+	if first["version"] != "1.8.0" || first["type"] != "minor" {
+		t.Fatalf("expected newest release 1.8.0 (minor), got %#v", first)
 	}
 }
 
@@ -962,6 +964,22 @@ func TestParseSHA256Sums(t *testing.T) {
 	if parseSHA256Sums(txt, "other.img") != "" {
 		t.Fatalf("expected empty sha256 for unknown file")
 	}
+
+	// Fail-closed: si SHA256SUMS.txt no responde HTTP 200 o no incluye el asset, debe devolver error
+	srvMissing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("deadbeef  otro-archivo.img\n"))
+	}))
+	defer srvMissing.Close()
+	if _, err := downloadGitHubSHA256(srvMissing.URL, "JecoNAS-1.7.0-arm.img", true); err == nil {
+		t.Fatalf("expected fail-closed error when SHA256SUMS.txt omits target asset")
+	}
+	srvErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer srvErr.Close()
+	if _, err := downloadGitHubSHA256(srvErr.URL, "JecoNAS-1.7.0-arm.img", true); err == nil {
+		t.Fatalf("expected fail-closed error when SHA256SUMS.txt returns HTTP 503")
+	}
 }
 
 func TestOnlineFirmwareCheckMockServer(t *testing.T) {
@@ -993,5 +1011,136 @@ func TestOnlineFirmwareCheckMockServer(t *testing.T) {
 	}
 	if !rel.UpdateAvail || rel.LatestVersion != "1.7.0" || rel.AssetName != "JecoNAS-1.7.0-arm.img" || !rel.HasSHA256 {
 		t.Fatalf("unexpected online release result: %+v", rel)
+	}
+}
+
+func TestTransmissionSecurityConfigAndLifecycle(t *testing.T) {
+	origRoot, origMock, origDataDir := fsRoot, mock, dataDir
+	tmp := t.TempDir()
+	fsRoot = tmp
+	mock = true
+	dataDir = filepath.Join(tmp, "etc", "jeconas")
+	_ = os.MkdirAll(dataDir, 0o700)
+	defer func() { fsRoot, mock, dataDir = origRoot, origMock, origDataDir }()
+	mockInit()
+
+	// 1. Validación de contraseña salteada Transmission ({sha1(pass+salt)+salt)
+	h, err := hashTransmissionPassword("MySecretPass123")
+	if err != nil {
+		t.Fatalf("hashTransmissionPassword error: %v", err)
+	}
+	if len(h) != 49 || !strings.HasPrefix(h, "{") {
+		t.Fatalf("unexpected transmission password hash format: %q (len %d)", h, len(h))
+	}
+	salt := h[41:]
+	wantSum := sha1.Sum([]byte("MySecretPass123" + salt))
+	if h[1:41] != hex.EncodeToString(wantSum[:]) {
+		t.Fatalf("transmission password hash digest mismatch")
+	}
+
+	// 2. Validación de configuración: colisión de puertos, rutas prohibidas, clave corta
+	badPort := TransmissionConfig{Enabled: true, Port: 9091, PeerPort: 9091, ConfigDir: "/data/transmission/config", DownloadDir: "/data/transmission/downloads", User: "admin", MemMaxMB: 160}
+	if err := validateTransmissionConfig(&badPort, "MySecretPass123", true); err == nil {
+		t.Fatalf("must reject colliding web/peer ports")
+	}
+	badDir := TransmissionConfig{Enabled: true, Port: 9091, PeerPort: 51413, ConfigDir: "/etc/transmission", DownloadDir: "/data/transmission/downloads", User: "admin", MemMaxMB: 160}
+	if err := validateTransmissionConfig(&badDir, "MySecretPass123", true); err == nil {
+		t.Fatalf("must reject system directory /etc/transmission")
+	}
+	badPass := TransmissionConfig{Enabled: true, Port: 9091, PeerPort: 51413, ConfigDir: "/data/transmission/config", DownloadDir: "/data/transmission/downloads", User: "admin", MemMaxMB: 160}
+	if err := validateTransmissionConfig(&badPass, "short", true); err == nil {
+		t.Fatalf("must reject password shorter than 8 chars")
+	}
+
+	// 3. Instalación mock de paquete transmission + verificación de unidad systemd
+	reqInst := httptest.NewRequest("POST", "/api/apps/packages/install", bytes.NewBufferString(`{"id":"transmission","volume":"/data"}`))
+	if _, err := postPackageInstall(reqInst); err != nil {
+		t.Fatalf("postPackageInstall(transmission) mock failed: %v", err)
+	}
+	inst, ok := getInstalledApp("transmission")
+	if !ok || inst.BinDir != "/data/.jeconas-apps/transmission/bin" {
+		t.Fatalf("unexpected transmission install record: %+v (ok=%v)", inst, ok)
+	}
+
+	unit := renderTransmissionUnit(inst.BinDir, TransmissionConfig{
+		Enabled:       true,
+		Port:          9091,
+		PeerPort:      51413,
+		ConfigDir:     "/data/transmission/config",
+		DownloadDir:   "/data/transmission/downloads",
+		IncompleteDir: "/data/transmission/incomplete",
+		WatchDir:      "/data/transmission/watch",
+		User:          "admin",
+		UPnP:          true,
+		MemMaxMB:      160,
+	})
+	for _, want := range []string{
+		"User=transmission",
+		"Group=users",
+		"UMask=0002",
+		"LD_LIBRARY_PATH=/data/.jeconas-apps/transmission/bin/lib",
+		"TRANSMISSION_WEB_HOME=/data/.jeconas-apps/transmission/bin/web",
+		"ProtectSystem=strict",
+		"ReadWritePaths=-/data/transmission/config -/data/transmission/downloads -/data/transmission/incomplete -/data/transmission/watch",
+		"MemoryMax=160M",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("transmission unit missing %q:\n%s", want, unit)
+		}
+	}
+
+	// 4. POST /api/apps/transmission: no persiste clave en claro y conserva ajustes previos de WebUI
+	cfgDir := sysPath("/data/transmission/config")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"), []byte(`{"speed-limit-down": 5120, "speed-limit-down-enabled": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	postBody := `{"enabled":true,"port":9091,"peerPort":51413,"upnp":true,"memMaxMB":160,"user":"admin","password":"MySecretPass123","configDir":"/data/transmission/config","downloadDir":"/data/transmission/downloads","incompleteDir":"/data/transmission/incomplete","watchDir":"/data/transmission/watch"}`
+	if _, err := postTransmission(httptest.NewRequest("POST", "/api/apps/transmission", bytes.NewBufferString(postBody))); err != nil {
+		t.Fatalf("postTransmission failed: %v", err)
+	}
+	savedCfgBytes, err := os.ReadFile(filepath.Join(dataDir, "transmission.json"))
+	if err != nil {
+		t.Fatalf("missing transmission.json: %v", err)
+	}
+	if strings.Contains(string(savedCfgBytes), "MySecretPass123") {
+		t.Fatalf("plaintext password leaked into transmission.json!")
+	}
+	var trSettings map[string]any
+	sb, err := os.ReadFile(filepath.Join(cfgDir, "settings.json"))
+	if err != nil {
+		t.Fatalf("missing settings.json: %v", err)
+	}
+	if err := json.Unmarshal(sb, &trSettings); err != nil {
+		t.Fatal(err)
+	}
+	if trSettings["speed-limit-down-enabled"] != true || trSettings["rpc-port"] != float64(9091) || trSettings["peer-port"] != float64(51413) {
+		t.Fatalf("unexpected settings.json content: %v", trSettings)
+	}
+	if !transmissionHasPassword("/data/transmission/config") {
+		t.Fatalf("expected transmissionHasPassword to return true")
+	}
+
+	// 5. Verificar que el .japp real armhf generado pasa validación de installFromJappFile
+	realJapp := "/mnt/j/Google Antigravity/JecoNAS OS/apps/transmission-4.1.4-armhf.japp"
+	if _, err := os.Stat(realJapp); err == nil {
+		jInst, err := installFromJappFile(realJapp, "/data")
+		if err != nil {
+			t.Fatalf("installFromJappFile(%s) failed: %v", realJapp, err)
+		}
+		if jInst.ID != "transmission" || jInst.Version != "4.1.4" {
+			t.Fatalf("unexpected japp install result: %+v", jInst)
+		}
+	}
+
+	// 6. Desinstalación limpia
+	reqUn := httptest.NewRequest("POST", "/api/apps/packages/uninstall", bytes.NewBufferString(`{"id":"transmission","purgeData":false}`))
+	if _, err := postPackageUninstall(reqUn); err != nil {
+		t.Fatalf("postPackageUninstall(transmission) failed: %v", err)
+	}
+	if _, ok := getInstalledApp("transmission"); ok {
+		t.Fatalf("transmission should be removed from installed registry")
 	}
 }

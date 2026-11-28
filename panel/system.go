@@ -509,6 +509,19 @@ func homeAppsSummary() []H {
 	if airSt.Installed {
 		airSubtab = "airdcpp"
 	}
+	trSt := readTransmissionStatus()
+	trLbl := "No instalado"
+	if trSt.Installed {
+		if trSt.Running {
+			trLbl = "Activo"
+		} else {
+			trLbl = "Detenido"
+		}
+	}
+	trSubtab := "pkg"
+	if trSt.Installed {
+		trSubtab = "transmission"
+	}
 	topoSubtab := "link"
 	if rtCfg.Enabled {
 		topoSubtab = "router"
@@ -516,6 +529,7 @@ func homeAppsSummary() []H {
 	out := []H{
 		{"id": "rustdesk", "name": "RustDesk Server", "status": rdLbl, "running": rdRun, "tab": "apps", "subtab": rdSubtab},
 		{"id": "airdcpp", "name": "AirDC++ 2.14.0", "status": airLbl, "running": airSt.Running, "tab": "apps", "subtab": airSubtab},
+		{"id": "transmission", "name": "Transmission 4.1.4", "status": trLbl, "running": trSt.Running, "tab": "apps", "subtab": trSubtab},
 		{"id": "smb", "name": "Samba (SMB)", "status": smbLbl, "running": smbSt.Running, "tab": "compartido", "subtab": "shares"},
 		{"id": "wg", "name": "WireGuard VPN", "status": wgLbl, "running": wgActive > 0, "tab": "red", "subtab": "wg"},
 		{"id": "pppoe", "name": "Cliente PPPoE", "status": pppLbl, "running": pppoeCfg.Enabled, "tab": "red", "subtab": "pppoe"},

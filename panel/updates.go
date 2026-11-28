@@ -424,7 +424,7 @@ func safeGracefulReboot(reason string) error {
 	if mock {
 		time.Sleep(200 * time.Millisecond)
 		appendAptLog("Comprobando copias de seguridad y scrub/balance Btrfs... libres.")
-		appendAptLog("$ systemctl stop airdcppd smbd nmbd nfs-server vsftpd rsync")
+		appendAptLog("$ systemctl stop airdcppd transmission-daemon smbd nmbd nfs-server vsftpd rsync")
 		appendAptLog("$ sync && systemctl reboot (simulación)")
 		aptMu.Lock()
 		mockRebootRequired = false
@@ -448,7 +448,7 @@ func safeGracefulReboot(reason string) error {
 	}
 
 	lcdFlashMessage("Reinicio seguro", "Reiniciando...", 2*time.Minute)
-	services := []string{"airdcppd", "smbd", "nmbd", "nfs-server", "vsftpd", "rsync"}
+	services := []string{"airdcppd", "transmission-daemon", "smbd", "nmbd", "nfs-server", "vsftpd", "rsync"}
 	for _, svc := range services {
 		appendAptLog("$ systemctl stop " + svc)
 		_, _ = run("systemctl", "stop", svc)

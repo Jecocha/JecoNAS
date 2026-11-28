@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.8.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Transmission 4.1.4 (BitTorrent) y auditoría de seguridad profunda (RN104 + x86-64) |
 | **1.7.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Actualizador online directo desde GitHub Releases (Jecocha/JecoNAS) |
 | **1.6.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Idioma español y rutas de recursos en AirDC++ |
 | **1.6.2** | `PATCH` | RN104 (armhf) | 2026-11-28 | Automontaje Btrfs fiable tras actualizar, timeout de sesión configurable (5 min) y progreso en Tareas |
@@ -27,10 +28,17 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
 
+## v1.8.0 — Transmission 4.1.4 (BitTorrent) y auditoría de seguridad profunda (RN104 + x86-64) (2026-11-28)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Nueva app modular Transmission 4.1.4 (.japp con 0 KB en NAND) para ReadyNAS RN104 (armhf sin NEON) y PC x86-64 (amd64), con instalación 1-clic online desde paquetes Debian 13 verificados por SHA-256 o subida offline .japp.
+- Servicio systemd aislado bajo usuario dedicado transmission:users (UMask=0002 para compatibilidad directa con Samba), ProtectSystem=strict, Nice=10, MemoryMax configurable dinámicamente y aplicación automática de chattr +C (NOCOW) en descargas sobre Btrfs.
+- Subpestaña Transmission en Apps estilo AirDC++: acceso directo a la WebUI oficial, puerto Web/RPC (9091) y puerto P2P (51413 TCP/UDP + UPnP) configurables, carpetas de descargas completas/incompletas/vigilada (.torrent) y preservación de ajustes avanzados de settings.json.
+- Auditoría profunda de seguridad: verificación criptográfica fail-closed contra SHA256SUMS.txt en descargas online de firmware, bloqueo de redirecciones HTTP inseguras o a IPs locales/privadas en descargas .deb/.japp, validación previa de enlaces simbólicos y limpieza atómica de temporales.
+
 ## v1.7.0 — Actualizador online directo desde GitHub Releases (Jecocha/JecoNAS) (2026-11-28)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
 - Nuevo bloque Actualización Online en Avanzado → Actualizaciones y Firmware: comprueba la última Release pública en GitHub (Jecocha/JecoNAS), muestra notas de la versión y permite descargar en streaming el paquete compatible (.img en RN104, .jup en x86-64).
-- Verificación criptográfica automática contra SHA256SUMS.txt, lista blanca HTTPS anti-SSRF de dominios GitHub y validación completa de cabecera 16 KB, MD5, csums.md5 y límites NAND antes de preparar el reinicio.
+- Verificación criptográfica automática contra SHA256SUMS.txt, lista blanca HTTPS anti-SSRF de dominios GitHub y validación completa de cabecera 16 KB, MD5/csums.md5 y límites NAND (RN104) o manifest.json + ELF64 (x86-64) antes de preparar la instalación.
 - Progreso en tiempo real tanto en el bloque de firmware como en el Centro de Tareas y pantalla LCD.
 
 ## v1.6.3 — Idioma español y rutas de recursos en AirDC++ (2026-11-28)
