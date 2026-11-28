@@ -18,7 +18,7 @@
 ## Características principales
 
 ### Almacenamiento y Copias de Seguridad
-- **Btrfs y RAID MDADM:** creación y gestión de volúmenes `Single`, `JBOD` nativo Btrfs, `RAID0/1/5/6/10` y protección automática de arrays del sistema (`md0` / `md1`) en backend y UI.
+- **Btrfs y RAID MDADM:** creación y gestión de volúmenes `Single`, `JBOD` nativo Btrfs, `RAID0/1/5/6/10`, partición 3 de datos automática al inicializar discos en RN104 (más detección directa de espacio libre en discos del sistema) y protección de arrays del sistema (`md0` / `md1`).
 - **Automontaje persistente tras actualizaciones:** `jeconas-mount-btrfs.service`, respaldo/restauración de `/etc/fstab` y `/etc/mdadm/mdadm.conf`, más respaldo redundante `/etc/jeconas/mounts.json`.
 - **Mantenimiento y Snapshots:** instantáneas manuales y programadas (`systemd` timer), Btrfs `scrub` / `balance`, monitorización **SMART**, control de reposo (`hdparm` spindown) y tareas de copia (`local`, disco USB o Rsync remoto).
 
@@ -36,13 +36,13 @@
   - **AirDC++ Web Client 2.14.0** (con `dcppboot.xml` en almacenamiento persistente para idioma español `es-ES.xml` y descargas).
   - **RustDesk Server 1.1.16** (`hbbs` + `hbbr` propio con cifrado Ed25519).
   - **Transmission 4.1.4** (cliente BitTorrent ligero para `armhf` sin NEON y `amd64`, con aislamiento `User=transmission` y `chattr +C` Btrfs).
-- **Descubridor de Red (`JecoNAS-Finder.exe`):** utilidad portátil para Windows (UDP `57750` + mDNS `_jeconas._tcp.local`) que localiza al instante cualquier RN104 o servidor x86-64 en la LAN sin necesidad de ver pantalla o LCD.
+- **Descubridor de Red (`JecoNAS-Finder.exe`):** utilidad portátil para Windows (con icono propio, UDP `57750` + mDNS `_jeconas._tcp.local`) que localiza al instante cualquier RN104 o servidor x86-64 en la LAN e incluye monitor **Ping continuo** (ICMP + sondeo TCP del panel).
 
 ### Seguridad, Hardware y Administración
 - **HTTPS con CA local (`jeconas-ca.crt`):** elimina avisos de certificado autofirmado en navegadores al instalar la raíz local.
 - **Sesión segura:** hashing PBKDF2-SHA256, protección CSRF (`X-JN` + `Sec-Fetch-Site`), control de fuerza bruta y cierre por inactividad configurable/desactivable (por defecto **5 minutos**) compartido entre pestañas.
 - **Centro de Tareas y Changelog integrado:** barra de progreso y porcentaje (`%`) en vivo por etapas + historial SemVer multi-plataforma (`RN104` / `x86-64`).
-- **Alertas y Hardware:** notificaciones por Email (SMTP), Telegram, Discord o `ntfy` (SMART, RAID, cortes SAI/UPS, intentos de login); soporte para SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal en el RN104.
+- **Monitorización, Alertas y Hardware:** gráficas en vivo con ejes X/Y, auto-escala `KB/s → MB/s → GB/s` e **IOPS** de lectura/escritura, estado compacto de bahías SATA + **puertos externos** (`eSATA`, `USB 2.0`, `USB 3.0`), alertas (Email, Telegram, Discord, `ntfy`), SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal RN104.
 
 ---
 
@@ -55,8 +55,11 @@
 ├── config-amd64.env          # Configuración de compilación x86-64
 ├── CHANGELOG.md              # Historial generado desde panel/web/changelog.json
 ├── NOTAS-RN104-SYNC.md       # Notas de sincronización compartida RN104 <-> x86-64
+├── docs/                     # Guías técnicas (incl. Recuperación USB RN104)
+├── initrd/                   # Asistente web C estático del initrd (RN104)
 ├── kernel/                   # Configuración Linux 6.18 RN104 y parche ATAGS/FDT
 ├── drive-client/             # Cliente de escritorio e instalador Windows (JecoBackUp Drive)
+├── tools/jeconas-finder/     # Utilidad portátil Windows JecoNAS Finder (UDP 57750 + mDNS + Ping)
 ├── panel/                    # Servidor web único en Go + SPA embebida (panel/web/)
 └── scripts/                  # Scripts de rootfs, empaquetado .img/.iso/.jup y USB Recovery
 ```
@@ -75,7 +78,7 @@ cd panel && go vet ./... && go test -race -v -count=1 ./...
 ### Compilar firmware ReadyNAS RN104 (`armhf`)
 ```bash
 cd panel && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-  go build -trimpath -ldflags "-s -w -X main.Version=1.6.3" -o jeconas-panel-arm .
+  go build -trimpath -ldflags "-s -w -X main.Version=1.9.1" -o jeconas-panel-arm .
 cd .. && bash scripts/03-rootfs-assemble.sh && bash scripts/04-package-img.sh
 ```
 
