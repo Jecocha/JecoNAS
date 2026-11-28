@@ -11,8 +11,10 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -400,10 +402,15 @@ const finderHTML = `<!DOCTYPE html>
   .btn:hover{border-color:#0ea5e9;color:#fff}
   .prim{background:#0284c7;border-color:#0ea5e9;color:#fff}
   .prim:hover{background:#0369a1}
+  .danger-btn{background:#991b1b;border-color:#ef4444;color:#fff}
   .warn{background:rgba(245,158,11,.15);border:1px solid #f59e0b;color:#fbbf24;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600}
   .ok{background:rgba(34,197,94,.14);border:1px solid #22c55e;color:#4ade80;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600}
+  .bad{background:rgba(239,68,68,.15);border:1px solid #ef4444;color:#fca5a5;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600}
   .empty{padding:36px 20px;text-align:center;color:#94a3b8}
   #msg{font-size:11px;color:#94a3b8;margin-top:10px;display:flex;justify-content:space-between}
+  .ping-card{margin-top:14px;background:#111a28;border:1px solid #1e293b;border-radius:8px;padding:12px 14px;display:none}
+  .ping-hdr{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  .ping-log{background:#090d16;border:1px solid #1e293b;border-radius:6px;padding:8px 10px;font-family:Consolas,monospace;font-size:11px;max-height:140px;overflow-y:auto;line-height:1.5;user-select:text}
 </style>
 </head>
 <body>
@@ -424,8 +431,23 @@ const finderHTML = `<!DOCTYPE html>
     </table>
   </div>
   <div id="msg"><span id="st">Listo</span><span>Si acabas de encender el NAS, espera ~20 s y pulsa Buscar de nuevo.</span></div>
+  <div class="ping-card" id="ping-card">
+    <div class="ping-hdr">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <b id="ping-target">Monitor Ping</b>
+        <span id="ping-pill" class="warn">Iniciando...</span>
+        <span class="sub" id="ping-stats"></span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <a id="ping-open-btn" class="btn prim" href="#" target="_blank" style="display:none;">🌐 Abrir Panel</a>
+        <button class="btn danger-btn" onclick="stopPing()">⏹ Detener</button>
+      </div>
+    </div>
+    <div class="ping-log" id="ping-log"></div>
+  </div>
 <script>
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+let pingTimer=null, pingCfg=null, pingLastState=null, pingOk=0, pingFail=0;
 async function scan(){
   const b=document.getElementById('btn-scan');
   const st=document.getElementById('st');
@@ -444,6 +466,7 @@ async function scan(){
       const webUrl=(d.mode==='installer'||!d.httpsPort)?('http://'+d.ip+(d.httpPort&&d.httpPort!==80?':'+d.httpPort:'')):('https://'+d.ip+(d.httpsPort&&d.httpsPort!==443?':'+d.httpsPort:''));
       const badge=d.mode==='installer'?'<span class="warn">'+esc(d.status)+'</span>':'<span class="ok">'+esc(d.status)+'</span>';
       const smbBtn=d.mode==='installer'?'':'<button class="btn" onclick="openSMB(\''+esc(d.ip)+'\')">📂 Carpeta Red</button>';
+      const hp=Number(d.httpsPort||0), htp=Number(d.httpPort||80);
       return '<tr>'+
         '<td><b>'+esc(d.hostname||'jeconas')+'</b><div class="sub">'+esc(d.model||d.platform)+'</div></td>'+
         '<td><code>'+esc(d.ip)+'</code></td>'+
@@ -452,16 +475,82 @@ async function scan(){
         '<td>'+badge+'</td>'+
         '<td style="display:flex;gap:6px;flex-wrap:wrap;">'+
           '<a class="btn prim" href="'+esc(webUrl)+'" target="_blank">🌐 Abrir Panel</a>'+
+          '<button class="btn" onclick="startPing(\''+esc(d.ip)+'\',\''+esc(d.hostname||'jeconas')+'\','+hp+','+htp+',\''+esc(webUrl)+'\')">📡 Ping</button>'+
           smbBtn+
           '<button class="btn" onclick="copyIP(\''+esc(d.ip)+'\')">📋 Copiar IP</button>'+
         '</td></tr>';
     }).join('');
     st.innerText=devs.length+' dispositivo(s) encontrado(s)';
   }catch(e){
-    document.getElementById('st').innerText='Error: '+e.message;
+    document.getElementById('st').innerText='Error al escanear: '+e.message;
   }finally{
     b.disabled=false; b.innerText='↻ Buscar de nuevo';
   }
+}
+function appendPingLog(line){
+  const el=document.getElementById('ping-log');
+  const atB=(el.scrollHeight-el.scrollTop-el.clientHeight)<28;
+  const div=document.createElement('div');
+  div.innerHTML=line;
+  el.appendChild(div);
+  while(el.children.length>80) el.removeChild(el.firstChild);
+  if(atB) el.scrollTop=el.scrollHeight;
+}
+function startPing(ip, host, httpsPort, httpPort, webUrl){
+  stopPing();
+  pingCfg={ip, host, httpsPort, httpPort, webUrl};
+  pingLastState=null; pingOk=0; pingFail=0;
+  document.getElementById('ping-card').style.display='block';
+  document.getElementById('ping-target').innerText='📡 Ping continuo → '+host+' ('+ip+')';
+  document.getElementById('ping-pill').className='warn';
+  document.getElementById('ping-pill').innerText='Comprobando...';
+  document.getElementById('ping-stats').innerText='';
+  document.getElementById('ping-log').innerHTML='';
+  const ob=document.getElementById('ping-open-btn');
+  if(webUrl){ ob.href=webUrl; ob.style.display='inline-flex'; } else { ob.style.display='none'; }
+  runPingTick();
+  pingTimer=setInterval(runPingTick, 1500);
+}
+function stopPing(){
+  if(pingTimer){ clearInterval(pingTimer); pingTimer=null; }
+  if(!pingCfg) return;
+  document.getElementById('ping-pill').className='warn';
+  document.getElementById('ping-pill').innerText='Detenido';
+}
+async function runPingTick(){
+  if(!pingCfg) return;
+  const cfg=pingCfg;
+  try{
+    const r=await fetch('/api/host-ping?ip='+encodeURIComponent(cfg.ip)+'&httpsPort='+cfg.httpsPort+'&httpPort='+cfg.httpPort);
+    const d=await r.json();
+    if(pingCfg!==cfg) return;
+    const pill=document.getElementById('ping-pill');
+    const stKey=d.icmpOk?(d.panelUp?'panel':'icmp'):'down';
+    if(d.icmpOk){ pingOk++; } else { pingFail++; }
+    document.getElementById('ping-stats').innerText='OK: '+pingOk+' · Perdidos: '+pingFail;
+    const msStr=d.icmpMs>=0?(d.icmpMs+' ms'):'<1 ms';
+    if(stKey==='panel'){
+      pill.className='ok';
+      pill.innerText='🟢 ONLINE ('+msStr+') · Panel :'+d.panelPort+' listo';
+    }else if(stKey==='icmp'){
+      pill.className='warn';
+      pill.innerText='🟡 ICMP OK ('+msStr+') · Esperando Panel...';
+    }else{
+      pill.className='bad';
+      pill.innerText='🔴 SIN RESPUESTA · Reiniciando / Apagado';
+    }
+    const prev=pingLastState;
+    pingLastState=stKey;
+    if(prev===null || prev!==stKey){
+      if(stKey==='down') appendPingLog('<span style="color:#fca5a5">['+esc(d.time)+'] 🔴 Caída detectada — '+esc(cfg.ip)+' no responde (reiniciando o apagado)</span>');
+      else if(stKey==='icmp') appendPingLog('<span style="color:#fbbf24">['+esc(d.time)+'] 🟡 Responde al ping ('+esc(msStr)+'), esperando a que arranque el Panel Web...</span>');
+      else appendPingLog('<span style="color:#4ade80">['+esc(d.time)+'] 🟢 '+esc(prev==='down'||prev==='icmp'?'¡Volvió online! ':'Conectado — ')+esc(cfg.ip)+' ('+esc(msStr)+') · Panel :'+d.panelPort+' activo</span>');
+    }else if(stKey==='down'){
+      appendPingLog('<span style="color:#94a3b8">['+esc(d.time)+'] ··· sin respuesta ('+esc(cfg.ip)+')</span>');
+    }else{
+      appendPingLog('<span style="color:#94a3b8">['+esc(d.time)+'] ✓ Respuesta desde '+esc(cfg.ip)+': '+esc(msStr)+(d.panelUp?' · Panel OK':' · Panel iniciando...')+'</span>');
+    }
+  }catch(e){}
 }
 async function copyIP(ip){
   try{await navigator.clipboard.writeText(ip); document.getElementById('st').innerText='IP copiada: '+ip;}
@@ -470,12 +559,54 @@ async function copyIP(ip){
 async function openSMB(ip){
   await fetch('/api/open-smb?ip='+encodeURIComponent(ip),{method:'POST'});
 }
-setInterval(()=>{fetch('/api/ping').catch(()=>{});}, 2000);
+try{ const ka=new EventSource('/api/keepalive'); ka.onerror=()=>{}; }catch(_){}
+setInterval(()=>{fetch('/api/ping').catch(()=>{});}, 5000);
 window.addEventListener('beforeunload', ()=>{navigator.sendBeacon('/api/bye');});
 scan();
 </script>
 </body>
 </html>`
+
+var rePingTime = regexp.MustCompile(`(?i)(?:tiempo|time)\s*([=<])\s*(\d+(?:[.,]\d+)?)\s*ms`)
+
+func pingHostOnce(ip string) (bool, int) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = hiddenCommand("ping.exe", "-n", "1", "-w", "900", ip)
+	} else {
+		cmd = hiddenCommand("ping", "-c", "1", "-W", "1", ip)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return false, -1
+	}
+	if m := rePingTime.FindStringSubmatch(string(out)); len(m) == 3 {
+		if m[1] == "<" {
+			return true, 0
+		}
+		valStr := strings.ReplaceAll(m[2], ",", ".")
+		if f, err := strconv.ParseFloat(valStr, 64); err == nil {
+			ms := int(f + 0.5)
+			if ms < 1 && f > 0 {
+				ms = 1
+			}
+			return true, ms
+		}
+	}
+	return true, 0
+}
+
+func probeTCPPort(ip string, port int) bool {
+	if port < 1 || port > 65535 {
+		return false
+	}
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(port)), 700*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
 
 func runGUI() error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -483,6 +614,7 @@ func runGUI() error {
 		return err
 	}
 	var lastPing atomic.Int64
+	var activeConns atomic.Int32
 	lastPing.Store(time.Now().Unix())
 	doneCh := make(chan struct{})
 	var closeOnce sync.Once
@@ -490,8 +622,24 @@ func runGUI() error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		lastPing.Store(time.Now().Unix())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, finderHTML)
+	})
+	mux.HandleFunc("GET /api/keepalive", func(w http.ResponseWriter, r *http.Request) {
+		fl, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "stream unsupported", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		activeConns.Add(1)
+		defer activeConns.Add(-1)
+		lastPing.Store(time.Now().Unix())
+		_, _ = io.WriteString(w, ": ok\n\n")
+		fl.Flush()
+		<-r.Context().Done()
 	})
 	mux.HandleFunc("GET /api/scan", func(w http.ResponseWriter, r *http.Request) {
 		lastPing.Store(time.Now().Unix())
@@ -499,7 +647,43 @@ func runGUI() error {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(devs)
 	})
+	mux.HandleFunc("GET /api/host-ping", func(w http.ResponseWriter, r *http.Request) {
+		lastPing.Store(time.Now().Unix())
+		ip, ok := isValidPrivateIPv4(r.URL.Query().Get("ip"))
+		if !ok {
+			http.Error(w, "invalid ip", 400)
+			return
+		}
+		httpsPort, _ := strconv.Atoi(r.URL.Query().Get("httpsPort"))
+		httpPort, _ := strconv.Atoi(r.URL.Query().Get("httpPort"))
+		if httpPort <= 0 {
+			httpPort = 80
+		}
+		icmpOk, icmpMs := pingHostOnce(ip.String())
+		panelUp := false
+		panelPort := 0
+		if httpsPort > 0 && probeTCPPort(ip.String(), httpsPort) {
+			panelUp = true
+			panelPort = httpsPort
+		} else if probeTCPPort(ip.String(), httpPort) {
+			panelUp = true
+			panelPort = httpPort
+		} else if httpsPort == 0 && probeTCPPort(ip.String(), 443) {
+			panelUp = true
+			panelPort = 443
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ip":        ip.String(),
+			"icmpOk":    icmpOk,
+			"icmpMs":    icmpMs,
+			"panelUp":   panelUp,
+			"panelPort": panelPort,
+			"time":      time.Now().Format("15:04:05"),
+		})
+	})
 	mux.HandleFunc("POST /api/open-smb", func(w http.ResponseWriter, r *http.Request) {
+		lastPing.Store(time.Now().Unix())
 		ip, ok := isValidPrivateIPv4(r.URL.Query().Get("ip"))
 		if !ok {
 			http.Error(w, "invalid ip", 400)
@@ -517,8 +701,10 @@ func runGUI() error {
 	mux.HandleFunc("POST /api/bye", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		go func() {
-			time.Sleep(150 * time.Millisecond)
-			shutdown()
+			time.Sleep(250 * time.Millisecond)
+			if activeConns.Load() <= 0 {
+				shutdown()
+			}
 		}()
 	})
 
@@ -529,14 +715,14 @@ func runGUI() error {
 		}
 	}()
 	go func() {
-		// Exit automatically ~8s after the app window stops pinging
-		time.Sleep(15 * time.Second)
+		// Wait until window closes (SSE disconnects) + 20s idle grace
+		time.Sleep(20 * time.Second)
 		for {
 			select {
 			case <-doneCh:
 				return
-			case <-time.After(2 * time.Second):
-				if time.Now().Unix()-lastPing.Load() > 8 {
+			case <-time.After(3 * time.Second):
+				if activeConns.Load() <= 0 && time.Now().Unix()-lastPing.Load() > 20 {
 					shutdown()
 					return
 				}

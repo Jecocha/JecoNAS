@@ -60,17 +60,7 @@ func loadShares() {
 	}
 	sharesLoaded = true
 	if err := loadJSON("shares.json", &shares); err != nil {
-		shares = []ShareFolder{
-			{
-				Name:    "data",
-				Path:    "/data",
-				Comment: "Almacenamiento principal JecoNAS",
-				SMB:     ShareProtocol{Enabled: true, ReadOnly: false, GuestOk: false},
-				NFS:     ShareProtocol{Enabled: false, ReadOnly: false, Allowed: "192.168.0.0/16"},
-				FTP:     ShareProtocol{Enabled: false, ReadOnly: false},
-				Rsync:   ShareProtocol{Enabled: false, ReadOnly: true},
-			},
-		}
+		shares = []ShareFolder{}
 		_ = saveJSON("shares.json", shares)
 	}
 	if err := loadJSON("ftp.json", &ftpCfg); err != nil {

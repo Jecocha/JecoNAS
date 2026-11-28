@@ -22,7 +22,7 @@ chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoBackUp Drive (servido en streaming desde disco bajo /api/apps/drive/client/windows)
 WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoBackUpDrive-Setup.exe"
-WIN_DRV_SHA="553c63d3023aa610da4f5c037230226214ec8d6dca9e7516be583fe5a2f8d679"
+WIN_DRV_SHA="2bddbde7868c617bf5efeff5356eec69d3b0da179f76a4dc36a304fcd655f0d6"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
@@ -180,7 +180,7 @@ EOF
 
 cat > "$ROOTFS/etc/systemd/network/90-ether-dhcp.network" <<'EOF'
 [Match]
-Type=ethe
+Type=ether
 
 [Link]
 RequiredForOnline=no
@@ -344,6 +344,15 @@ ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
 # Evitar bloqueos de dpkg/apt-daily en segundo plano (JecoNAS gestiona las actualizaciones)
 rm -f "$ROOTFS/etc/systemd/system/timers.target.wants/apt-daily.timer" \
       "$ROOTFS/etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer"
+# Mantener servicios de comparticion de red, SSH y SAI desactivados hasta que el administrador los active
+for svc in ssh smbd nmbd samba-ad-dc nfs-server vsftpd rsync nut-server nut-monitor nut.target; do
+    rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/${svc}.service" \
+          "$ROOTFS/etc/systemd/system/multi-user.target.wants/${svc}"
+    chroot "$ROOTFS" systemctl disable "$svc" >/dev/null 2>&1 || true
+done
+if [ -d "$ROOTFS/etc/nut" ]; then
+    echo "MODE=none" > "$ROOTFS/etc/nut/nut.conf"
+fi
 
 # Servicio systemd para Cliente PPPoE (desactivado por defecto hasta habilitarlo en RED)
 cat > "$ROOTFS/lib/systemd/system/jeconas-pppoe.service" <<'EOF'
@@ -417,7 +426,7 @@ for grp in sudo users; do
 done
 
 # Directorios de datos, consola serie UART y rsyncd inicial
-mkdir -p "$ROOTFS/data" "$ROOTFS/etc/jeconas" "$ROOTFS/etc/wireguard" "$ROOTFS/etc/systemd/system/getty.target.wants"
+mkdir -p "$ROOTFS/etc/jeconas" "$ROOTFS/etc/wireguard" "$ROOTFS/etc/systemd/system/getty.target.wants"
 chmod 700 "$ROOTFS/etc/jeconas" "$ROOTFS/etc/wireguard"
 rm -f "$ROOTFS/etc/systemd/system/getty.target.wants/getty@tty1.service"
 ln -sf /lib/systemd/system/serial-getty@.service "$ROOTFS/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service"

@@ -43,7 +43,7 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
   const cpuLbl = document.getElementById('sys-cpu-lbl');
   if (cpuLbl) cpuLbl.innerText = 'CPU:';
   const bt = document.getElementById('home-bays-title');
-  if (bt) bt.innerText = 'DISCOS DE DATOS';
+  if (bt) bt.innerText = 'DISCOS Y PUERTOS EXTERNOS';
   const sdt = document.getElementById('stor-disks-title');
   if (sdt) sdt.innerText = 'DISCOS DETECTADOS';
   const jbodOpt = document.getElementById('raid-jbod-opt');
@@ -684,6 +684,7 @@ async function loadHome() {
     ).join('');
 
     renderBays(h.bays || []);
+    renderExtPorts(h.extPorts || []);
 
     const volBox = document.getElementById('home-volumes-list');
     if (volBox) {
@@ -714,25 +715,26 @@ async function loadHome() {
     if (h.lcd) {
       const l1 = (h.lcd.line1 || 'ReadyNAS 104').padEnd(16, ' ');
       const l2 = (h.lcd.line2 || ('JecoNAS ' + h.version)).padEnd(16, ' ');
-      document.getElementById('lcd-preview-1').innerText = l1;
-      document.getElementById('lcd-preview-2').innerText = l2;
       const p1 = document.getElementById('lcd-cfg-preview-1');
       const p2 = document.getElementById('lcd-cfg-preview-2');
       if (p1) p1.innerText = l1;
       if (p2) p2.innerText = l2;
-      document.getElementById('lcd-status').innerText = h.lcd.present ? 'ACTIVO (/dev/lcd)' : 'NO DETECTADO';
+      const lst = document.getElementById('lcd-status');
+      if (lst) lst.innerText = h.lcd.present ? 'ACTIVO (/dev/lcd)' : 'NO DETECTADO';
     }
 
+    window.homeSampleIntervalSec = Number(h.sampleIntervalSec || 2);
     cpuHistory = h.cpuHist || [];
     drawCpuChart();
     const cpuLbl = document.getElementById('cpu-chart-lbl');
     if (cpuLbl) cpuLbl.innerText = `Uso actual: ${Number(h.cpu || 0).toFixed(1)}%`;
 
     const ramH = h.ramHist || [], swapH = h.swapHist || [];
+    const ramWin = Math.max(2, (ramH.length > 1 ? ramH.length - 1 : 30) * window.homeSampleIntervalSec);
     drawMultiChart('ram-chart', [
       { data: ramH, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.18)' },
       { data: swapH, color: '#f59e0b', fill: 'rgba(245, 158, 11, 0.14)' }
-    ], 100);
+    ], { fixedMax: 100, windowSec: ramWin, formatY: v => Math.round(v) + '%' });
     const ramLbl = document.getElementById('ram-chart-lbl');
     if (ramLbl) {
       const ramNow = ramH.length ? ramH[ramH.length - 1] : 0;
@@ -787,18 +789,70 @@ function onHomeNetChange() {
   drawHomeNetChart();
 }
 
+function formatRateKB(kbs) {
+  const v = Number(kbs || 0);
+  if (v >= 1048576) return (v / 1048576).toFixed(2) + ' GB/s';
+  if (v >= 1024) return (v / 1024).toFixed(2) + ' MB/s';
+  return v.toFixed(1) + ' KB/s';
+}
+
+function formatRateAxisKB(kbs) {
+  const v = Number(kbs || 0);
+  if (v <= 0) return '0';
+  if (v >= 1048576) return (v / 1048576).toFixed(v >= 10485760 ? 0 : 1) + ' GB/s';
+  if (v >= 1024) return (v / 1024).toFixed(v >= 10240 ? 0 : 1) + ' MB/s';
+  return Math.round(v) + ' KB/s';
+}
+
+function niceRateCeiling(rawMax) {
+  const ceiling = Math.max(10, rawMax * 1.18);
+  const unit = ceiling >= 1048576 ? 1048576 : (ceiling >= 1024 ? 1024 : 1);
+  const val = ceiling / unit;
+  const pow10 = Math.pow(10, Math.floor(Math.log10(val)));
+  const norm = val / pow10;
+  let nice = 10;
+  if (norm <= 1.2) nice = 1.2;
+  else if (norm <= 2) nice = 2;
+  else if (norm <= 3) nice = 3;
+  else if (norm <= 5) nice = 5;
+  else nice = 10;
+  return nice * pow10 * unit;
+}
+
+function renderExtPorts(ports) {
+  const box = document.getElementById('home-ext-ports');
+  if (!box) return;
+  if (!ports || !ports.length) {
+    if (currentPlatform === 'pc') {
+      box.innerHTML = `<div class="ext-port-slot" style="grid-column:span 4;"><span class="ext-port-lbl">PUERTOS EXTERNOS (USB / eSATA)</span><span class="ext-port-val">Sin dispositivos conectados</span></div>`;
+    } else {
+      box.innerHTML = '';
+    }
+    return;
+  }
+  box.innerHTML = ports.map(p => {
+    const conn = !!p.connected;
+    const val = conn ? (p.detail ? `${p.status} · ${p.detail}` : p.status) : (p.status || 'Libre');
+    return `<div class="ext-port-slot ${conn ? 'connected' : ''}" title="${esc(p.label)}: ${esc(val)}">
+      <span class="ext-port-lbl">${esc(p.label)}</span>
+      <span class="ext-port-val">${esc(val)}</span>
+    </div>`;
+  }).join('');
+}
+
 function drawHomeNetChart() {
   const s = homeNetSeries[selectedHomeNet] || homeNetSeries.all || { rx: [], tx: [] };
   const rxH = s.rx || [], txH = s.tx || [];
+  const winSec = Math.max(2, (Math.max(rxH.length, txH.length) > 1 ? Math.max(rxH.length, txH.length) - 1 : 30) * (window.homeSampleIntervalSec || 2));
   drawMultiChart('net-chart', [
     { data: rxH, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.16)' },
     { data: txH, color: '#22c55e', fill: 'rgba(34, 197, 94, 0.12)' }
-  ]);
+  ], { windowSec, niceFn: niceRateCeiling, formatY: formatRateAxisKB });
   const netLbl = document.getElementById('net-chart-lbl');
   if (netLbl) {
     const rxNow = rxH.length ? rxH[rxH.length - 1] : 0;
     const txNow = txH.length ? txH[txH.length - 1] : 0;
-    netLbl.innerText = `↓ Rx ${rxNow.toFixed(1)} KB/s  |  ↑ Tx ${txNow.toFixed(1)} KB/s`;
+    netLbl.innerText = `↓ Bajada ${formatRateKB(rxNow)}  |  ↑ Subida ${formatRateKB(txNow)}`;
   }
 }
 
@@ -809,17 +863,21 @@ function onHomeDiskChange() {
 }
 
 function drawHomeDiskChart() {
-  const s = homeDiskSeries[selectedHomeDisk] || homeDiskSeries.all || { read: [], write: [] };
+  const s = homeDiskSeries[selectedHomeDisk] || homeDiskSeries.all || { read: [], write: [], readIops: [], writeIops: [] };
   const rdH = s.read || [], wrH = s.write || [];
+  const riH = s.readIops || [], wiH = s.writeIops || [];
+  const winSec = Math.max(2, (Math.max(rdH.length, wrH.length) > 1 ? Math.max(rdH.length, wrH.length) - 1 : 30) * (window.homeSampleIntervalSec || 2));
   drawMultiChart('disk-chart', [
     { data: rdH, color: '#a855f7', fill: 'rgba(168, 85, 247, 0.16)' },
     { data: wrH, color: '#f59e0b', fill: 'rgba(245, 158, 11, 0.12)' }
-  ]);
+  ], { windowSec, niceFn: niceRateCeiling, formatY: formatRateAxisKB });
   const dskLbl = document.getElementById('disk-chart-lbl');
   if (dskLbl) {
     const rdNow = rdH.length ? rdH[rdH.length - 1] : 0;
     const wrNow = wrH.length ? wrH[wrH.length - 1] : 0;
-    dskLbl.innerText = `Lectura ${rdNow.toFixed(1)} KB/s  |  Escritura ${wrNow.toFixed(1)} KB/s`;
+    const riNow = riH.length ? Math.round(riH[riH.length - 1]) : 0;
+    const wiNow = wiH.length ? Math.round(wiH[wiH.length - 1]) : 0;
+    dskLbl.innerText = `Lectura ${formatRateKB(rdNow)} (${riNow} IOPS)  |  Escritura ${formatRateKB(wrNow)} (${wiNow} IOPS)  |  Total ${riNow + wiNow} IOPS`;
   }
 }
 
@@ -872,41 +930,91 @@ function renderBays(bays) {
 }
 
 function drawCpuChart() {
-  drawMultiChart('cpu-chart', [{ data: cpuHistory, color: '#38bdf8', fill: 'rgba(2, 132, 199, 0.2)' }], 100);
+  const winSec = Math.max(2, (cpuHistory.length > 1 ? cpuHistory.length - 1 : 60) * (window.homeSampleIntervalSec || 2));
+  drawMultiChart('cpu-chart', [{ data: cpuHistory, color: '#38bdf8', fill: 'rgba(2, 132, 199, 0.2)' }], {
+    fixedMax: 100,
+    windowSec: winSec,
+    formatY: v => Math.round(v) + '%'
+  });
 }
 
-function drawMultiChart(id, series, fixedMax = 0) {
+function drawMultiChart(id, series, opts = 0) {
   const canvas = document.getElementById(id);
   if (!canvas) return;
+  const o = typeof opts === 'number' ? { fixedMax: opts } : (opts || {});
+  const fixedMax = o.fixedMax || 0;
+  const winSec = o.windowSec || 60;
+  const fmtY = o.formatY || (v => String(Math.round(v)));
+
   const ctx = canvas.getContext('2d');
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
-  ctx.strokeStyle = '#22252c';
-  ctx.lineWidth = 1;
-  for (let y = 0; y <= h; y += 22) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+  const padL = 62, padR = 10, padT = 8, padB = 18;
+  const pw = Math.max(40, w - padL - padR);
+  const ph = Math.max(30, h - padT - padB);
+
   let maxVal = fixedMax > 0 ? fixedMax : 10;
   if (!fixedMax) {
-    series.forEach(s => (s.data || []).forEach(v => { if (v > maxVal) maxVal = v; }));
-    maxVal *= 1.15;
+    let rawMax = 0;
+    series.forEach(s => (s.data || []).forEach(v => { if (v > rawMax) rawMax = v; }));
+    maxVal = o.niceFn ? o.niceFn(rawMax) : Math.max(10, rawMax * 1.15);
   }
+
+  // Horizontal & vertical gridlines
+  ctx.strokeStyle = '#222733';
+  ctx.lineWidth = 1;
+  [0, 0.5, 1].forEach(frac => {
+    const yy = Math.round(padT + ph * (1 - frac)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + pw, yy); ctx.stroke();
+  });
+  [0, 0.5, 1].forEach(frac => {
+    const xx = Math.round(padL + pw * frac) + 0.5;
+    ctx.beginPath(); ctx.moveTo(xx, padT); ctx.lineTo(xx, padT + ph); ctx.stroke();
+  });
+
+  // Series curves (clipped to plot area)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padL, padT, pw, ph);
+  ctx.clip();
   series.forEach(s => {
     const arr = s.data || [];
     if (arr.length < 2) return;
-    const step = w / (arr.length - 1);
-    const yAt = v => Math.max(1, Math.min(h - 1, h - (v / maxVal * h)));
+    const step = pw / (arr.length - 1);
+    const yAt = v => Math.max(padT + 1, Math.min(padT + ph - 1, padT + ph - (v / maxVal * ph)));
     ctx.beginPath();
-    ctx.moveTo(0, h);
-    arr.forEach((v, i) => ctx.lineTo(i * step, yAt(v)));
-    ctx.lineTo(w, h);
+    ctx.moveTo(padL, padT + ph);
+    arr.forEach((v, i) => ctx.lineTo(padL + i * step, yAt(v)));
+    ctx.lineTo(padL + pw, padT + ph);
     ctx.closePath();
     ctx.fillStyle = s.fill;
     ctx.fill();
     ctx.beginPath();
-    arr.forEach((v, i) => i === 0 ? ctx.moveTo(0, yAt(v)) : ctx.lineTo(i * step, yAt(v)));
+    arr.forEach((v, i) => i === 0 ? ctx.moveTo(padL, yAt(v)) : ctx.lineTo(padL + i * step, yAt(v)));
     ctx.strokeStyle = s.color;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
   });
+  ctx.restore();
+
+  // Y axis ticks
+  ctx.font = '10px "JetBrains Mono", Consolas, monospace';
+  ctx.fillStyle = '#9ca3af';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(fmtY(maxVal), padL - 6, padT + 4);
+  ctx.fillText(fmtY(maxVal / 2), padL - 6, padT + ph / 2);
+  ctx.fillText(fmtY(0), padL - 6, padT + ph - 2);
+
+  // X axis time ticks
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillText('-' + winSec + 's', padL, padT + ph + 4);
+  ctx.textAlign = 'center';
+  ctx.fillText('-' + Math.round(winSec / 2) + 's', padL + pw / 2, padT + ph + 4);
+  ctx.textAlign = 'right';
+  ctx.fillText('Ahora', padL + pw, padT + ph + 4);
 }
 
 async function submitLCD(e) {
@@ -915,8 +1023,10 @@ async function submitLCD(e) {
   const l2 = document.getElementById('lcd-input-2').value;
   try {
     await req('/api/lcd', { method: 'POST', body: JSON.stringify({ line1: l1, line2: l2 }) });
-    document.getElementById('lcd-preview-1').innerText = l1.padEnd(16, ' ');
-    document.getElementById('lcd-preview-2').innerText = l2.padEnd(16, ' ');
+    const p1 = document.getElementById('lcd-cfg-preview-1');
+    const p2 = document.getElementById('lcd-cfg-preview-2');
+    if (p1) p1.innerText = l1.padEnd(16, ' ');
+    if (p2) p2.innerText = l2.padEnd(16, ' ');
     toast('Texto enviado al LCD frontal (fijado 30 s)', 'ok');
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -1262,9 +1372,12 @@ function openCreateVolModal() {
   if (free.length === 0) {
     box.innerHTML = '<span style="color:var(--warning);">No hay discos libres. Elimina antes un array existente o añade discos nuevos.</span>';
   } else {
-    box.innerHTML = free.map(f =>
-      `<label class="form-check" style="margin:4px 0;"><input type="checkbox" class="vol-disk-chk" value="${esc(f.name)}" checked> <b>/dev/${esc(f.name)}</b> — ${esc(f.model || 'SATA')} (${formatBytes(f.size)})</label>`
-    ).join('');
+    box.innerHTML = free.map(f => {
+      const label = f.prep
+        ? `<b>/dev/${esc(f.disk)} → creará /dev/${esc(f.part)}</b> — ${esc(f.model || 'SATA')} (${formatBytes(f.size)} libres en disco de sistema)`
+        : `<b>/dev/${esc(f.name)}</b> — ${esc(f.model || 'SATA')} (${formatBytes(f.size)})`;
+      return `<label class="form-check" style="margin:4px 0;"><input type="checkbox" class="vol-disk-chk" value="${esc(f.name)}" checked> ${label}</label>`;
+    }).join('');
   }
   document.getElementById('vol-name').value = 'data';
   document.getElementById('vol-confirm').value = '';

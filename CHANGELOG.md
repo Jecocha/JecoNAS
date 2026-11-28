@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.9.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Correcciones de arranque SMB/Almacenamiento, puertos externos, gráficas con ejes e IOPS, iconos Windows y Ping en Finder |
 | **1.9.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | JecoNAS Finder LAN, Kernel 6.18.65-rn104, Asistente de discos nuevos en initrd y mejoras UI |
 | **1.8.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Transmission 4.1.4 (BitTorrent) y auditoría de seguridad profunda (RN104 + x86-64) |
 | **1.7.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Actualizador online directo desde GitHub Releases (Jecocha/JecoNAS) |
@@ -28,6 +29,15 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.9.1 — Correcciones de arranque SMB/Almacenamiento, puertos externos, gráficas con ejes e IOPS, iconos Windows y Ping en Finder (2026-11-28)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Servicios de compartición (SMB/NFS/FTP/Rsync), SSH y SAI desactivados por defecto al primer arranque (sin carpeta compartida fantasma 'data' en shares.json cuando aún no existe volumen).
+- Almacenamiento inteligente en RN104 y x86-64: los discos inicializados crean directamente la partición 3 para datos (/dev/sd*3), y el panel detecta automáticamente espacio libre sin particionar al final de discos del sistema para crear el RAID/JBOD sin errores.
+- Resumen del sistema (INICIO) renovado: tarjetas compactas de bahías SATA + fila de puertos externos físicos (eSATA, USB 2.0 Frontal y USB 3.0 #1/#2), gráficas con ejes X (tiempo en s) e Y con auto-escala KB/s → MB/s → GB/s, IOPS de lectura/escritura en discos, y tarjeta LCD movida únicamente a su subpestaña dedicada.
+- Actualización Online (GitHub) y Actualización Offline Manual colocadas lado a lado en Avanzado → Actualizaciones.
+- Asistente web initrd del RN104 mejorado con favicon propio, consola de progreso con scroll fluido sin saltos al actualizarse y aviso de reinicio con botón al panel.
+- Herramientas Windows (JecoNAS-Finder.exe y JecoBackUpDrive-Setup.exe + bandeja del sistema) con iconos propios embebidos, keepalive SSE en Finder y nuevo monitor Ping continuo (ICMP + sondeo TCP del panel) para seguir reinicios en vivo.
 
 ## v1.9.0 — JecoNAS Finder LAN, Kernel 6.18.65-rn104, Asistente de discos nuevos en initrd y mejoras UI (2026-11-28)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

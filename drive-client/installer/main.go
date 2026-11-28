@@ -105,6 +105,7 @@ func doInstall() {
 	uninstKey := `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\JecoBackUpDrive`
 	uninstCmd := fmt.Sprintf(`"%s" --uninstall`, filepath.Join(dir, "Uninstall.exe"))
 	runHidden(regExe, "add", uninstKey, "/v", "DisplayName", "/t", "REG_SZ", "/d", appName, "/f")
+	runHidden(regExe, "add", uninstKey, "/v", "DisplayIcon", "/t", "REG_SZ", "/d", appExe, "/f")
 	runHidden(regExe, "add", uninstKey, "/v", "DisplayVersion", "/t", "REG_SZ", "/d", appVersion, "/f")
 	runHidden(regExe, "add", uninstKey, "/v", "Publisher", "/t", "REG_SZ", "/d", "JecoNAS", "/f")
 	runHidden(regExe, "add", uninstKey, "/v", "InstallLocation", "/t", "REG_SZ", "/d", dir, "/f")

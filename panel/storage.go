@@ -424,6 +424,115 @@ func volumes() []Volume {
 	return vs
 }
 
+func nextPartitionName(diskName string, partNum int) string {
+	if strings.HasPrefix(diskName, "nvme") {
+		return fmt.Sprintf("%sp%d", diskName, partNum)
+	}
+	return fmt.Sprintf("%s%d", diskName, partNum)
+}
+
+func nextFreePartNum(d lsblkDev) int {
+	used := map[string]bool{}
+	for _, ch := range d.Children {
+		used[ch.Name] = true
+	}
+	for n := 3; n <= 8; n++ {
+		if !used[nextPartitionName(d.Name, n)] {
+			return n
+		}
+	}
+	return 0
+}
+
+func unallocatedSystemDisks() []H {
+	var out []H
+	for _, d := range lsblk() {
+		if d.Type != "disk" || !isBlockDiskName(d.Name) || d.Tran == "usb" || !deviceHasSystemMount(d) {
+			continue
+		}
+		if len(d.Children) == 0 {
+			continue
+		}
+		var usedBytes int64
+		hasDataPart := false
+		for _, ch := range d.Children {
+			csz, _ := ch.Size.Int64()
+			usedBytes += csz
+			if ch.Fstype == "btrfs" || (ch.Mountpoint != "" && !isSystemMount(ch.Mountpoint)) {
+				hasDataPart = true
+			}
+		}
+		if hasDataPart {
+			continue
+		}
+		diskSize, _ := d.Size.Int64()
+		freeBytes := diskSize - usedBytes
+		// Al menos 1 GiB libre no particionado al final del disco de sistema
+		if freeBytes < (1 << 30) {
+			continue
+		}
+		pnum := nextFreePartNum(d)
+		if pnum == 0 {
+			continue
+		}
+		partName := nextPartitionName(d.Name, pnum)
+		out = append(out, H{
+			"name":  "prep:" + d.Name,
+			"disk":  d.Name,
+			"part":  partName,
+			"size":  freeBytes,
+			"type":  "free_space",
+			"model": strings.TrimSpace(d.Model),
+			"prep":  true,
+		})
+	}
+	return out
+}
+
+func prepareDataPartition(diskName string) (string, error) {
+	if !reDev.MatchString(diskName) {
+		return "", bad("nombre de disco inválido: %s", diskName)
+	}
+	var targetDisk *lsblkDev
+	for _, d := range lsblk() {
+		if d.Name == diskName && d.Type == "disk" {
+			dCopy := d
+			targetDisk = &dCopy
+			break
+		}
+	}
+	if targetDisk == nil {
+		return "", bad("no se encontró el disco /dev/%s", diskName)
+	}
+	pnum := nextFreePartNum(*targetDisk)
+	if pnum == 0 {
+		return "", bad("no quedan ranuras GPT libres en /dev/%s", diskName)
+	}
+	partName := nextPartitionName(diskName, pnum)
+	if mock {
+		return partName, nil
+	}
+	if _, err := run("sgdisk", fmt.Sprintf("-n%d:0:0", pnum), fmt.Sprintf("-t%d:fd00", pnum), fmt.Sprintf("-c%d:data", pnum), "/dev/"+diskName); err != nil {
+		return "", fmt.Errorf("error particionando /dev/%s: %w", diskName, err)
+	}
+	_, _ = run("partprobe", "/dev/"+diskName)
+	_, _ = run("udevadm", "settle", "--timeout=5")
+	partPath := "/dev/" + partName
+	for i := 0; i < 6; i++ {
+		if _, err := os.Stat(partPath); err == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if _, err := os.Stat(partPath); err != nil {
+		return "", fmt.Errorf("la partición %s no apareció en el kernel tras particionar", partPath)
+	}
+	if fst, _ := run("blkid", "-o", "value", "-s", "TYPE", partPath); strings.TrimSpace(fst) != "" {
+		return "", bad("la partición %s ya contiene un sistema de archivos (%s)", partPath, strings.TrimSpace(fst))
+	}
+	return partName, nil
+}
+
 func freeDevices() []H {
 	var out []H
 	md := parseMdstat()
@@ -447,6 +556,136 @@ func freeDevices() []H {
 		}
 	}
 	walk(lsblk())
+	out = append(out, unallocatedSystemDisks()...)
+	return out
+}
+
+func externalPortsSummary() []H {
+	if mock {
+		return []H{
+			{"id": "esata", "label": "eSATA (Trasero)", "connected": false, "status": "Libre"},
+			{"id": "usb2_front", "label": "USB 2.0 (Frontal)", "connected": false, "status": "Libre"},
+			{"id": "usb3_1", "label": "USB 3.0 #1 (Trasero)", "connected": true, "status": "SanDisk Ultra", "detail": "USB 3.0 · 32 GB (/dev/sde)"},
+			{"id": "usb3_2", "label": "USB 3.0 #2 (Trasero)", "connected": false, "status": "Libre"},
+		}
+	}
+
+	type usbStorageInfo struct {
+		dev  string
+		size int64
+	}
+	allDevs := lsblk()
+	usbDisks := map[string]usbStorageInfo{}
+	var esataDisks []H
+	sataCount := 0
+	for _, d := range allDevs {
+		if d.Type != "disk" || !isBlockDiskName(d.Name) {
+			continue
+		}
+		sz, _ := d.Size.Int64()
+		if d.Tran == "usb" {
+			if target, err := filepath.EvalSymlinks("/sys/block/" + d.Name + "/device"); err == nil {
+				usbDisks[target] = usbStorageInfo{dev: d.Name, size: sz}
+			}
+			continue
+		}
+		if d.Tran == "sata" {
+			sataCount++
+			if runtime.GOARCH == "arm" && sataCount > 4 {
+				mdl := strings.TrimSpace(d.Model)
+				if mdl == "" {
+					mdl = "Disco eSATA"
+				}
+				esataDisks = append(esataDisks, H{
+					"model":  mdl,
+					"detail": fmt.Sprintf("/dev/%s · %.1f GB", d.Name, float64(sz)/1e9),
+				})
+			}
+		}
+	}
+
+	var usb2Devs, usb3Devs []H
+	if entries, err := os.ReadDir("/sys/bus/usb/devices"); err == nil {
+		for _, ent := range entries {
+			nm := ent.Name()
+			if strings.HasPrefix(nm, "usb") || strings.Contains(nm, ":") {
+				continue
+			}
+			base := filepath.Join("/sys/bus/usb/devices", nm)
+			cls := readFileTrim(filepath.Join(base, "bDeviceClass"))
+			if cls == "09" { // USB hub
+				continue
+			}
+			spdStr := readFileTrim(filepath.Join(base, "speed"))
+			if spdStr == "" {
+				continue
+			}
+			spd, _ := strconv.Atoi(spdStr)
+			prod := strings.TrimSpace(readFileTrim(filepath.Join(base, "product")))
+			mfg := strings.TrimSpace(readFileTrim(filepath.Join(base, "manufacturer")))
+			name := prod
+			if name == "" {
+				name = mfg
+			}
+			if name == "" {
+				name = "Dispositivo USB"
+			}
+			var detail string
+			if realUSB, err := filepath.EvalSymlinks(base); err == nil {
+				for sysBlk, ui := range usbDisks {
+					if strings.HasPrefix(sysBlk, realUSB+"/") {
+						detail = fmt.Sprintf("/dev/%s · %.1f GB", ui.dev, float64(ui.size)/1e9)
+						break
+					}
+				}
+			}
+			if spd >= 5000 {
+				if detail == "" {
+					detail = fmt.Sprintf("USB 3.0 (%d Mbps)", spd)
+				}
+				usb3Devs = append(usb3Devs, H{"name": name, "detail": detail})
+			} else {
+				if detail == "" {
+					detail = fmt.Sprintf("USB 2.0 (%d Mbps)", spd)
+				}
+				usb2Devs = append(usb2Devs, H{"name": name, "detail": detail})
+			}
+		}
+	}
+
+	if runtime.GOARCH == "arm" {
+		slots := []H{
+			{"id": "esata", "label": "eSATA (Trasero)", "connected": false, "status": "Libre"},
+			{"id": "usb2_front", "label": "USB 2.0 (Frontal)", "connected": false, "status": "Libre"},
+			{"id": "usb3_1", "label": "USB 3.0 #1 (Trasero)", "connected": false, "status": "Libre"},
+			{"id": "usb3_2", "label": "USB 3.0 #2 (Trasero)", "connected": false, "status": "Libre"},
+		}
+		if len(esataDisks) > 0 {
+			slots[0]["connected"] = true
+			slots[0]["status"] = esataDisks[0]["model"]
+			slots[0]["detail"] = esataDisks[0]["detail"]
+		}
+		if len(usb2Devs) > 0 {
+			slots[1]["connected"] = true
+			slots[1]["status"] = usb2Devs[0]["name"]
+			slots[1]["detail"] = usb2Devs[0]["detail"]
+		}
+		for i := 0; i < 2 && i < len(usb3Devs); i++ {
+			slots[2+i]["connected"] = true
+			slots[2+i]["status"] = usb3Devs[i]["name"]
+			slots[2+i]["detail"] = usb3Devs[i]["detail"]
+		}
+		return slots
+	}
+
+	// x86-64 PC: lista dinamica de dispositivos USB conectados
+	var out []H
+	for idx, u := range usb3Devs {
+		out = append(out, H{"id": fmt.Sprintf("usb3_%d", idx+1), "label": "USB 3.0", "connected": true, "status": u["name"], "detail": u["detail"]})
+	}
+	for idx, u := range usb2Devs {
+		out = append(out, H{"id": fmt.Sprintf("usb2_%d", idx+1), "label": "USB 2.0", "connected": true, "status": u["name"], "detail": u["detail"]})
+	}
 	return out
 }
 
@@ -868,26 +1107,37 @@ func postCreateVolume(r *http.Request) (any, error) {
 	for _, f := range freeDevices() {
 		free[f["name"].(string)] = true
 	}
-	var devs []string
 	for _, d := range req.Devices {
 		if !free[d] {
 			return nil, bad("%s no esta libre", d)
 		}
-		devs = append(devs, "/dev/"+d)
 	}
 	min := map[string]int{"single": 1, "jbod": 1, "raid0": 2, "raid1": 2, "raid5": 3, "raid6": 4, "raid10": 4}
 	n, ok := min[req.Level]
 	if !ok {
 		return nil, bad("nivel RAID invalido")
 	}
-	if len(devs) < n {
+	if len(req.Devices) < n {
 		return nil, bad("%s necesita al menos %d dispositivos", req.Level, n)
 	}
-	if req.Level == "single" && len(devs) != 1 {
+	if req.Level == "single" && len(req.Devices) != 1 {
 		return nil, bad("'single' usa exactamente un dispositivo (usa JBOD para varios discos sin RAID)")
 	}
+	var resolvedShort, devs []string
+	for _, d := range req.Devices {
+		short := d
+		if strings.HasPrefix(d, "prep:") {
+			part, err := prepareDataPartition(strings.TrimPrefix(d, "prep:"))
+			if err != nil {
+				return nil, err
+			}
+			short = part
+		}
+		resolvedShort = append(resolvedShort, short)
+		devs = append(devs, "/dev/"+short)
+	}
 	if mock {
-		if err := mockCreateVolume(req.Name, req.Level, req.Devices); err != nil {
+		if err := mockCreateVolume(req.Name, req.Level, resolvedShort); err != nil {
 			return nil, err
 		}
 		return H{"ok": true, "steps": []string{"mkfs.btrfs (" + req.Level + ")", "montado en /" + req.Name}}, nil

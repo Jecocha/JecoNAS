@@ -84,3 +84,21 @@ func encodeDNSBytes(s string) []byte {
 	}
 	return append(out, 0)
 }
+
+func TestPingLatencyRegex(t *testing.T) {
+	cases := []struct {
+		out string
+		lt  bool
+		val string
+	}{
+		{"Respuesta desde 192.168.2.228: bytes=32 tiempo<1ms TTL=64", true, "1"},
+		{"Respuesta desde 192.168.2.228: bytes=32 tiempo=2ms TTL=64", false, "2"},
+		{"64 bytes from 192.168.2.228: icmp_seq=1 ttl=64 time=0.84 ms", false, "0.84"},
+	}
+	for _, tc := range cases {
+		m := rePingTime.FindStringSubmatch(tc.out)
+		if len(m) != 3 || (m[1] == "<") != tc.lt || m[2] != tc.val {
+			t.Fatalf("regex mismatch on %q: got %v", tc.out, m)
+		}
+	}
+}

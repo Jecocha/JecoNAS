@@ -22,8 +22,10 @@ type netSeries struct {
 }
 
 type diskSeries struct {
-	Read  []float64
-	Write []float64
+	Read      []float64
+	Write     []float64
+	ReadIOPS  []float64
+	WriteIOPS []float64
 }
 
 var reMdDisk = regexp.MustCompile(`^md[0-9]+$`)
@@ -49,7 +51,7 @@ var cpuStat = struct {
 	diskReadHist:  []float64{0},
 	diskWriteHist: []float64{0},
 	netMap:        map[string]*netSeries{"all": {Rx: []float64{0}, Tx: []float64{0}}},
-	diskMap:       map[string]*diskSeries{"all": {Read: []float64{0}, Write: []float64{0}}},
+	diskMap:       map[string]*diskSeries{"all": {Read: []float64{0}, Write: []float64{0}, ReadIOPS: []float64{0}, WriteIOPS: []float64{0}}},
 }
 
 func readNetByIface() map[string][2]uint64 {
@@ -100,13 +102,13 @@ func readNetByIface() map[string][2]uint64 {
 	return m
 }
 
-func readDiskByDev() map[string][2]uint64 {
-	m := map[string][2]uint64{}
+func readDiskByDev() map[string][4]uint64 {
+	m := map[string][4]uint64{}
 	b, err := os.ReadFile("/proc/diskstats")
 	if err != nil {
 		return m
 	}
-	var allRd, allWr uint64
+	var allRIO, allWIO, allRd, allWr uint64
 	for _, line := range strings.Split(string(b), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 10 {
@@ -118,15 +120,19 @@ func readDiskByDev() map[string][2]uint64 {
 		if !isPhys && !isMd {
 			continue
 		}
+		rio, _ := strconv.ParseUint(f[3], 10, 64)
 		r, _ := strconv.ParseUint(f[5], 10, 64)
+		wio, _ := strconv.ParseUint(f[7], 10, 64)
 		w, _ := strconv.ParseUint(f[9], 10, 64)
-		m[dev] = [2]uint64{r, w}
+		m[dev] = [4]uint64{rio, wio, r, w}
 		if isPhys {
+			allRIO += rio
+			allWIO += wio
 			allRd += r
 			allWr += w
 		}
 	}
-	m["all"] = [2]uint64{allRd, allWr}
+	m["all"] = [4]uint64{allRIO, allWIO, allRd, allWr}
 	return m
 }
 
@@ -204,18 +210,24 @@ func cpuSampler() {
 			netKBs[k] = [2]float64{rxK, txK}
 		}
 
-		diskKBs := map[string][2]float64{}
+		diskStats := map[string][4]float64{}
 		for k, v := range curDisk {
-			var rdK, wrK float64
+			var rdIOPS, wrIOPS, rdK, wrK float64
 			if pv, ok := pDisk[k]; ok {
 				if v[0] >= pv[0] {
-					rdK = float64(v[0]-pv[0]) * 512.0 / 1024.0 / 2.0
+					rdIOPS = float64(v[0]-pv[0]) / 2.0
 				}
 				if v[1] >= pv[1] {
-					wrK = float64(v[1]-pv[1]) * 512.0 / 1024.0 / 2.0
+					wrIOPS = float64(v[1]-pv[1]) / 2.0
+				}
+				if v[2] >= pv[2] {
+					rdK = float64(v[2]-pv[2]) * 512.0 / 1024.0 / 2.0
+				}
+				if v[3] >= pv[3] {
+					wrK = float64(v[3]-pv[3]) * 512.0 / 1024.0 / 2.0
 				}
 			}
-			diskKBs[k] = [2]float64{rdK, wrK}
+			diskStats[k] = [4]float64{rdK, wrK, rdIOPS, wrIOPS}
 		}
 
 		if mock {
@@ -229,13 +241,13 @@ func cpuSampler() {
 				"eth1": {0, 0},
 				"wg0":  {35 + float64((step*4)%7)*18, 22 + float64((step*3)%6)*14},
 			}
-			diskKBs = map[string][2]float64{
-				"all":   {650 + float64((step*7)%11)*110, 240 + float64((step*3)%8)*60},
-				"md127": {610 + float64((step*7)%11)*105, 220 + float64((step*3)%8)*55},
-				"sda":   {165 + phase*26, 62 + float64((step*2)%6)*15},
-				"sdb":   {160 + phase*27, 58 + float64((step*3)%6)*14},
-				"sdc":   {168 + phase*25, 61 + float64((step*4)%6)*16},
-				"sdd":   {157 + phase*28, 59 + float64((step*5)%6)*15},
+			diskStats = map[string][4]float64{
+				"all":   {650 + float64((step*7)%11)*110, 240 + float64((step*3)%8)*60, 28 + phase*4, 14 + float64((step*3)%7)*3},
+				"md127": {610 + float64((step*7)%11)*105, 220 + float64((step*3)%8)*55, 25 + phase*3, 12 + float64((step*3)%7)*2},
+				"sda":   {165 + phase*26, 62 + float64((step*2)%6)*15, 7 + phase, 4 + float64(step%4)},
+				"sdb":   {160 + phase*27, 58 + float64((step*3)%6)*14, 7 + phase, 3 + float64(step%4)},
+				"sdc":   {168 + phase*25, 61 + float64((step*4)%6)*16, 7 + phase, 4 + float64(step%3)},
+				"sdd":   {157 + phase*28, 59 + float64((step*5)%6)*15, 7 + phase, 3 + float64(step%3)},
 			}
 		}
 
@@ -266,7 +278,7 @@ func cpuSampler() {
 			cpuStat.netRxHist = append([]float64(nil), allN.Rx...)
 			cpuStat.netTxHist = append([]float64(nil), allN.Tx...)
 		}
-		for k, v := range diskKBs {
+		for k, v := range diskStats {
 			s := cpuStat.diskMap[k]
 			if s == nil {
 				s = &diskSeries{}
@@ -274,9 +286,11 @@ func cpuSampler() {
 			}
 			s.Read = appendRing(s.Read, v[0], 30)
 			s.Write = appendRing(s.Write, v[1], 30)
+			s.ReadIOPS = appendRing(s.ReadIOPS, v[2], 30)
+			s.WriteIOPS = appendRing(s.WriteIOPS, v[3], 30)
 		}
 		for k := range cpuStat.diskMap {
-			if _, ok := diskKBs[k]; !ok {
+			if _, ok := diskStats[k]; !ok {
 				delete(cpuStat.diskMap, k)
 			}
 		}
@@ -603,8 +617,10 @@ func getHome(r *http.Request) (any, error) {
 	var mdKeys, physKeys []string
 	for k, s := range cpuStat.diskMap {
 		diskSeriesOut[k] = H{
-			"read":  append([]float64(nil), s.Read...),
-			"write": append([]float64(nil), s.Write...),
+			"read":      append([]float64(nil), s.Read...),
+			"write":     append([]float64(nil), s.Write...),
+			"readIops":  append([]float64(nil), s.ReadIOPS...),
+			"writeIops": append([]float64(nil), s.WriteIOPS...),
 		}
 		if k == "all" {
 			continue
@@ -662,7 +678,7 @@ func getHome(r *http.Request) (any, error) {
 		"netRxHist": netRx, "netTxHist": netTx, "diskReadHist": diskRd, "diskWriteHist": diskWr,
 		"netSeries": netSeriesOut, "netChoices": netChoices, "diskSeries": diskSeriesOut, "diskChoices": diskChoices,
 		"mem": memInfo(), "uptime": uptimeSec(), "time": time.Now().Format("2006-01-02 15:04:05 MST"),
-		"temps": temps(), "bays": bays, "volumes": vols,
+		"temps": temps(), "bays": bays, "extPorts": externalPortsSummary(), "sampleIntervalSec": 2, "volumes": vols,
 		"appsSummary": homeAppsSummary(), "ifaces": ifAddrs(), "lcd": lcdState(),
 		"pendingUpdates": updTot, "securityUpdates": updSec,
 	}, nil

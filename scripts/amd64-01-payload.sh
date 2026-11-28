@@ -299,7 +299,7 @@ if [ -d /etc/nut ]; then
 fi
 
 echo "=== [JecoNAS \${JN_VERSION}] Directorios, zram, sysctl, os-release y GRUB ==="
-mkdir -p /data /etc/jeconas /etc/wireguard
+mkdir -p /etc/jeconas /etc/wireguard
 chmod 0700 /etc/jeconas /etc/wireguard
 
 cat > /etc/default/zramswap <<'ZRAMEOF'

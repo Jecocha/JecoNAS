@@ -16,7 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static char g_ver[32] = "1.9.0";
+static char g_ver[32] = "1.9.1";
 static char g_state[32] = "foreigndisks";
 
 static int is_private_ipv4(uint32_t ip_be) {
@@ -179,20 +179,35 @@ static void send_redirect(int cfd, const char *loc) {
     write(cfd, hdr, (size_t)hlen);
 }
 
+static const char *FAVICON_SVG =
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+    "<rect x='4' y='8' width='56' height='48' rx='8' fill='#0f172a' stroke='#0ea5e9' stroke-width='3'/>"
+    "<rect x='11' y='16' width='8' height='30' rx='2' fill='#1e293b' stroke='#334155' stroke-width='1.5'/>"
+    "<rect x='22' y='16' width='8' height='30' rx='2' fill='#1e293b' stroke='#334155' stroke-width='1.5'/>"
+    "<rect x='33' y='16' width='8' height='30' rx='2' fill='#1e293b' stroke='#334155' stroke-width='1.5'/>"
+    "<rect x='44' y='16' width='9' height='30' rx='2' fill='#1e293b' stroke='#334155' stroke-width='1.5'/>"
+    "<rect x='13' y='19' width='4' height='3' rx='1' fill='#38bdf8'/>"
+    "<rect x='24' y='19' width='4' height='3' rx='1' fill='#38bdf8'/>"
+    "<rect x='35' y='19' width='4' height='3' rx='1' fill='#38bdf8'/>"
+    "<rect x='46.5' y='19' width='4' height='3' rx='1' fill='#38bdf8'/>"
+    "<circle cx='15' cy='50.5' r='2.2' fill='#22c55e'/><circle cx='24' cy='50.5' r='2' fill='#38bdf8'/></svg>";
+
 static const char *CSS_HEAD =
     "<!DOCTYPE html><html lang='es'><head><meta charset='UTF-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
     "<title>JecoNAS OS - Asistente de Instalación</title>"
+    "<link rel='icon' type='image/svg+xml' href='/favicon.svg'>"
     "<style>body{background:#0b111b;color:#e2e8f0;font-family:system-ui,Segoe UI,sans-serif;margin:0;padding:24px}"
     ".box{max-width:760px;margin:0 auto;background:#111a28;border:1px solid #1e293b;border-radius:8px;padding:20px}"
     "h1{margin:0 0 6px;font-size:20px;color:#38bdf8}.sub{font-size:13px;color:#94a3b8;margin-bottom:16px}"
     ".warn{background:rgba(245,158,11,.12);border:1px solid #f59e0b;color:#fbbf24;padding:10px 12px;border-radius:6px;font-size:13px;margin:12px 0}"
+    ".info{background:rgba(56,189,248,.1);border:1px solid #0ea5e9;color:#bae6fd;padding:10px 12px;border-radius:6px;font-size:13px;margin:12px 0}"
     ".danger{background:rgba(239,68,68,.12);border:1px solid #ef4444;color:#fca5a5;padding:10px 12px;border-radius:6px;font-size:13px;margin:12px 0}"
     "table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}th,td{padding:8px;border-bottom:1px solid #1e293b;text-align:left}"
     "th{color:#94a3b8;font-weight:600}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}"
-    "button{padding:9px 14px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;cursor:pointer;font-weight:600}"
+    "button,a.btn{display:inline-block;padding:9px 14px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;cursor:pointer;font-weight:600;text-decoration:none;font-size:13px}"
     ".prim{background:#0284c7;border-color:#0ea5e9;color:#fff}.red{background:#b91c1c;border-color:#ef4444;color:#fff}"
-    "pre{background:#090d16;border:1px solid #1e293b;padding:12px;border-radius:6px;font-size:12px;max-height:360px;overflow:auto;white-space:pre-wrap}"
+    "pre{background:#090d16;border:1px solid #1e293b;padding:12px;border-radius:6px;font-size:12px;min-height:160px;max-height:280px;overflow-y:auto;overflow-x:auto;white-space:pre-wrap;overscroll-behavior:contain;user-select:text;-webkit-user-select:text}"
     "</style></head><body><div class='box'>";
 
 static void handle_http_client(int cfd) {
@@ -204,12 +219,22 @@ static void handle_http_client(int cfd) {
     char method[16] = {0}, path[128] = {0};
     sscanf(req, "%15s %127s", method, path);
 
+    if (strcmp(method, "GET") == 0 && (strcmp(path, "/favicon.svg") == 0 || strcmp(path, "/favicon.ico") == 0)) {
+        send_http_resp(cfd, "200 OK", "image/svg+xml", FAVICON_SVG, strlen(FAVICON_SVG));
+        close(cfd);
+        return;
+    }
+
     if (strcmp(method, "GET") == 0 && strcmp(path, "/status") == 0) {
-        char logbuf[4096];
+        char logbuf[16384];
         FILE *lf = fopen("/tmp/jn-inst.log", "r");
         if (!lf) {
             snprintf(logbuf, sizeof(logbuf), "Esperando inicio...");
         } else {
+            fseek(lf, 0, SEEK_END);
+            long fsz = ftell(lf);
+            if (fsz > (long)(sizeof(logbuf) - 1)) fseek(lf, fsz - (long)(sizeof(logbuf) - 1), SEEK_SET);
+            else fseek(lf, 0, SEEK_SET);
             size_t r = fread(logbuf, 1, sizeof(logbuf) - 1, lf);
             logbuf[r] = '\0';
             fclose(lf);
@@ -228,7 +253,8 @@ static void handle_http_client(int cfd) {
             fprintf(mem, "<h1>JecoNAS OS %s — Inicializando NAS</h1>"
                          "<div class='sub'>Particionando discos, creando RAID-1 sistema (<code>/dev/md0</code>) y preparando instalación... El NAS se reiniciará automáticamente al terminar.</div>"
                          "<pre id='log'>Cargando...</pre>"
-                         "<script>async function p(){try{let r=await fetch('/status');document.getElementById('log').textContent=await r.text();}catch(e){document.getElementById('log').textContent+='\\nReiniciando... Recarga tras 3-4 min.';}}p();setInterval(p,2000);</script>"
+                         "<div id='phase-msg' class='info' style='display:none;'></div>"
+                         "<script>var lastTxt='',t=null,down=false;async function p(){var el=document.getElementById('log');try{var r=await fetch('/status',{cache:'no-store'});if(!r.ok)throw 0;var txt=await r.text();if(txt!==lastTxt){var atB=(el.scrollHeight-el.scrollTop-el.clientHeight)<36;el.textContent=txt;lastTxt=txt;if(atB)el.scrollTop=el.scrollHeight;}if(down){document.getElementById('phase-msg').style.display='none';down=false;}}catch(e){down=true;var m=document.getElementById('phase-msg');m.style.display='block';m.innerHTML='<b>Reiniciando e instalando JecoNAS OS en /dev/md0...</b> El registro anterior queda congelado para que puedas leerlo sin saltos. Espera ~2-3 min o abre el panel cuando termine: <a class=\"btn prim\" style=\"margin-left:8px;\" href=\"https://'+location.hostname+'\">Abrir Panel Web</a>';}}p();t=setInterval(p,1500);</script>"
                          "</div></body></html>", g_ver);
             fclose(mem);
             send_http_resp(cfd, "200 OK", "text/html; charset=utf-8", buf, sz);
@@ -329,7 +355,7 @@ static void handle_http_client(int cfd) {
         append_disks_html(mem, &dcnt);
         if (dcnt > 0) {
             fputs("<div class='danger'><label><input type='checkbox' name='confirm' value='yes' required> "
-                  "<b>Entiendo que se borrarán todos los datos</b> de los discos seleccionados arriba para crear <code>/dev/md0</code> (4 GB sistema) e instalar JecoNAS OS limpio.</label></div>", mem);
+                  "<b>Entiendo que se borrarán todos los datos</b> de los discos seleccionados arriba para crear <code>/dev/md0</code> (4 GB sistema), <code>/dev/md1</code> (swap) y la partición libre para datos.</label></div><div class='info'>Tras reiniciar, entrarás al Panel Web donde podrás elegir <b>RAID 1 / RAID 5 / RAID 6 / RAID 10 / JBOD / Single</b> y crear tu volumen de datos.</div>", mem);
         }
         fputs("<div class='row'>", mem);
         if (dcnt > 0) {

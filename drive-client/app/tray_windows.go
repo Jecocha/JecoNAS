@@ -177,10 +177,13 @@ func trayWndProc(hwnd syscall.Handle, umsg uint32, wParam, lParam uintptr) uintp
 func runTrayLoop() {
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	clsName, _ := syscall.UTF16PtrFromString("JecoBackUpDriveTrayClass")
-	icon, _, _ := procLoadIconW.Call(0, idiApplication)
+	icon, _, _ := procLoadIconW.Call(hInst, 1)
+	if icon == 0 {
+		icon, _, _ = procLoadIconW.Call(0, idiApplication)
+	}
 	wc := wndClassExW{
 		Size: uint32(unsafe.Sizeof(wndClassExW{})), WndProc: syscall.NewCallback(trayWndProc),
-		Instance: syscall.Handle(hInst), Icon: syscall.Handle(icon), ClassName: clsName,
+		Instance: syscall.Handle(hInst), Icon: syscall.Handle(icon), IconSm: syscall.Handle(icon), ClassName: clsName,
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	hwnd, _, _ := procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(clsName)), uintptr(unsafe.Pointer(clsName)), 0, 0, 0, 0, 0, 0, 0, hInst, 0)

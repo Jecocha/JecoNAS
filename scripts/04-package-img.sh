@@ -102,10 +102,11 @@ for d in $DISKS; do
     wipefs -a "/dev/$d" >/dev/null 2>&1 || true
     sgdisk -Z "/dev/$d" >/dev/null 2>&1 || true
     dd if=/dev/zero of="/dev/$d" bs=1M count=2 status=none 2>/dev/null || true
-    echo "[disk-init] Particionando GPT /dev/$d (4 GiB root + 512 MiB swap)..."
+    echo "[disk-init] Particionando GPT /dev/$d (4 GiB root + 512 MiB swap + particion datos)..."
     sgdisk -o "/dev/$d" >/dev/null
     sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null
     sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
+    sgdisk -n 3:0:0 -t 3:fd00 -c 3:data "/dev/$d" >/dev/null
     partprobe "/dev/$d" >/dev/null 2>&1 || true
     udevadm settle --timeout=5 >/dev/null 2>&1 || sleep 1
     P1="$P1 /dev/${d}1"
@@ -211,7 +212,8 @@ if grep -Eq '(^|[[:space:]])(reason=)?factory([[:space:]]|$)' /proc/cmdline 2>/d
             dd if=/dev/zero of="/dev/$d" bs=1M count=2 status=none 2>/dev/null || true
             sgdisk -o "/dev/$d" >/dev/null
             sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null
-            sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/d" >/dev/null 2>&1 || sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
+            sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
+            sgdisk -n 3:0:0 -t 3:fd00 -c 3:data "/dev/$d" >/dev/null
             partprobe "/dev/$d" >/dev/null 2>&1 || true
         done
         sleep 2
@@ -288,6 +290,7 @@ if [ ! -s /tmp/md0_parts.tsv ]; then
             sgdisk -o "/dev/$d" >/dev/null 2>&1 || true
             sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null 2>&1 || true
             sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null 2>&1 || true
+            sgdisk -n 3:0:0 -t 3:fd00 -c 3:data "/dev/$d" >/dev/null 2>&1 || true
             partprobe "/dev/$d" >/dev/null 2>&1 || true
             BP1="$BP1 /dev/${d}1"
             BP2="$BP2 /dev/${d}2"

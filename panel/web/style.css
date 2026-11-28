@@ -507,26 +507,62 @@ select.form-control option { background-color: var(--bg-darker); color: var(--te
 /* Bay Drive Visual Representation */
 .bay-container {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  margin-bottom: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
 }
 .bay-slot {
   background-color: var(--bg-subpanel);
   border: 1px solid var(--border);
   border-radius: 3px;
-  padding: 8px;
+  padding: 5px 6px;
   text-align: center;
   position: relative;
   transition: all 0.2s;
 }
-.bay-slot.empty { opacity: 0.5; border-style: dashed; }
+.bay-slot.empty { opacity: 0.55; border-style: dashed; }
 .bay-slot.healthy { border-top: 3px solid var(--success); }
 .bay-slot.warning { border-top: 3px solid var(--warning); }
 .bay-slot.failed { border-top: 3px solid var(--danger); }
 .bay-num { font-size: 10px; font-weight: bold; color: var(--text-dim); font-family: var(--font-mono); }
-.bay-title { font-weight: 600; font-size: 11px; color: var(--text-bright); margin: 4px 0; }
-.bay-meta { font-size: 10px; color: var(--text-dim); font-family: var(--font-mono); }
+.bay-title { font-weight: 600; font-size: 11px; color: var(--text-bright); margin: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bay-meta { font-size: 10px; color: var(--text-dim); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ext-ports-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.ext-port-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background-color: var(--bg-darker);
+  border: 1px dashed var(--border);
+  border-radius: 3px;
+  padding: 4px 8px;
+  font-size: 10px;
+  min-width: 0;
+}
+.ext-port-slot.connected {
+  border-style: solid;
+  border-left: 3px solid var(--success);
+  background-color: var(--bg-subpanel);
+}
+.ext-port-lbl {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ext-port-val {
+  color: var(--text-bright);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ext-port-slot:not(.connected) .ext-port-val { color: var(--text-dim); }
 
 /* Toast Notifications (WinBox dark style) */
 #toast-container {
