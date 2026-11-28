@@ -748,7 +748,7 @@ func TestAdminRedirectAndNetwork709Defaults(t *testing.T) {
 
 func TestChangelogEndpoint760(t *testing.T) {
 	origVer := Version
-	Version = "1.8.0"
+	Version = "1.9.0"
 	defer func() { Version = origVer }()
 
 	req := httptest.NewRequest("GET", "/api/changelog", nil)
@@ -757,7 +757,7 @@ func TestChangelogEndpoint760(t *testing.T) {
 		t.Fatalf("getChangelog failed: %v", err)
 	}
 	doc, ok := res.(map[string]any)
-	if !ok || doc["current"] != "1.8.0" {
+	if !ok || doc["current"] != "1.9.0" {
 		t.Fatalf("unexpected changelog root: %#v", res)
 	}
 	rels, ok := doc["releases"].([]any)
@@ -765,8 +765,8 @@ func TestChangelogEndpoint760(t *testing.T) {
 		t.Fatalf("expected >= 10 changelog releases, got %T len=%d", doc["releases"], len(rels))
 	}
 	first, _ := rels[0].(map[string]any)
-	if first["version"] != "1.8.0" || first["type"] != "minor" {
-		t.Fatalf("expected newest release 1.8.0 (minor), got %#v", first)
+	if first["version"] != "1.9.0" || first["type"] != "minor" {
+		t.Fatalf("expected newest release 1.9.0 (minor), got %#v", first)
 	}
 }
 
@@ -1142,5 +1142,25 @@ func TestTransmissionSecurityConfigAndLifecycle(t *testing.T) {
 	}
 	if _, ok := getInstalledApp("transmission"); ok {
 		t.Fatalf("transmission should be removed from installed registry")
+	}
+}
+
+
+func TestJecoNASDiscoveryBeacon(t *testing.T) {
+	origVer, origMock := Version, mock
+	Version = "1.9.0"
+	mock = true
+	defer func() { Version, mock = origVer, origMock }()
+
+	b, err := buildDiscoveryBeaconJSON()
+	if err != nil {
+		t.Fatalf("buildDiscoveryBeaconJSON failed: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("invalid beacon json: %v", err)
+	}
+	if m["product"] != "JecoNAS" || m["version"] != "1.9.0" || m["mode"] != "panel" {
+		t.Fatalf("unexpected beacon payload: %#v", m)
 	}
 }

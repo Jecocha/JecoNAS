@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.9.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | JecoNAS Finder LAN, Kernel 6.18.65-rn104, Asistente de discos nuevos en initrd y mejoras UI |
 | **1.8.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Transmission 4.1.4 (BitTorrent) y auditoría de seguridad profunda (RN104 + x86-64) |
 | **1.7.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Actualizador online directo desde GitHub Releases (Jecocha/JecoNAS) |
 | **1.6.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Idioma español y rutas de recursos en AirDC++ |
@@ -27,6 +28,14 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.9.0 — JecoNAS Finder LAN, Kernel 6.18.65-rn104, Asistente de discos nuevos en initrd y mejoras UI (2026-11-28)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Nuevo descubridor de red local (UDP 57750 + mDNS _jeconas._tcp.local) y utilidad portátil JecoNAS-Finder.exe para Windows con apertura directa del Panel, carpetas Samba (\\IP) y detección incluso en modo instalador.
+- Kernel RN104 actualizado a Linux 6.18.65-rn104 (LTS) y rootfs ARM sincronizado con las últimas actualizaciones de seguridad y sistema base de Debian 13.8.
+- Initrd inteligente en ReadyNAS RN104: auto-instalación en discos vírgenes, mini-asistente web en http://<IP> (con re-escaneo hot-plug y confirmación de borrado) si hay particiones ajenas, agrupación por Array UUID y asimilación segura del espejo md0 antiguo sin perder datos, además de soporte para Factory Default físico y usuario Transmission.
+- Mejoras UI y seguridad: doble confirmación de contraseña nueva (si está oculta), favicon NAS propio + título dinámico 'JecoNAS OS <ver> | <host>', subida manual de firmware con botón compacto, versión +armhf/+amd64 en Actualización Online, reordenación de Avanzado (1.ª Consola y Logs, 2.ª Actualizaciones y Firmware) y barra superior más limpia sin contador de sesión.
+- Documentación completa y paquete ligero de Recuperación USB para ReadyNAS RN104 (docs/RECUPERACION-USB-RN104.md y JecoNAS-1.9.0-RN104-USB-Recovery.zip).
 
 ## v1.8.0 — Transmission 4.1.4 (BitTorrent) y auditoría de seguridad profunda (RN104 + x86-64) (2026-11-28)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

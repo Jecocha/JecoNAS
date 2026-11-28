@@ -15,8 +15,8 @@ cd "$KSRC_DIR"
 export ARCH=arm CROSS_COMPILE="$CROSS"
 
 # --- 1. version LTS fijada + verificacion SHA256 obligatoria ----------------
-KVER="${KVER:-6.18.63}"
-PINNED_SHA256="81764a545072d160748beff4d9de2e7d95aa9f16e8261110288f067a2cc61d71"
+KVER="${KVER:-6.18.65}"
+PINNED_SHA256="c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d"
 echo "[kernel] Version LTS fijada: $KVER"
 MAJ=${KVER%%.*}
 TARBALL="linux-$KVER.tar.xz"
@@ -24,12 +24,12 @@ if [ ! -f "$TARBALL" ]; then
   curl -fL -o "$TARBALL.part" "https://cdn.kernel.org/pub/linux/kernel/v${MAJ}.x/$TARBALL"
   mv "$TARBALL.part" "$TARBALL"
 fi
-if [ "$KVER" = "6.18.63" ]; then
+if [ "$KVER" = "6.18.65" ]; then
   echo "${PINNED_SHA256}  ${TARBALL}" | sha256sum -c -
 elif [ -n "${KVER_SHA256:-}" ]; then
   echo "${KVER_SHA256}  ${TARBALL}" | sha256sum -c -
 else
-  echo "[kernel] ERROR: define KVER_SHA256 para compilar una version distinta de 6.18.63"
+  echo "[kernel] ERROR: define KVER_SHA256 para compilar una version distinta de 6.18.65"
   exit 1
 fi
 SRC="$KSRC_DIR/linux-$KVER"
@@ -92,7 +92,7 @@ done
 grep -q "^CONFIG_WIREGUARD=[ym]" .config || { echo "[kernel] ERROR: WIREGUARD"; exit 1; }
 grep -q "^CONFIG_PPPOE=[ym]" .config || { echo "[kernel] ERROR: PPPOE"; exit 1; }
 grep -q "^CONFIG_VLAN_8021Q=[ym]" .config || { echo "[kernel] ERROR: VLAN_8021Q"; exit 1; }
-cp .config "$KSRC_DIR/config-$KVER-jeconas"
+cp .config "$KSRC_DIR/config-$KVER-rn104"
 
 echo "[kernel] compilando $(nproc) hilos..."
 make -j"$(nproc)" zImage modules marvell/armada-370-netgear-rn104.dtb 2>&1 | grep -E "error|warning: .*atags|^  (LD|OBJCOPY|Kernel)" || true

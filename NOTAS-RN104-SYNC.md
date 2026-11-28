@@ -57,3 +57,17 @@ Durante el port de JecoNAS 1.6.3 a `x86-64` (`amd64`), se han adoptado convencio
   - `rustdesk-server-1.1.16-armhf.japp` (`5,060,396` B): `add19c56663e4c03bca72bab2e7a957289df6c0aec1dea3a84114da73f0dec2e`
   - `transmission-4.1.4-armhf.japp` (`1,860,162` B): `141d81d70ccf6e5bd68baeacc01b75a309b5c526dae597f389cdf055cd190881`
   - `transmission-4.1.4-amd64.japp` (`2,454,952` B): `cd413c3dfc9ff344974c4932a956972ccd1ee269442b767ab9df7ab755ed1d76`
+
+## 7. Release unificada `v1.9.0` (`1.9.0+armhf` y `1.9.0+amd64`)
+- **Novedades clave:** `JecoNAS Finder` (UDP `57750` + mDNS `_jeconas._tcp.local` + `JecoNAS-Finder.exe`), Kernel RN104 `6.18.65-rn104` + paquetes Debian 13.8 actualizados, asistente web/auto-inicialización en `initrd` y asimilación segura de `md0` por `Array UUID`, guía USB Recovery, favicon NAS + título dinámico, doble confirmación de clave, botón compacto de firmware manual, `+armhf`/`+amd64` en Actualización Online, reordenación de `Avanzado` y topbar sin contador de sesión.
+- **SHA-256 finales verificados (`v1.9.0`):**
+  - `JecoNAS-1.9.0-arm.img` (`92,114,944` B): `011c82b374afd14fdd425e89ea8568b6b63ec3e6464d309600e481391c361c47`
+  - `JecoNAS-1.9.0-amd64.iso` (`1,008,730,112` B): `8fcaaba9489536d4779773abc2ba12e7708e185a57b5bcbe8edd34c72cd24ee1`
+  - `JecoNAS-1.9.0-amd64.jup` (`7,698,644` B): `29511477cac90de2007296443dded3d463cdcda72c638338fb27c09635769f3c`
+  - `JecoNAS-1.9.0-RN104-USB-Recovery.zip` (`5,890,423` B): `bbaa80045065a34a653268c6d336f64a18f73cb73f766daf139d4d194bc80b0e`
+  - `JecoNAS-Finder.exe` (`6,165,504` B): `d8fd662b7bb38473edd33f2d784acaa056acef18de011c5a9b3675b8cb4e299f`
+  - `JecoBackUpDrive-Setup.exe` (`8,575,488` B): `553c63d3023aa610da4f5c037230226214ec8d6dca9e7516be583fe5a2f8d679`
+  - `airdcpp-2.14.0-armhf.japp` (`14,620,430` B): `d8729ac6be3aa7ee0b3137359e7bd45f7f3e2bf3ab4cbf67cdded791c6ecc370`
+  - `rustdesk-server-1.1.16-armhf.japp` (`5,060,396` B): `add19c56663e4c03bca72bab2e7a957289df6c0aec1dea3a84114da73f0dec2e`
+  - `transmission-4.1.4-armhf.japp` (`1,860,162` B): `141d81d70ccf6e5bd68baeacc01b75a309b5c526dae597f389cdf055cd190881`
+  - `transmission-4.1.4-amd64.japp` (`2,454,952` B): `cd413c3dfc9ff344974c4932a956972ccd1ee269442b767ab9df7ab755ed1d76`

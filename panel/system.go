@@ -639,7 +639,7 @@ func getHome(r *http.Request) (any, error) {
 	}
 	kernel := readFileTrim("/proc/sys/kernel/osrelease")
 	if mock {
-		kernel = "6.18.y-jeconas (simulado)"
+		kernel = "6.18.y-rn104 (simulado)"
 	}
 	cpuModel := "Marvell Armada 370 (ARMv7 PJ4B) @ 1.2 GHz"
 	if runtime.GOARCH == "amd64" {

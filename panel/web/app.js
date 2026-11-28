@@ -6,11 +6,18 @@ let activeStorSubtab = 'disks';
 let activeNetSubtab = 'ifaces';
 let activeUsrSubtab = 'users';
 let activeShrSubtab = 'shares';
-let activeAdvSubtab = 'services';
+let activeAdvSubtab = 'console';
 let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
+let currentVersion = '1.9.0';
+let currentHostname = 'jeconas';
+function updatePageTitle(ver, host) {
+  if (ver) currentVersion = ver;
+  if (host) currentHostname = host;
+  document.title = `JecoNAS OS ${currentVersion} | ${currentHostname}`;
+}
 let detectedPhysIfaces = ['eth0', 'eth1'];
 let netIfaceCardsSig = '';
 
@@ -18,6 +25,9 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
   if (platform) currentPlatform = platform;
   if (arch) currentArch = arch;
   const fv = fullVersion || (version ? `${version}+${currentArch === 'amd64' ? 'amd64' : 'armhf'}` : '');
+  if (version) currentVersion = version;
+  if (hostname) currentHostname = hostname;
+  updatePageTitle(currentVersion, currentHostname);
   const topVer = document.getElementById('top-version');
   if (topVer && fv) topVer.innerText = fv;
   const chgBadge = document.getElementById('chg-current-badge');
@@ -27,7 +37,7 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
   if (currentPlatform !== 'pc') return;
 
   const titleHost = hostname || model || 'x86-64';
-  if (version) document.title = `JecoNAS ${version} | ${titleHost}`;
+  updatePageTitle(version || currentVersion, titleHost);
   const sub = document.getElementById('brand-sub');
   if (sub) sub.innerText = model ? `${model} (x86-64)` : 'PC x86-64 (Debian 13)';
   const cpuLbl = document.getElementById('sys-cpu-lbl');
@@ -69,9 +79,11 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
   const fwTitle = document.getElementById('fw-card-title');
   if (fwTitle) fwTitle.innerText = 'ACTUALIZACIÓN OFFLINE DE JECONAS (.JUP)';
   const fwDropT = document.getElementById('fw-drop-title');
-  if (fwDropT) fwDropT.innerText = '📦 Haga clic o arrastre aquí el paquete de actualización JecoNAS (.jup)';
+  if (fwDropT) fwDropT.innerText = '📦 ACTUALIZACIÓN OFFLINE MANUAL (.JUP)';
   const fwDropS = document.getElementById('fw-drop-sub');
-  if (fwDropS) fwDropS.innerText = 'Actualización offline x86-64 (.jup): validación automática de manifest.json, arquitectura amd64, SHA-256 y binario ELF64';
+  if (fwDropS) fwDropS.innerText = 'Sube o arrastra aquí un paquete .jup: validación automática de manifest.json, arquitectura amd64, SHA-256 y binario ELF64';
+  const fwManBtn = document.getElementById('btn-fw-manual-upload');
+  if (fwManBtn) fwManBtn.innerText = 'Subir paquete (.jup)';
   const fwInp = document.getElementById('fw-file-input');
   if (fwInp) fwInp.accept = '.jup,.tar.gz,.tgz';
 
@@ -335,9 +347,9 @@ function loadTabData(tab) {
 }
 
 function switchAdvSubtab(sub) {
-  if (!['services', 'sys', 'updates', 'console'].includes(sub)) sub = 'services';
+  if (!['console', 'updates', 'services', 'sys'].includes(sub)) sub = 'console';
   activeAdvSubtab = sub;
-  ['services', 'sys', 'updates', 'console'].forEach(s => {
+  ['console', 'updates', 'services', 'sys'].forEach(s => {
     document.getElementById('adv-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('adv-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
@@ -368,7 +380,7 @@ async function checkSession() {
     document.getElementById('top-host').innerText = s.hostname || 'jeconas';
     if (s.version) {
       document.getElementById('top-version').innerText = s.version;
-      document.title = `JecoNAS ${s.version} | ReadyNAS RN104`;
+      updatePageTitle(s.version, s.hostname || 'jeconas');
     }
     applyPlatformBranding(s.platform, s.arch, s.version, s.hostname, '', s.fullVersion);
     const keyBtn = document.getElementById('btn-admin-pass');
@@ -561,6 +573,11 @@ function openAdminPassModal(forced = false) {
   if (modal && !modal.classList.contains('open')) {
     document.getElementById('adm-old-pass').value = '';
     document.getElementById('adm-new-pass').value = '';
+    const p2 = document.getElementById('adm-new-pass2');
+    if (p2) p2.value = '';
+    const chk = document.getElementById('adm-show-pass');
+    if (chk) chk.checked = false;
+    toggleAdminPassVis(false);
   }
   const warn = document.getElementById('adm-must-change-msg');
   if (warn) warn.style.display = forced ? 'block' : 'none';
@@ -571,14 +588,54 @@ function openAdminPassModal(forced = false) {
   showModal('modal-admin-pass');
 }
 
+function toggleAdminPassVis(show) {
+  const t = show ? 'text' : 'password';
+  ['adm-old-pass', 'adm-new-pass', 'adm-new-pass2'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.type = t;
+  });
+  const wrap2 = document.getElementById('adm-new-pass2-wrap');
+  const p2 = document.getElementById('adm-new-pass2');
+  if (wrap2) wrap2.style.display = show ? 'none' : 'block';
+  if (p2) p2.required = !show;
+  const mm = document.getElementById('adm-pass-mismatch');
+  if (show && mm) mm.style.display = 'none';
+  if (!show) checkAdminPassMatch();
+}
+
+function checkAdminPassMatch() {
+  const show = !!document.getElementById('adm-show-pass')?.checked;
+  const mm = document.getElementById('adm-pass-mismatch');
+  if (show) {
+    if (mm) mm.style.display = 'none';
+    return true;
+  }
+  const p1 = document.getElementById('adm-new-pass')?.value || '';
+  const p2 = document.getElementById('adm-new-pass2')?.value || '';
+  const mismatch = p2.length > 0 && p1 !== p2;
+  if (mm) mm.style.display = mismatch ? 'block' : 'none';
+  return p1 === p2;
+}
+
 async function submitAdminPassword(e) {
   e.preventDefault();
+  const show = !!document.getElementById('adm-show-pass')?.checked;
+  const oldPass = document.getElementById('adm-old-pass').value;
+  const newPass = document.getElementById('adm-new-pass').value;
+  const newPass2 = document.getElementById('adm-new-pass2')?.value || '';
+  if (!show && newPass !== newPass2) {
+    const mm = document.getElementById('adm-pass-mismatch');
+    if (mm) mm.style.display = 'block';
+    toast('Las contraseñas nuevas no coinciden', 'err');
+    document.getElementById('adm-new-pass2')?.focus();
+    return;
+  }
   try {
     const r = await req('/api/auth/password', {
       method: 'POST',
       body: JSON.stringify({
-        old: document.getElementById('adm-old-pass').value,
-        new: document.getElementById('adm-new-pass').value
+        old: oldPass,
+        new: newPass
       })
     });
     mustChangePassword = false;
@@ -602,6 +659,7 @@ async function loadHome() {
   try {
     const h = await req('/api/home');
     document.getElementById('top-host').innerText = h.hostname;
+    updatePageTitle(h.version || currentVersion, h.hostname);
     document.getElementById('top-cpu').innerText = h.cpu.toFixed(1) + '%';
     const ramTot = h.mem.MemTotal || (512 << 20);
     const ramAvail = h.mem.MemAvailable || 0;
@@ -3498,19 +3556,23 @@ function renderFWOnline(rel) {
   const badge = document.getElementById('fw-online-badge');
   const box = document.getElementById('fw-online-info');
   if (!rel || !box) return;
+  const archTag = currentArch === 'amd64' ? 'amd64' : 'armhf';
+  const latestDisp = (rel.latestVersion && rel.assetName && !String(rel.latestVersion).includes('+'))
+    ? `${rel.latestVersion}+${archTag}`
+    : (rel.latestVersion || '');
   if (badge) {
     badge.style.display = 'inline-block';
     if (rel.updateAvailable) {
       badge.className = 'status-tag status-yellow';
-      badge.innerText = 'NUEVA v' + rel.latestVersion;
+      badge.innerText = 'NUEVA v' + latestDisp;
     } else {
       badge.className = 'status-tag status-green';
-      badge.innerText = 'AL DÍA (v' + rel.latestVersion + ')';
+      badge.innerText = 'AL DÍA (v' + latestDisp + ')';
     }
   }
   const pubDate = rel.publishedAt ? String(rel.publishedAt).slice(0, 10) : '-';
   const shaLbl = rel.hasSha256 ? '<span style="color:var(--success);">SHA256SUMS.txt disponible</span>' : '<span style="color:var(--text-dim);">sin SHA256SUMS.txt</span>';
-  const btnLbl = rel.updateAvailable ? `⬇ Descargar y Validar v${esc(rel.latestVersion)}` : `↻ Re-descargar v${esc(rel.latestVersion)}`;
+  const btnLbl = rel.updateAvailable ? `⬇ Descargar y Validar v${esc(latestDisp)}` : `↻ Re-descargar v${esc(latestDisp)}`;
   const btnCls = rel.updateAvailable ? 'wb-btn success' : 'wb-btn';
   const assetRow = rel.assetName
     ? `<div class="kv-row"><span class="k">Paquete compatible:</span><span class="v"><code>${esc(rel.assetName)}</code> (${formatBytes(rel.assetSize || 0)}) · ${shaLbl}</span></div>`
@@ -3526,7 +3588,7 @@ function renderFWOnline(rel) {
   box.innerHTML = `
     <div class="kv-list">
       <div class="kv-row"><span class="k">Última Release:</span><span class="v"><b>${esc(rel.title || rel.tag)}</b> (<code>${esc(rel.tag)}</code> · ${esc(pubDate)})${releaseLinkHtml}</span></div>
-      <div class="kv-row"><span class="k">Instalada / Última:</span><span class="v"><code>${esc(rel.currentVersion || '')}</code> → <code>${esc(rel.latestVersion || '')}</code> (comprobado ${esc(rel.checkedAt || '-')})</span></div>
+      <div class="kv-row"><span class="k">Instalada / Última:</span><span class="v"><code>${esc(rel.currentVersion || '')}</code> → <code>${esc(latestDisp)}</code> (comprobado ${esc(rel.checkedAt || '-')})</span></div>
       ${assetRow}
     </div>
     ${notesHtml}
@@ -3599,10 +3661,9 @@ function renderStagedFW(s) {
 
 const dropzone = document.getElementById('fw-dropzone');
 if (dropzone) {
-  dropzone.onclick = () => document.getElementById('fw-file-input').click();
   dropzone.ondragover = e => { e.preventDefault(); dropzone.style.borderColor = 'var(--accent)'; };
-  dropzone.ondragleave = () => { dropzone.style.borderColor = 'var(--border-light)'; };
-  dropzone.ondrop = e => { e.preventDefault(); dropzone.style.borderColor = 'var(--border-light)'; if (e.dataTransfer.files.length) uploadFirmwareFile(e.dataTransfer.files[0]); };
+  dropzone.ondragleave = () => { dropzone.style.borderColor = 'var(--border)'; };
+  dropzone.ondrop = e => { e.preventDefault(); dropzone.style.borderColor = 'var(--border)'; if (e.dataTransfer.files.length) uploadFirmwareFile(e.dataTransfer.files[0]); };
 }
 
 function handleFWFileSelect(input) { if (input.files.length) uploadFirmwareFile(input.files[0]); }

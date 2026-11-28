@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS 1.8.0 | ReadyNAS RN104</title>
-  <link rel="stylesheet" href="style.css?v=1.8.0">
+  <title>JecoNAS OS 1.9.0 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.9.0">
+  <link rel="stylesheet" href="style.css?v=1.9.0">
 </head>
 <body>
 
@@ -17,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.8.0</span>
+      <span class="badge" id="top-version">1.9.0</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -26,7 +27,6 @@
       <div class="stat-pill"><span class="lbl">CPU:</span><span class="val" id="top-cpu">0%</span></div>
       <div class="stat-pill"><span class="lbl">RAM:</span><span class="val" id="top-ram">0 / 512 MB</span></div>
       <div class="stat-pill"><span class="lbl">UPTIME:</span><span class="val" id="top-uptime">0h 00m</span></div>
-      <div class="stat-pill" id="top-idle" style="display:none; cursor:pointer;" data-act="jump-tab" data-tab="avanzado" data-subtab="sys" title="Tiempo restante antes del cierre de sesión por inactividad (clic para configurar)"><span class="lbl">SESIÓN:</span><span class="val" id="top-idle-val">5:00</span></div>
       <button class="btn-logout" id="btn-tasks" onclick="openTasksModal()" title="Ver tareas en curso e historial">📋 Tareas<span id="tasks-badge" class="badge" style="display:none; margin-left:5px; font-size:10px; padding:1px 5px;">0</span></button>
       <button class="btn-logout" id="btn-admin-pass" onclick="openAdminPassModal()" title="Cambiar clave de acceso al panel">🔑 Clave</button>
       <button class="btn-logout" onclick="logout()">Salir</button>
@@ -65,7 +65,7 @@
           <div class="wb-card-header">SISTEMA</div>
           <div class="wb-card-body">
             <div class="kv-list">
-              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.8.0</span></div>
+              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.9.0</span></div>
               <div class="kv-row"><span class="k">Kernel:</span><span class="v" id="sys-kernel">-</span></div>
               <div class="kv-row"><span class="k">Arquitectura:</span><span class="v" id="sys-arch">armhf (ARMv7)</span></div>
               <div class="kv-row"><span class="k" id="sys-cpu-lbl">CPU SoC:</span><span class="v" id="sys-cpumodel">Armada 370 1.2GHz</span></div>
@@ -226,7 +226,7 @@
             </div>
             <div class="wb-card-body">
               <div style="background-color:#2b3a2a; border:2px solid #3c543b; color:#9fe89d; font-family:var(--font-mono); font-size:15px; font-weight:bold; letter-spacing:2px; padding:12px 16px; border-radius:4px; margin-bottom:12px;">
-                <div id="lcd-cfg-preview-1">JecoNAS 1.8.0   </div>
+                <div id="lcd-cfg-preview-1">JecoNAS 1.9.0   </div>
                 <div id="lcd-cfg-preview-2">jeconas         </div>
               </div>
 
@@ -1529,13 +1529,13 @@
     <!-- 7. AVANZADO -->
     <section id="view-avanzado" class="view">
       <div class="subtab-bar">
-        <button class="subtab-btn active" id="adv-subtab-services" onclick="switchAdvSubtab('services')">Servicios</button>
-        <button class="subtab-btn" id="adv-subtab-sys" onclick="switchAdvSubtab('sys')">Sistema y Config</button>
+        <button class="subtab-btn active" id="adv-subtab-console" onclick="switchAdvSubtab('console')">Consola y Logs</button>
         <button class="subtab-btn" id="adv-subtab-updates" onclick="switchAdvSubtab('updates')">Actualizaciones y Firmware</button>
-        <button class="subtab-btn" id="adv-subtab-console" onclick="switchAdvSubtab('console')">Consola y Logs</button>
+        <button class="subtab-btn" id="adv-subtab-services" onclick="switchAdvSubtab('services')">Servicios</button>
+        <button class="subtab-btn" id="adv-subtab-sys" onclick="switchAdvSubtab('sys')">Sistema y Config</button>
       </div>
 
-      <div id="adv-panel-services">
+      <div id="adv-panel-services" style="display:none;">
         <!-- Control de Servicios systemd (ancho completo para evitar recorte de botones) -->
         <div class="wb-card">
           <div class="wb-card-header">
@@ -1802,10 +1802,15 @@
                 <div class="task-pbar"><div id="fw-online-prog-bar" class="task-pbar-fill" style="width:0%;"></div></div>
               </div>
             </div>
-            <div id="fw-dropzone" style="border: 2px dashed var(--border-light); border-radius: 4px; padding: 14px; text-align: center; cursor: pointer; background: var(--bg-darker);">
-              <div id="fw-drop-title" style="font-weight: 600;">📦 Haga clic o arrastre aquí el firmware JecoNAS .img</div>
-              <div id="fw-drop-sub" style="font-size: 10px; color: var(--text-dim); margin-top:2px;">Actualización offline local: validación automática de cabecera 16 KB, arquitectura arm, MD5 y csums.md5 interno</div>
-              <input type="file" id="fw-file-input" accept=".img" style="display:none;" onchange="handleFWFileSelect(this)">
+            <div id="fw-dropzone" style="border:1px solid var(--border); border-radius:4px; padding:10px 12px; background:var(--bg-subpanel); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div>
+                <div id="fw-drop-title" style="font-weight:600;">📦 ACTUALIZACIÓN OFFLINE MANUAL (.IMG)</div>
+                <div id="fw-drop-sub" style="font-size:10px; color:var(--text-dim);">Sube o arrastra aquí un firmware .img: validación automática de cabecera 16 KB, arquitectura arm, MD5 y csums.md5 interno</div>
+              </div>
+              <div>
+                <button type="button" class="wb-btn primary" id="btn-fw-manual-upload" onclick="document.getElementById('fw-file-input').click()">Subir firmware (.img)</button>
+                <input type="file" id="fw-file-input" accept=".img" style="display:none;" onchange="handleFWFileSelect(this)">
+              </div>
             </div>
             <div id="fw-staging-info" style="display:none; background: var(--bg-subpanel); border: 1px solid var(--border); border-radius: 3px; padding: 10px; margin-top:10px;"></div>
           </div>
@@ -1816,7 +1821,7 @@
           <div class="wb-card-header">
             <span>HISTORIAL DE CAMBIOS (CHANGELOG — SEMVER X.Y.Z)</span>
             <div style="display:flex; gap:6px; align-items:center;">
-              <span class="status-tag status-green" id="chg-current-badge">v1.8.0</span>
+              <span class="status-tag status-green" id="chg-current-badge">v1.9.0</span>
               <button type="button" class="wb-btn" onclick="loadChangelog()">Refrescar</button>
             </div>
           </div>
@@ -1835,12 +1840,12 @@
             <div class="grid-2">
               <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:10px;">
                 <div style="font-weight:600; margin-bottom:4px;">Reinstalar Sistema (OS Reinstall)</div>
-                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Reinstala JecoNAS 1.8.0 limpio en <code>/dev/md0</code>, restablece <code>eth0</code> a DHCP y la clave de <code>admin</code> a <code>password</code>. <b>Conserva tus volúmenes de datos intactos.</b></p>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Reinstala JecoNAS 1.9.0 limpio en <code>/dev/md0</code>, restablece <code>eth0</code> a DHCP y la clave de <code>admin</code> a <code>password</code>. <b>Conserva tus volúmenes de datos intactos.</b></p>
                 <button type="button" class="wb-btn" onclick="triggerSystemReset('os_reinstall')">Reinstalar Sistema (conservar datos)</button>
               </div>
               <div style="background:rgba(239, 68, 68, 0.08); border:1px solid var(--danger); border-radius:3px; padding:10px;">
                 <div style="font-weight:600; color:var(--danger); margin-bottom:4px;">Restablecimiento de Fábrica (Factory Reset)</div>
-                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Limpia las particiones de todos los discos insertados (<code>wipefs</code>/<code>sgdisk -Z</code>), recrea RAID desde cero e instala JecoNAS 1.8.0 limpio. <b>Borra todos los datos.</b></p>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Limpia las particiones de todos los discos insertados (<code>wipefs</code>/<code>sgdisk -Z</code>), recrea RAID desde cero e instala JecoNAS 1.9.0 limpio. <b>Borra todos los datos.</b></p>
                 <button type="button" class="wb-btn danger" onclick="triggerSystemReset('factory_reset')">Factory Reset (BORRAR TODO)</button>
               </div>
             </div>
@@ -1848,7 +1853,7 @@
         </div>
       </div> <!-- /adv-panel-updates -->
 
-      <div id="adv-panel-console" style="display:none;">
+      <div id="adv-panel-console">
         <!-- Consola de Logs en vivo & Terminal de Comandos -->
         <div class="wb-card">
           <div class="wb-card-header">
@@ -2193,10 +2198,15 @@
           </div>
           <div class="form-group">
             <label>Nueva contraseña (mín. 8 caracteres):</label>
-            <input type="password" id="adm-new-pass" class="form-control" minlength="8" required>
+            <input type="password" id="adm-new-pass" class="form-control" minlength="8" required oninput="checkAdminPassMatch()">
+          </div>
+          <div class="form-group" id="adm-new-pass2-wrap">
+            <label>Confirmar nueva contraseña:</label>
+            <input type="password" id="adm-new-pass2" class="form-control" minlength="8" required oninput="checkAdminPassMatch()">
+            <div id="adm-pass-mismatch" style="display:none; color:var(--danger); font-size:11px; margin-top:4px;">Las contraseñas nuevas no coinciden.</div>
           </div>
           <div class="form-group">
-            <label class="form-check"><input type="checkbox" onchange="const t=this.checked?'text':'password';document.getElementById('adm-old-pass').type=t;document.getElementById('adm-new-pass').type=t;"> Mostrar contraseñas</label>
+            <label class="form-check"><input type="checkbox" id="adm-show-pass" onchange="toggleAdminPassVis(this.checked)"> Mostrar contraseñas</label>
           </div>
           <div class="modal-footer" style="padding:10px 0 0 0;">
             <button type="button" class="wb-btn" id="adm-cancel-btn" onclick="closeModal('modal-admin-pass')">Cancelar</button>
@@ -2727,6 +2737,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.8.0"></script>
+  <script src="app.js?v=1.9.0"></script>
 </body>
 </html>

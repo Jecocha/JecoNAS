@@ -8,6 +8,24 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.9.0",
+      "type": "minor",
+      "date": "2026-11-28",
+      "title": "JecoNAS Finder LAN, Kernel 6.18.65-rn104, Asistente de discos nuevos en initrd y mejoras UI",
+      "changes": [
+        "Nuevo descubridor de red local (UDP 57750 + mDNS _jeconas._tcp.local) y utilidad portátil JecoNAS-Finder.exe para Windows con apertura directa del Panel, carpetas Samba (\\\\IP) y detección incluso en modo instalador.",
+        "Kernel RN104 actualizado a Linux 6.18.65-rn104 (LTS) y rootfs ARM sincronizado con las últimas actualizaciones de seguridad y sistema base de Debian 13.8.",
+        "Initrd inteligente en ReadyNAS RN104: auto-instalación en discos vírgenes, mini-asistente web en http://<IP> (con re-escaneo hot-plug y confirmación de borrado) si hay particiones ajenas, agrupación por Array UUID y asimilación segura del espejo md0 antiguo sin perder datos, además de soporte para Factory Default físico y usuario Transmission.",
+        "Mejoras UI y seguridad: doble confirmación de contraseña nueva (si está oculta), favicon NAS propio + título dinámico 'JecoNAS OS <ver> | <host>', subida manual de firmware con botón compacto, versión +armhf/+amd64 en Actualización Online, reordenación de Avanzado (1.ª Consola y Logs, 2.ª Actualizaciones y Firmware) y barra superior más limpia sin contador de sesión.",
+        "Documentación completa y paquete ligero de Recuperación USB para ReadyNAS RN104 (docs/RECUPERACION-USB-RN104.md y JecoNAS-1.9.0-RN104-USB-Recovery.zip)."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.8.0",
       "type": "minor",
       "date": "2026-11-28",

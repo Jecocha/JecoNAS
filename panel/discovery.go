@@ -8,12 +8,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -150,6 +152,7 @@ func startDiscoveryServices() {
 	}
 	go runWSDDServer()
 	go runMDNSServer()
+	go runJecoNASDiscoverUDP()
 }
 
 // ---------------------------------------------------------------- WS-Discovery (Windows Red)
@@ -548,6 +551,7 @@ func runMDNSServer() {
 		hostFQDN := host + ".local"
 		instSMB := host + "._smb._tcp.local"
 		instHTTPS := host + "._https._tcp.local"
+		instJN := host + "._jeconas._tcp.local"
 		instAdisk := host + "._adisk._tcp.local"
 		hostFQDNLow := strings.ToLower(hostFQDN)
 
@@ -566,7 +570,7 @@ func runMDNSServer() {
 			qtype := binary.BigEndian.Uint16(pkt[next : next+2])
 			off = next + 4
 			ql := strings.ToLower(qname)
-			if ql == hostFQDNLow || ql == "_services._dns-sd._udp.local" || ql == "_smb._tcp.local" || ql == "_https._tcp.local" || ql == "_adisk._tcp.local" {
+			if ql == hostFQDNLow || ql == "_services._dns-sd._udp.local" || ql == "_smb._tcp.local" || ql == "_https._tcp.local" || ql == "_jeconas._tcp.local" || ql == "_adisk._tcp.local" {
 				parsedQ = append(parsedQ, mdnsQ{ql: ql, qtype: qtype})
 				if ql == "_services._dns-sd._udp.local" || ql == "_adisk._tcp.local" {
 					needTM = true
@@ -599,7 +603,8 @@ func runMDNSServer() {
 				if qtype == 12 || qtype == 255 {
 					appendRR(&ans, "_services._dns-sd._udp.local", 12, 1, 120, encodeDNSName("_smb._tcp.local"))
 					appendRR(&ans, "_services._dns-sd._udp.local", 12, 1, 120, encodeDNSName("_https._tcp.local"))
-					ansCount += 2
+					appendRR(&ans, "_services._dns-sd._udp.local", 12, 1, 120, encodeDNSName("_jeconas._tcp.local"))
+					ansCount += 3
 					if len(tmShares) > 0 {
 						appendRR(&ans, "_services._dns-sd._udp.local", 12, 1, 120, encodeDNSName("_adisk._tcp.local"))
 						ansCount++
@@ -618,6 +623,19 @@ func runMDNSServer() {
 					appendRR(&ans, instHTTPS, 33, 0x8001, 120, encodeSRVRecord(443, hostFQDN))
 					appendRR(&ans, hostFQDN, 1, 0x8001, 120, ip)
 					ansCount += 3
+				}
+			case "_jeconas._tcp.local":
+				if qtype == 12 || qtype == 255 {
+					appendRR(&ans, "_jeconas._tcp.local", 12, 1, 120, encodeDNSName(instJN))
+					appendRR(&ans, instJN, 33, 0x8001, 120, encodeSRVRecord(443, hostFQDN))
+					appendRR(&ans, instJN, 16, 0x8001, 120, encodeTXTRecord([]string{
+						"ver=" + fullVersion(),
+						"model=" + model(),
+						"platform=" + platformName(),
+						"arch=" + runtime.GOARCH,
+					}))
+					appendRR(&ans, hostFQDN, 1, 0x8001, 120, ip)
+					ansCount += 4
 				}
 			case "_adisk._tcp.local":
 				if len(tmShares) > 0 && (qtype == 12 || qtype == 255) {
@@ -644,5 +662,64 @@ func runMDNSServer() {
 			resp.Write(ans.Bytes())
 			_, _ = conn.WriteToUDP(resp.Bytes(), maddr)
 		}
+	}
+}
+
+
+// ---------------------------------------------------------------- JecoNAS Finder Beacon (UDP 57750)
+
+func buildDiscoveryBeaconJSON() ([]byte, error) {
+	ifc, ip := primaryLANIfaceAndIP()
+	ipStr := ""
+	macStr := ""
+	if ip != nil {
+		ipStr = ip.String()
+	}
+	if ifc != nil && len(ifc.HardwareAddr) > 0 {
+		macStr = ifc.HardwareAddr.String()
+	}
+	payload := map[string]any{
+		"product":     "JecoNAS",
+		"version":     Version,
+		"fullVersion": fullVersion(),
+		"hostname":    getHostname(),
+		"model":       model(),
+		"platform":    platformName(),
+		"arch":        runtime.GOARCH,
+		"ip":          ipStr,
+		"mac":         macStr,
+		"httpPort":    80,
+		"httpsPort":   443,
+		"mode":        "panel",
+		"status":      "Listo",
+	}
+	return json.Marshal(payload)
+}
+
+func runJecoNASDiscoverUDP() {
+	for {
+		pc, err := net.ListenPacket("udp4", ":57750")
+		if err != nil {
+			time.Sleep(5 * time.Second)
+			continue
+		}
+		uc := pc.(*net.UDPConn)
+		buf := make([]byte, 512)
+		for {
+			n, src, rerr := uc.ReadFromUDP(buf)
+			if rerr != nil {
+				break
+			}
+			if n < 16 || src == nil || !isPrivateOrLinkIP(src.IP) {
+				continue
+			}
+			if strings.HasPrefix(string(buf[:n]), "JECONAS_DISCOVER") {
+				if resp, jerr := buildDiscoveryBeaconJSON(); jerr == nil {
+					_, _ = uc.WriteToUDP(resp, src)
+				}
+			}
+		}
+		_ = uc.Close()
+		time.Sleep(2 * time.Second)
 	}
 }

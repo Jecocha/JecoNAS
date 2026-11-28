@@ -70,6 +70,70 @@ ROOTFS_MB=$(du -sm "$ROOTFS" | awk '{print $1}')
 [ -f "$PAYLOAD/root.tlz" ] || { echo "ERROR: falta $PAYLOAD/root.tlz"; exit 1; }
 ROOT_TLZ_MD5=$(md5sum "$PAYLOAD/root.tlz" | awk '{print $1}')
 
+# Compilar asistente web/finder ligero para initrd (discos nuevos o rescate en :80 + UDP 57750)
+echo "[initrd] Compilando jeconas-initrd-web (ARMv7)..."
+${CROSS}gcc -Os -s -static -ffunction-sections -fdata-sections -Wl,--gc-sections     -o "$INITRD_DIR/usr/sbin/jeconas-initrd-web" "$TOP/initrd/jeconas-initrd-web.c"
+chmod 755 "$INITRD_DIR/usr/sbin/jeconas-initrd-web"
+
+cat > "$INITRD_DIR/sbin/jeconas-disk-init" <<'DISKEOF'
+#!/bin/sh
+set -eu
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+[ "$#" -ge 1 ] || { echo "Uso: jeconas-disk-init sda [sdb ...]"; exit 1; }
+
+DISKS=""
+for d in "$@"; do
+    case "$d" in
+        sd[a-z]) [ -b "/dev/$d" ] || { echo "ERROR: no existe /dev/$d"; exit 1; }; DISKS="$DISKS $d" ;;
+        *) echo "ERROR: nombre de disco invalido: $d"; exit 1 ;;
+    esac
+done
+N=$(set -- $DISKS; echo $#)
+echo "[disk-init] Inicializando $N disco(s):$DISKS"
+
+for m in /dev/md*; do
+    [ -b "$m" ] && mdadm --stop "$m" >/dev/null 2>&1 || true
+done
+
+P1=""
+P2=""
+for d in $DISKS; do
+    echo "[disk-init] Limpiando /dev/$d..."
+    wipefs -a "/dev/$d" >/dev/null 2>&1 || true
+    sgdisk -Z "/dev/$d" >/dev/null 2>&1 || true
+    dd if=/dev/zero of="/dev/$d" bs=1M count=2 status=none 2>/dev/null || true
+    echo "[disk-init] Particionando GPT /dev/$d (4 GiB root + 512 MiB swap)..."
+    sgdisk -o "/dev/$d" >/dev/null
+    sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null
+    sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
+    partprobe "/dev/$d" >/dev/null 2>&1 || true
+    udevadm settle --timeout=5 >/dev/null 2>&1 || sleep 1
+    P1="$P1 /dev/${d}1"
+    P2="$P2 /dev/${d}2"
+done
+sleep 2
+
+echo "[disk-init] Creando RAID-1 sistema /dev/md0 (raid-devices=$N)..."
+mdadm --create /dev/md0 --level=1 --raid-devices="$N" --metadata=1.2 --name=jeconas:0 --force --run $P1
+mkfs.ext4 -F -q -L root /dev/md0
+
+echo "[disk-init] Creando RAID-1 swap /dev/md1..."
+mdadm --create /dev/md1 --level=1 --raid-devices="$N" --metadata=1.2 --name=jeconas:1 --force --run $P2 >/dev/null 2>&1 || true
+[ -b /dev/md1 ] && mkswap /dev/md1 >/dev/null 2>&1 || true
+
+mkdir -p /sysroot
+mount -o rw /dev/md0 /sysroot
+: > /sysroot/.os_update
+sync
+umount /sysroot
+mdadm --stop /dev/md0 >/dev/null 2>&1 || true
+mdadm --stop /dev/md1 >/dev/null 2>&1 || true
+echo "[disk-init] Particionado completo. Reiniciando para instalar JecoNAS OS..."
+sleep 2
+/sbin/reboot -f
+DISKEOF
+chmod 755 "$INITRD_DIR/sbin/jeconas-disk-init"
+
 # /init transparente JecoNAS: LCD en vivo (2 lineas), instalacion directa sin caja negra y switch_root a systemd
 mv -f "$INITRD_DIR/init" "$INITRD_DIR/init.netgear"
 chmod 755 "$INITRD_DIR/init.netgear"
@@ -99,20 +163,24 @@ lcd_msg() {
 rescue_shell() {
     e1="$1"
     e2="$2"
-    log_msg "RESCATE: $e1 | $e2"
+    wstate="${3:-foreigndisks}"
+    log_msg "RESCATE: $e1 | $e2 (state=$wstate)"
     lcd_msg "$e1" "$e2"
     ifconfig lo up 2>/dev/null || true
     ifconfig eth0 up 2>/dev/null || true
     ifconfig eth1 up 2>/dev/null || true
     udhcpc -i eth0 -n -q -t 6 -T 2 >/dev/null 2>&1 || udhcpc -i eth1 -n -q -t 6 -T 2 >/dev/null 2>&1 || true
     /usr/sbin/telnetd -l /bin/sh 2>/dev/null || true
+    if [ -x /usr/sbin/jeconas-initrd-web ]; then
+        /usr/sbin/jeconas-initrd-web --version "__JN_VERSION__" --state "$wstate" >>"$LOG" 2>&1 &
+    fi
     RIP=$(ifconfig 2>/dev/null | awk '/inet addr:/ && $2 != "addr:127.0.0.1" {sub(/addr:/,"",$2); print $2; exit}')
     (
         while :; do
             lcd_msg "$e1" "$e2"
             sleep 4
             if [ -n "$RIP" ]; then
-                lcd_msg "$e1" "IP $RIP :23"
+                lcd_msg "$e1" "http://$RIP"
                 sleep 4
             fi
         done
@@ -120,62 +188,154 @@ rescue_shell() {
     exec /bin/sh
 }
 
-KREL_SHORT=$(uname -r 2>/dev/null | sed 's/-jeconas.*//' | cut -c1-10)
+KREL_SHORT=$(uname -r 2>/dev/null | sed 's/-.*//' | cut -c1-10)
 [ -n "$KREL_SHORT" ] || KREL_SHORT="6.18"
 lcd_msg "JecoNAS __JN_VERSION__" "Linux $KREL_SHORT"
 log_msg "Inicio initrd JecoNAS __JN_VERSION__ (kernel $(uname -r 2>/dev/null))"
 sleep 1
 
-# Fase 2: Busqueda exclusiva de particiones del RAID sistema /dev/md0 (sd*1); NUNCA tocar NAS_18TB
-lcd_msg "Buscando discos" "Escaneando SATA"
-expected=0
-prev_cnt=0
-stable=0
-i=0
-while [ "$i" -lt 30 ]; do
-    PARTS=""
-    cnt=0
-    for p in /dev/sd[a-z]1; do
-        [ -b "$p" ] || continue
-        ex=$(mdadm --examine "$p" 2>/dev/null || true)
-        if echo "$ex" | grep -Eq 'Name *: *([^ :]+:)?0( |$)'; then
-            PARTS="$PARTS $p"
-            cnt=$((cnt + 1))
-            if [ "$expected" -eq 0 ]; then
-                rd=$(echo "$ex" | awk '/Raid Devices/{print $NF; exit}')
-                case "$rd" in
-                    [0-9]*) [ "$rd" -gt 0 ] && expected="$rd" ;;
-                esac
-            fi
-        fi
+# Soporte Factory Default fisico (boton Reset del RN104 -> /proc/cmdline contiene factory / reason=factory)
+if grep -Eq '(^|[[:space:]])(reason=)?factory([[:space:]]|$)' /proc/cmdline 2>/dev/null; then
+    sleep 4
+    FDISKS=""
+    for b in /sys/block/sd[a-z]; do
+        [ -d "$b" ] && FDISKS="$FDISKS ${b##*/}"
     done
-    if [ "$expected" -gt 0 ]; then
-        lcd_msg "Buscando discos" "md0: $cnt/$expected discos"
-    elif [ "$cnt" -gt 0 ]; then
-        lcd_msg "Buscando discos" "md0: $cnt discos"
+    if [ -n "$FDISKS" ] && [ -x /sbin/jeconas-disk-init ]; then
+        lcd_msg "Factory Default" "Inicializando..."
+        log_msg "Detectado arranque factory; inicializando discos:$FDISKS"
+        # Modificado temporalmente para preparar md0 y seguir en este mismo arranque sin bucle factory
+        for d in $FDISKS; do
+            wipefs -a "/dev/$d" >/dev/null 2>&1 || true
+            sgdisk -Z "/dev/$d" >/dev/null 2>&1 || true
+            dd if=/dev/zero of="/dev/$d" bs=1M count=2 status=none 2>/dev/null || true
+            sgdisk -o "/dev/$d" >/dev/null
+            sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null
+            sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/d" >/dev/null 2>&1 || sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
+            partprobe "/dev/$d" >/dev/null 2>&1 || true
+        done
+        sleep 2
+        FP1=""; FP2=""
+        for d in $FDISKS; do FP1="$FP1 /dev/${d}1"; FP2="$FP2 /dev/${d}2"; done
+        FN=$(set -- $FDISKS; echo $#)
+        mdadm --create /dev/md0 --level=1 --raid-devices="$FN" --metadata=1.2 --name=jeconas:0 --force --run $FP1 >>"$LOG" 2>&1
+        mkfs.ext4 -F -q -L root /dev/md0 >>"$LOG" 2>&1
+        mdadm --create /dev/md1 --level=1 --raid-devices="$FN" --metadata=1.2 --name=jeconas:1 --force --run $FP2 >/dev/null 2>&1 || true
+        [ -b /dev/md1 ] && mkswap /dev/md1 >/dev/null 2>&1 || true
+        mkdir -p /sysroot
+        mount -o rw /dev/md0 /sysroot
+        : > /sysroot/.os_reinstall
+        umount /sysroot
+        mdadm --stop /dev/md0 >/dev/null 2>&1 || true
     fi
-    if [ "$expected" -gt 0 ] && [ "$cnt" -ge "$expected" ]; then
-        break
-    fi
-    if [ "$cnt" -gt 0 ] && [ "$cnt" -eq "$prev_cnt" ]; then
-        stable=$((stable + 1))
-        [ "$i" -ge 8 ] && [ "$stable" -ge 4 ] && break
-    else
-        stable=0
-    fi
-    prev_cnt="$cnt"
+fi
+
+# Fase 2: Busqueda y agrupacion por Array UUID de particiones sistema /dev/md0 (sd*1); NUNCA tocar NAS_18TB (sd*3)
+lcd_msg "Buscando discos" "Escaneando SATA"
+rm -f /tmp/md0_parts.tsv
+i=0
+while [ "$i" -lt 18 ]; do
+    has_sd=0
+    for b in /sys/block/sd[a-z]; do
+        [ -d "$b" ] && has_sd=1 && break
+    done
+    [ "$has_sd" -eq 1 ] && [ "$i" -ge 8 ] && break
     usleep 500000 2>/dev/null || sleep 1
     i=$((i + 1))
 done
 
-[ -n "$PARTS" ] || rescue_shell "ERR: sin md0" "No hay discos"
-log_msg "Discos md0 encontrados (esperados=$expected, detectados=$cnt):$PARTS"
+: > /tmp/md0_parts.tsv
+for p in /dev/sd[a-z]1; do
+    [ -b "$p" ] || continue
+    ex=$(mdadm --examine "$p" 2>/dev/null || true)
+    if echo "$ex" | grep -Eq 'Name *: *([^ :]+:)?0( |$)'; then
+        auuid=$(echo "$ex" | awk '/Array UUID/{print $NF; exit}')
+        ev=$(echo "$ex" | awk '/Events/{print $NF; exit}' | tr -dc '0-9')
+        [ -n "$ev" ] || ev=0
+        utime_raw=$(echo "$ex" | sed -n 's/.*Update Time *: *//p' | head -n 1)
+        ut_ep=$(date -d "$utime_raw" +%s 2>/dev/null || echo 0)
+        [ -n "$auuid" ] && echo "$auuid|$ut_ep|$ev|$p" >> /tmp/md0_parts.tsv
+    fi
+done
 
-# Fase 3: Ensamblar y montar /dev/md0 en /sysroot
+if [ ! -s /tmp/md0_parts.tsv ]; then
+    # Sin md0: comprobar si no hay discos, si son discos virgenes o discos con particiones/datos ajenos
+    ALL_DISKS=""
+    DCNT=0
+    ALL_BLANK=1
+    for b in /sys/block/sd[a-z]; do
+        [ -d "$b" ] || continue
+        dn="${b##*/}"
+        ALL_DISKS="$ALL_DISKS $dn"
+        DCNT=$((DCNT + 1))
+        has_parts=0
+        for sp in "$b/${dn}"[0-9]*; do
+            [ -e "$sp" ] && has_parts=1 && break
+        done
+        blk_info=$(blkid "/dev/$dn" 2>/dev/null || true)
+        if [ "$has_parts" -eq 1 ] || [ -n "$blk_info" ]; then
+            ALL_BLANK=0
+        fi
+    done
+
+    if [ "$DCNT" -eq 0 ]; then
+        rescue_shell "Sin discos SATA" "Inserta un disco" "nodisks"
+    elif [ "$ALL_BLANK" -eq 1 ]; then
+        lcd_msg "Disco virgen!" "Creando md0 ($DCNT)"
+        log_msg "Detectado(s) $DCNT disco(s) virgenes sin particiones ($ALL_DISKS); auto-inicializando..."
+        BP1=""; BP2=""
+        for d in $ALL_DISKS; do
+            sgdisk -o "/dev/$d" >/dev/null 2>&1 || true
+            sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null 2>&1 || true
+            sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null 2>&1 || true
+            partprobe "/dev/$d" >/dev/null 2>&1 || true
+            BP1="$BP1 /dev/${d}1"
+            BP2="$BP2 /dev/${d}2"
+        done
+        sleep 2
+        mdadm --create /dev/md0 --level=1 --raid-devices="$DCNT" --metadata=1.2 --name=jeconas:0 --force --run $BP1 >>"$LOG" 2>&1 || rescue_shell "ERR crear md0" "Fallo init disco" "foreigndisks"
+        mkfs.ext4 -F -q -L root /dev/md0 >>"$LOG" 2>&1 || rescue_shell "ERR mkfs.ext4" "Fallo formato md0" "foreigndisks"
+        mdadm --create /dev/md1 --level=1 --raid-devices="$DCNT" --metadata=1.2 --name=jeconas:1 --force --run $BP2 >/dev/null 2>&1 || true
+        [ -b /dev/md1 ] && mkswap /dev/md1 >/dev/null 2>&1 || true
+        for bp in $BP1; do
+            auuid=$(mdadm --examine "$bp" 2>/dev/null | awk '/Array UUID/{print $NF; exit}')
+            echo "${auuid:-new}|9999999999|1|$bp" >> /tmp/md0_parts.tsv
+        done
+        mdadm --stop /dev/md0 >/dev/null 2>&1 || true
+    else
+        rescue_shell "Disco sin SO!" "Abre la web" "foreigndisks"
+    fi
+fi
+
+# Seleccionar el Array UUID mas reciente (Update Time mas alto, luego Events, luego mayor numero de discos)
+BEST_UUID=$(awk -F'|' '
+{
+    u=$1; t=$2+0; e=$3+0;
+    cnt[u]++;
+    if (t > max_t[u]) max_t[u]=t;
+    if (e > max_e[u]) max_e[u]=e;
+}
+END {
+    bu=""; bt=-1; be=-1; bc=-1;
+    for (u in cnt) {
+        if (max_t[u] > bt || (max_t[u] == bt && (max_e[u] > be || (max_e[u] == be && cnt[u] > bc)))) {
+            bu=u; bt=max_t[u]; be=max_e[u]; bc=cnt[u];
+        }
+    }
+    print bu;
+}' /tmp/md0_parts.tsv)
+
+BEST_PARTS=$(awk -F'|' -v u="$BEST_UUID" '$1==u {printf "%s ", $4}' /tmp/md0_parts.tsv)
+OLD_PARTS=$(awk -F'|' -v u="$BEST_UUID" '$1!=u {printf "%s ", $4}' /tmp/md0_parts.tsv)
+BEST_CNT=$(awk -F'|' -v u="$BEST_UUID" '$1==u {c++} END{print c+0}' /tmp/md0_parts.tsv)
+lcd_msg "Buscando discos" "md0: $BEST_CNT discos"
+log_msg "Array UUID seleccionado=$BEST_UUID ($BEST_CNT discos): $BEST_PARTS | Antiguos: ${OLD_PARTS:-ninguno}"
+
+# Fase 3: Ensamblar y montar /dev/md0 seleccionado en /sysroot
 lcd_msg "Montando md0..." "Ensamblando RAID"
 mdadm --stop /dev/md0 >/dev/null 2>&1 || true
-mdadm --assemble /dev/md0 $PARTS >>"$LOG" 2>&1 || mdadm --assemble /dev/md0 --force $PARTS >>"$LOG" 2>&1 || true
-[ -b /dev/md0 ] || rescue_shell "ERR: mdadm md0" "Fallo RAID md0"
+mdadm --assemble /dev/md0 --uuid="$BEST_UUID" $BEST_PARTS >>"$LOG" 2>&1 || mdadm --assemble /dev/md0 --uuid="$BEST_UUID" --force $BEST_PARTS >>"$LOG" 2>&1 || true
+[ -b /dev/md0 ] || rescue_shell "ERR: mdadm md0" "Fallo RAID md0" "foreigndisks"
 
 mkdir -p /sysroot
 lcd_msg "Montando md0..." "Montando ext4..."
@@ -187,6 +347,26 @@ if ! mount -o rw /dev/md0 /sysroot >>"$LOG" 2>&1; then
     mount -o rw /dev/md0 /sysroot >>"$LOG" 2>&1 || rescue_shell "ERR: mount md0" "Fallo ext4 md0"
 fi
 lcd_msg "Montando md0..." "md0 montado OK"
+if [ -n "${OLD_PARTS:-}" ]; then
+    lcd_msg "Unificando md0.." "Actualiz. espejo"
+    log_msg "Asimilando particiones md0 antiguas ($OLD_PARTS) hacia UUID $BEST_UUID (solo sd*1, datos intactos)..."
+    COMP_KB=$(cat /sys/block/md0/md/component_size 2>/dev/null || echo 0)
+    COMP_BYTES=$((COMP_KB * 1024))
+    for op in $OLD_PARTS; do
+        PSZ=$(blockdev --getsize64 "$op" 2>/dev/null || echo 0)
+        if [ "$COMP_BYTES" -gt 0 ] && [ "$PSZ" -lt "$COMP_BYTES" ]; then
+            log_msg "Omitiendo $op (tamaño $PSZ < $COMP_BYTES)"
+            continue
+        fi
+        mdadm --zero-superblock "$op" >>"$LOG" 2>&1 || true
+        if mdadm --add /dev/md0 "$op" >>"$LOG" 2>&1; then
+            CUR_RD=$(cat /sys/block/md0/md/raid_disks 2>/dev/null || echo 1)
+            NEW_RD=$((CUR_RD + 1))
+            mdadm --grow /dev/md0 --raid-devices="$NEW_RD" >>"$LOG" 2>&1 || true
+            log_msg "Añadido $op a /dev/md0 (raid-devices=$NEW_RD)"
+        fi
+    done
+fi
 
 # Fase 4: Flasheo directo de NAND por nuestro propio /init (sin /init.netgear y sin tocar U-Boot /dev/mtd0)
 if [ -e /sysroot/etc/.flash_update ]; then
@@ -462,7 +642,7 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
         log_msg "Entradas Btrfs restauradas en /sysroot/etc/fstab: $BTRFS_REST"
         [ -e /sysroot/etc/machine-id ] && chmod 0444 /sysroot/etc/machine-id 2>/dev/null || true
         rm -f /sysroot/etc/sysctl.d/99-jeconas.conf 2>/dev/null || true
-        for app_spec in "airdcpp:AirDC++ Web Client" "rustdesk:RustDesk Server"; do
+        for app_spec in "airdcpp:AirDC++ Web Client" "rustdesk:RustDesk Server" "transmission:Transmission BitTorrent"; do
             APP_U="${app_spec%%:*}"
             APP_D="${app_spec#*:}"
             if [ -f /sysroot/etc/passwd ] && ! grep -q "^${APP_U}:" /sysroot/etc/passwd 2>/dev/null; then
@@ -515,7 +695,9 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
             /sysroot/etc/jeconas/router.nft \
             /sysroot/etc/jeconas/apps-installed.json \
             /sysroot/etc/jeconas/rustdesk.json \
+            /sysroot/etc/jeconas/transmission.json \
             /sysroot/etc/systemd/system/airdcppd.service \
+            /sysroot/etc/systemd/system/transmission-daemon.service \
             /sysroot/etc/systemd/system/rustdesk-hbbs.service \
             /sysroot/etc/systemd/system/rustdesk-hbbr.service \
             /sysroot/etc/systemd/network/05-bond0.netdev \
@@ -539,6 +721,7 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
             /sysroot/etc/ppp/ip-down.d/99-jeconas-mss \
             /sysroot/etc/systemd/system/multi-user.target.wants/jeconas-pppoe.service \
             /sysroot/etc/systemd/system/multi-user.target.wants/airdcppd.service \
+            /sysroot/etc/systemd/system/multi-user.target.wants/transmission-daemon.service \
             /sysroot/etc/systemd/system/multi-user.target.wants/rustdesk-hbbs.service \
             /sysroot/etc/systemd/system/multi-user.target.wants/rustdesk-hbbr.service \
             /sysroot/etc/systemd/system/multi-user.target.wants/wg-quick@*.service

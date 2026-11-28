@@ -317,30 +317,30 @@ rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/ssh.service" \
 chmod 0644 "$ROOTFS/etc/machine-id"
 rm -f "$ROOTFS/var/lib/dbus/machine-id" "$ROOTFS/etc/ssh/ssh_host_"*
 
-# Asegurar nftables (NAT WireGuard), util-linux-extra (hwclock RTC), NUT (SAI/UPS) y ppp (cliente PPPoE)
-if [ ! -x "$ROOTFS/usr/sbin/nft" ] || [ ! -x "$ROOTFS/usr/sbin/hwclock" ] || [ ! -x "$ROOTFS/usr/bin/upsc" ] || [ ! -x "$ROOTFS/usr/sbin/pppd" ]; then
-    echo "[rootfs] Instalando nftables, util-linux-extra, nut y ppp en rootfs ARM..."
-    cp -L /usr/bin/qemu-arm-static "$ROOTFS/usr/bin/qemu-arm-static"
-    cp -L /etc/resolv.conf "$ROOTFS/etc/resolv.conf.jn"
-    rm -f "$ROOTFS/etc/resolv.conf" && mv "$ROOTFS/etc/resolv.conf.jn" "$ROOTFS/etc/resolv.conf"
-    printf '#!/bin/sh\nexit 101\n' > "$ROOTFS/usr/sbin/policy-rc.d"; chmod 755 "$ROOTFS/usr/sbin/policy-rc.d"
-    chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-    chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables util-linux-extra nut-client nut-server ppp
-    chroot "$ROOTFS" apt-get clean
-    rm -rf "$ROOTFS/var/lib/apt/lists/"* "$ROOTFS/usr/sbin/policy-rc.d"
-    ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
-fi
-rm -f "$ROOTFS/usr/bin/qemu-arm-static" "$ROOTFS/usr/sbin/policy-rc.d"
-
-# Proteger kernel 6.18-jeconas, initrd y U-Boot del RN104 frente a apt upgrade
+# Proteger kernel 6.18-rn104, initrd y U-Boot del RN104 frente a apt upgrade
 mkdir -p "$ROOTFS/etc/apt/preferences.d"
 cat > "$ROOTFS/etc/apt/preferences.d/99-jeconas-no-kernel" <<'EOF'
-# Proteger kernel 6.18-jeconas, initrd y U-Boot del ReadyNAS RN104 frente a apt upgrade
+# Proteger kernel 6.18-rn104, initrd y U-Boot del ReadyNAS RN104 frente a apt upgrade
 Package: linux-image-* linux-headers-* linux-kbuild-* flash-kernel u-boot* initramfs-tools*
 Pin: release *
 Pin-Priority: -1
 EOF
 chmod 644 "$ROOTFS/etc/apt/preferences.d/99-jeconas-no-kernel"
+
+# Asegurar paquetes requeridos y parches de seguridad/estables Debian 13 en la imagen base
+echo "[rootfs] Sincronizando paquetes y parches de seguridad Debian 13 ARM..."
+cp -L /usr/bin/qemu-arm-static "$ROOTFS/usr/bin/qemu-arm-static"
+cp -L /etc/resolv.conf "$ROOTFS/etc/resolv.conf.jn"
+rm -f "$ROOTFS/etc/resolv.conf" && mv "$ROOTFS/etc/resolv.conf.jn" "$ROOTFS/etc/resolv.conf"
+printf '#!/bin/sh\nexit 101\n' > "$ROOTFS/usr/sbin/policy-rc.d"; chmod 755 "$ROOTFS/usr/sbin/policy-rc.d"
+chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+if [ ! -x "$ROOTFS/usr/sbin/nft" ] || [ ! -x "$ROOTFS/usr/sbin/hwclock" ] || [ ! -x "$ROOTFS/usr/bin/upsc" ] || [ ! -x "$ROOTFS/usr/sbin/pppd" ]; then
+    chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables util-linux-extra nut-client nut-server ppp
+fi
+chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq --no-install-recommends
+chroot "$ROOTFS" apt-get clean
+rm -rf "$ROOTFS/var/lib/apt/lists/"* "$ROOTFS/usr/sbin/policy-rc.d" "$ROOTFS/usr/bin/qemu-arm-static"
+ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
 # Evitar bloqueos de dpkg/apt-daily en segundo plano (JecoNAS gestiona las actualizaciones)
 rm -f "$ROOTFS/etc/systemd/system/timers.target.wants/apt-daily.timer" \
       "$ROOTFS/etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer"
