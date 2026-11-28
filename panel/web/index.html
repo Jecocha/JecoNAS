@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS 1.6.3 | ReadyNAS RN104</title>
-  <link rel="stylesheet" href="style.css?v=1.6.3">
+  <title>JecoNAS 1.7.0 | ReadyNAS RN104</title>
+  <link rel="stylesheet" href="style.css?v=1.7.0">
 </head>
 <body>
 
@@ -17,7 +17,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.6.3</span>
+      <span class="badge" id="top-version">1.7.0</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -65,7 +65,7 @@
           <div class="wb-card-header">SISTEMA</div>
           <div class="wb-card-body">
             <div class="kv-list">
-              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.6.3</span></div>
+              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.7.0</span></div>
               <div class="kv-row"><span class="k">Kernel:</span><span class="v" id="sys-kernel">-</span></div>
               <div class="kv-row"><span class="k">Arquitectura:</span><span class="v" id="sys-arch">armhf (ARMv7)</span></div>
               <div class="kv-row"><span class="k" id="sys-cpu-lbl">CPU SoC:</span><span class="v" id="sys-cpumodel">Armada 370 1.2GHz</span></div>
@@ -226,7 +226,7 @@
             </div>
             <div class="wb-card-body">
               <div style="background-color:#2b3a2a; border:2px solid #3c543b; color:#9fe89d; font-family:var(--font-mono); font-size:15px; font-weight:bold; letter-spacing:2px; padding:12px 16px; border-radius:4px; margin-bottom:12px;">
-                <div id="lcd-cfg-preview-1">JecoNAS 1.6.3   </div>
+                <div id="lcd-cfg-preview-1">JecoNAS 1.7.0   </div>
                 <div id="lcd-cfg-preview-2">jeconas         </div>
               </div>
 
@@ -1730,6 +1730,27 @@
             <a href="/api/config/backup" class="wb-btn" style="text-decoration:none;">⬇ Backup Config previo</a>
           </div>
           <div class="wb-card-body">
+            <!-- Actualizador Online desde GitHub Releases -->
+            <div id="fw-online-box" style="background: var(--bg-subpanel); border: 1px solid var(--border); border-radius: 4px; padding: 10px; margin-bottom: 12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div>
+                  <div style="font-weight:600; color:var(--accent-text);">🌐 ACTUALIZACIÓN ONLINE (GITHUB RELEASES · <code>Jecocha/JecoNAS</code>)</div>
+                  <div style="font-size:10px; color:var(--text-dim);">Comprueba la última Release pública oficial y descarga con verificación SHA-256 + MD5 + csums.md5</div>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <span class="status-tag" id="fw-online-badge" style="display:none;">-</span>
+                  <button type="button" class="wb-btn primary" id="btn-fw-online-check" onclick="checkOnlineFirmware()">Buscar nueva versión</button>
+                </div>
+              </div>
+              <div id="fw-online-info" style="display:none; margin-top:10px; border-top:1px solid var(--border); padding-top:8px;"></div>
+              <div id="fw-online-prog-wrap" style="display:none; margin-top:8px;">
+                <div style="display:flex; justify-content:space-between; font-size:11px; margin-bottom:4px;">
+                  <span id="fw-online-prog-txt">Descargando desde GitHub...</span>
+                  <span id="fw-online-prog-pct" class="task-pct">0%</span>
+                </div>
+                <div class="task-pbar"><div id="fw-online-prog-bar" class="task-pbar-fill" style="width:0%;"></div></div>
+              </div>
+            </div>
             <div id="fw-dropzone" style="border: 2px dashed var(--border-light); border-radius: 4px; padding: 14px; text-align: center; cursor: pointer; background: var(--bg-darker);">
               <div id="fw-drop-title" style="font-weight: 600;">📦 Haga clic o arrastre aquí el firmware JecoNAS .img</div>
               <div id="fw-drop-sub" style="font-size: 10px; color: var(--text-dim); margin-top:2px;">Actualización offline local: validación automática de cabecera 16 KB, arquitectura arm, MD5 y csums.md5 interno</div>
@@ -1744,7 +1765,7 @@
           <div class="wb-card-header">
             <span>HISTORIAL DE CAMBIOS (CHANGELOG — SEMVER X.Y.Z)</span>
             <div style="display:flex; gap:6px; align-items:center;">
-              <span class="status-tag status-green" id="chg-current-badge">v1.6.3</span>
+              <span class="status-tag status-green" id="chg-current-badge">v1.7.0</span>
               <button type="button" class="wb-btn" onclick="loadChangelog()">Refrescar</button>
             </div>
           </div>
@@ -1763,12 +1784,12 @@
             <div class="grid-2">
               <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:10px;">
                 <div style="font-weight:600; margin-bottom:4px;">Reinstalar Sistema (OS Reinstall)</div>
-                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Reinstala JecoNAS 1.6.3 limpio en <code>/dev/md0</code>, restablece <code>eth0</code> a DHCP y la clave de <code>admin</code> a <code>password</code>. <b>Conserva tus volúmenes de datos intactos.</b></p>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Reinstala JecoNAS 1.7.0 limpio en <code>/dev/md0</code>, restablece <code>eth0</code> a DHCP y la clave de <code>admin</code> a <code>password</code>. <b>Conserva tus volúmenes de datos intactos.</b></p>
                 <button type="button" class="wb-btn" onclick="triggerSystemReset('os_reinstall')">Reinstalar Sistema (conservar datos)</button>
               </div>
               <div style="background:rgba(239, 68, 68, 0.08); border:1px solid var(--danger); border-radius:3px; padding:10px;">
                 <div style="font-weight:600; color:var(--danger); margin-bottom:4px;">Restablecimiento de Fábrica (Factory Reset)</div>
-                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Limpia las particiones de todos los discos insertados (<code>wipefs</code>/<code>sgdisk -Z</code>), recrea RAID desde cero e instala JecoNAS 1.6.3 limpio. <b>Borra todos los datos.</b></p>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Limpia las particiones de todos los discos insertados (<code>wipefs</code>/<code>sgdisk -Z</code>), recrea RAID desde cero e instala JecoNAS 1.7.0 limpio. <b>Borra todos los datos.</b></p>
                 <button type="button" class="wb-btn danger" onclick="triggerSystemReset('factory_reset')">Factory Reset (BORRAR TODO)</button>
               </div>
             </div>
@@ -2655,6 +2676,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.6.3"></script>
+  <script src="app.js?v=1.7.0"></script>
 </body>
 </html>

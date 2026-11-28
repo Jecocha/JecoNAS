@@ -3384,10 +3384,94 @@ async function execConsoleCmd(cmd) {
 }
 
 async function loadFWStatus() {
+  loadFWOnlineStatus();
   try {
     const r = await req('/api/firmware/status');
     if (r.staged && r.staged.ready) renderStagedFW(r.staged);
   } catch (e) {}
+}
+
+async function loadFWOnlineStatus() {
+  try {
+    const r = await req('/api/firmware/online');
+    if (r && r.release) renderFWOnline(r.release);
+  } catch (_) {}
+}
+
+function renderFWOnline(rel) {
+  const badge = document.getElementById('fw-online-badge');
+  const box = document.getElementById('fw-online-info');
+  if (!rel || !box) return;
+  if (badge) {
+    badge.style.display = 'inline-block';
+    if (rel.updateAvailable) {
+      badge.className = 'status-tag status-yellow';
+      badge.innerText = 'NUEVA v' + rel.latestVersion;
+    } else {
+      badge.className = 'status-tag status-green';
+      badge.innerText = 'AL DÍA (v' + rel.latestVersion + ')';
+    }
+  }
+  const pubDate = rel.publishedAt ? String(rel.publishedAt).slice(0, 10) : '-';
+  const shaLbl = rel.hasSha256 ? '<span style="color:var(--success);">SHA256SUMS.txt disponible</span>' : '<span style="color:var(--text-dim);">sin SHA256SUMS.txt</span>';
+  const btnLbl = rel.updateAvailable ? `⬇ Descargar y Validar v${esc(rel.latestVersion)}` : `↻ Re-descargar v${esc(rel.latestVersion)}`;
+  const btnCls = rel.updateAvailable ? 'wb-btn success' : 'wb-btn';
+  const assetRow = rel.assetName
+    ? `<div class="kv-row"><span class="k">Paquete compatible:</span><span class="v"><code>${esc(rel.assetName)}</code> (${formatBytes(rel.assetSize || 0)}) · ${shaLbl}</span></div>`
+    : `<div class="kv-row"><span class="k">Paquete compatible:</span><span class="v" style="color:var(--danger);">No disponible en esta release</span></div>`;
+  const notesHtml = rel.notes
+    ? `<pre class="log-console" style="max-height:110px; margin-top:6px; font-size:10px; white-space:pre-wrap; user-select:text;">${esc(rel.notes)}</pre>`
+    : '';
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div class="kv-list">
+      <div class="kv-row"><span class="k">Última Release:</span><span class="v"><b>${esc(rel.title || rel.tag)}</b> (<code>${esc(rel.tag)}</code> · ${esc(pubDate)}) · <a href="${esc(rel.releaseUrl)}" target="_blank" rel="noopener" style="color:var(--accent-text);">Ver en GitHub ↗</a></span></div>
+      <div class="kv-row"><span class="k">Instalada / Última:</span><span class="v"><code>${esc(rel.currentVersion || '')}</code> → <code>${esc(rel.latestVersion || '')}</code> (comprobado ${esc(rel.checkedAt || '-')})</span></div>
+      ${assetRow}
+    </div>
+    ${notesHtml}
+    ${rel.assetName ? `<div style="margin-top:8px; display:flex; gap:8px; align-items:center;"><button type="button" class="${btnCls}" id="btn-fw-online-dl" onclick="downloadOnlineFirmware()">${btnLbl}</button></div>` : ''}`;
+}
+
+async function checkOnlineFirmware() {
+  const btn = document.getElementById('btn-fw-online-check');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await req('/api/firmware/online/check', { method: 'POST', body: '{}' });
+    if (r && r.release) {
+      renderFWOnline(r.release);
+      toast(r.release.updateAvailable ? `Nueva versión disponible: ${r.release.tag}` : `Ya tienes la última versión (${r.release.tag})`, r.release.updateAvailable ? 'ok' : 'ok');
+    }
+  } catch (e) { toast(e.message, 'err'); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+async function downloadOnlineFirmware() {
+  const btn = document.getElementById('btn-fw-online-dl');
+  const wrap = document.getElementById('fw-online-prog-wrap');
+  const bar = document.getElementById('fw-online-prog-bar');
+  const pct = document.getElementById('fw-online-prog-pct');
+  const txt = document.getElementById('fw-online-prog-txt');
+  if (btn) btn.disabled = true;
+  if (wrap) {
+    wrap.style.display = 'block';
+    if (bar) bar.style.width = '5%';
+    if (pct) pct.innerText = '5%';
+    if (txt) txt.innerText = 'Iniciando descarga desde GitHub Releases...';
+  }
+  try {
+    const r = await req('/api/firmware/online/download', { method: 'POST', body: '{}' });
+    if (bar) bar.style.width = '100%';
+    if (pct) pct.innerText = '100%';
+    if (txt) txt.innerText = 'Descarga y validación completadas.';
+    if (r && r.staged) renderStagedFW(r.staged);
+    toast(r && r.sha256Verified ? 'Firmware descargado y verificado (SHA-256 + MD5 OK)' : 'Firmware descargado y validado correctamente', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+    if (wrap) setTimeout(() => { wrap.style.display = 'none'; if (bar) bar.style.width = '0%'; }, 1400);
+  }
 }
 
 function renderStagedFW(s) {
@@ -4427,6 +4511,8 @@ const TASK_LABELS = {
   '/api/shares/rsync': 'Guardar configuración servidor Rsync',
   '/api/system/cert/regen': 'Regenerar certificado HTTPS local',
   '/api/session/timeout': 'Configurar tiempo de sesión',
+  '/api/firmware/online/check': 'Buscar actualización en GitHub',
+  '/api/firmware/online/download': 'Descargar firmware desde GitHub',
 };
 
 let jnTasks = [];
@@ -4499,6 +4585,16 @@ async function pollTasksLiveProgress() {
         const bar = document.getElementById('pkg-progress-bar');
         const pct = document.getElementById('pkg-progress-pct');
         const txt = document.getElementById('pkg-progress-txt');
+        if (wrap && wrap.style.display !== 'none') {
+          if (bar) bar.style.width = t.progress + '%';
+          if (pct) pct.innerText = t.progress + '%';
+          if (txt && tp.stage) txt.innerText = tp.stage;
+        }
+      } else if (t.url === '/api/firmware/online/download') {
+        const wrap = document.getElementById('fw-online-prog-wrap');
+        const bar = document.getElementById('fw-online-prog-bar');
+        const pct = document.getElementById('fw-online-prog-pct');
+        const txt = document.getElementById('fw-online-prog-txt');
         if (wrap && wrap.style.display !== 'none') {
           if (bar) bar.style.width = t.progress + '%';
           if (pct) pct.innerText = t.progress + '%';

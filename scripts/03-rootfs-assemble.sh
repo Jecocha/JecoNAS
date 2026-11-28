@@ -484,7 +484,7 @@ VERSION_ID="${JN_VERSION}"
 VERSION="${JN_VERSION}+armhf"
 ID=jeconas
 ID_LIKE=debian
-HOME_URL="https://github.com/jeconas"
+HOME_URL="https://github.com/Jecocha/JecoNAS"
 EOF
 
 # Copias base en /etc/default/config/etc/ para compatibilidad con OS Reinstall / Factory Default del initrd RN104

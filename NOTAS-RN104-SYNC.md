@@ -25,4 +25,17 @@ Durante el port de JecoNAS 1.6.3 a `x86-64` (`amd64`), se han adoptado convencio
 
 ## Estado del repo RN104
 - `config.env`, `build.sh` y `scripts/00..05` **no se han modificado**.
+- **Pendiente para la rama RN104**: actualizar `HOME_URL="https://github.com/jeconas"` → `HOME_URL="https://github.com/Jecocha/JecoNAS"` en `scripts/03-rootfs-assemble.sh:487` (las referencias de `x86-64` en `scripts/amd64-01-payload.sh` y `panel/advanced.go` ya están actualizadas).
 - `go test -race ./...`, `go vet ./...` y `/home/phenom/jeconas-1.0.0/panel/jeconas-panel-arm` ya están compilados y actualizados; en la conversación del RN104 solo falta regenerar el `.img` (`./build.sh` o `03` + `04`) cuando queráis empaquetar estos cambios.
+
+## 4. Actualizador Online desde GitHub Releases (v1.7.0)
+- **Versión subida a `1.7.0` (MINOR)** en `config.env`, `panel/web/index.html` y `panel/web/changelog.json` (`platforms: ["rn104", "amd64"]`).
+- **Nuevo módulo compartido `panel/fw_online.go`** + rutas `/api/firmware/online`, `/api/firmware/online/check`, `/api/firmware/online/download` (soporta `armhf` -> `.img` y `amd64` -> `.jup` con verificación contra `SHA256SUMS.txt`).
+- **Para `x86-64`**: tras re-compilar `jeconas-panel-amd64` con `-X main.Version=1.7.0` y actualizar `config-amd64.env`, ya funcionará la comprobación y descarga directa de `.jup` desde GitHub Releases.
+- **Para `Github`**: cuando el usuario indique subir la v1.7.0, recordar añadir también `CHANGELOG.md` actualizado y los artefactos `1.7.0` + `SHA256SUMS.txt`.
+
+## 5. Ramas en GitHub (`main`, `rn104`, `amd64`)
+- `main`: rama principal compartida con las mejoras comunes y el código unificado.
+- `rn104`: rama específica del firmware ReadyNAS RN104 (`armhf`).
+- `amd64`: rama específica para PC/servidor `x86-64` (`.iso` y `.jup`).
+- En `/home/phenom/jeconas-1.0.0/` mantener `main` checked out para no pisar el trabajo de la conversación paralela, actualizando y haciendo push a `rn104` / `amd64` según corresponda.

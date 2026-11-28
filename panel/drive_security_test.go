@@ -746,7 +746,7 @@ func TestAdminRedirectAndNetwork709Defaults(t *testing.T) {
 
 func TestChangelogEndpoint760(t *testing.T) {
 	origVer := Version
-	Version = "1.6.3"
+	Version = "1.7.0"
 	defer func() { Version = origVer }()
 
 	req := httptest.NewRequest("GET", "/api/changelog", nil)
@@ -755,7 +755,7 @@ func TestChangelogEndpoint760(t *testing.T) {
 		t.Fatalf("getChangelog failed: %v", err)
 	}
 	doc, ok := res.(map[string]any)
-	if !ok || doc["current"] != "1.6.3" {
+	if !ok || doc["current"] != "1.7.0" {
 		t.Fatalf("unexpected changelog root: %#v", res)
 	}
 	rels, ok := doc["releases"].([]any)
@@ -763,8 +763,8 @@ func TestChangelogEndpoint760(t *testing.T) {
 		t.Fatalf("expected >= 10 changelog releases, got %T len=%d", doc["releases"], len(rels))
 	}
 	first, _ := rels[0].(map[string]any)
-	if first["version"] != "1.6.3" || first["type"] != "patch" {
-		t.Fatalf("expected newest release 1.6.3 (patch), got %#v", first)
+	if first["version"] != "1.7.0" || first["type"] != "minor" {
+		t.Fatalf("expected newest release 1.7.0 (minor), got %#v", first)
 	}
 }
 
@@ -869,13 +869,13 @@ func TestTaskProgressTracker(t *testing.T) {
 func TestParseNetgearHeaderRealVersion(t *testing.T) {
 	hdr := make([]byte, 16384)
 	copy(hdr, "info::name=ReadyNASOS,version=7.0.0,time=1795808082,size=93026304,md5sum=60fe0322ce7b4ff7ceb2ee6c4dc10bff,arch=arm,descr=JecoNAS\n\n")
-	copy(hdr[512:], "jeconas::version=1.6.3\n")
+	copy(hdr[512:], "jeconas::version=1.7.0\n")
 	h, err := parseNetgearHeader(hdr)
 	if err != nil {
 		t.Fatalf("parseNetgearHeader failed: %v", err)
 	}
-	if h.Version != "1.6.3" {
-		t.Fatalf("expected Version 1.6.3, got %q", h.Version)
+	if h.Version != "1.7.0" {
+		t.Fatalf("expected Version 1.7.0, got %q", h.Version)
 	}
 }
 
@@ -914,5 +914,84 @@ func TestAirDCPPBootXMLAndLanguageDir(t *testing.T) {
 	}
 	if _, err := os.Stat(sysPath(filepath.Join(cfgDir, "tmp"))); err != nil {
 		t.Fatalf("missing tmp dir: %v", err)
+	}
+}
+
+func TestSemVerCompareAndGitHubURLPolicy(t *testing.T) {
+	if compareSemVer("1.7.0", "1.6.3") <= 0 {
+		t.Fatalf("expected 1.7.0 > 1.6.3")
+	}
+	if compareSemVer("v1.6.3+armhf", "1.6.3") != 0 {
+		t.Fatalf("expected build metadata to preserve equality")
+	}
+	if compareSemVer("1.6.3", "1.10.0") >= 0 {
+		t.Fatalf("expected 1.6.3 < 1.10.0 numerically")
+	}
+	for _, badURL := range []string{
+		"http://github.com/Jecocha/JecoNAS/releases/download/v1.7.0/fw.img",
+		"https://evil.example.com/fw.img",
+		"https://127.0.0.1/fw.img",
+		"https://169.254.169.254/latest",
+	} {
+		if isAllowedGitHubDownloadURL(badURL) {
+			t.Fatalf("isAllowedGitHubDownloadURL allowed unsafe URL: %s", badURL)
+		}
+	}
+	for _, okURL := range []string{
+		"https://github.com/Jecocha/JecoNAS/releases/download/v1.6.3/JecoNAS-1.6.3-arm.img",
+		"https://objects.githubusercontent.com/github-production-release-asset-2e65be/abc",
+		"https://release-assets.githubusercontent.com/github-production-release-asset/def",
+	} {
+		if !isAllowedGitHubDownloadURL(okURL) {
+			t.Fatalf("isAllowedGitHubDownloadURL rejected valid GitHub URL: %s", okURL)
+		}
+	}
+}
+
+func TestParseSHA256Sums(t *testing.T) {
+	txt := "c5d99fb39b3f3bfcf832d24efe137215ccd65c8c4395dc660f79008be7addc50  JecoNAS-1.7.0-arm.img\n" +
+		"1051c1dd3446e60f43b1c7cb2218d3f5ba03b77d57da948842942e819403a6c4 *JecoNAS-1.7.0-amd64.jup\n"
+	got := parseSHA256Sums(txt, "JecoNAS-1.7.0-arm.img")
+	if got != "c5d99fb39b3f3bfcf832d24efe137215ccd65c8c4395dc660f79008be7addc50" {
+		t.Fatalf("unexpected arm sha256: %q", got)
+	}
+	got2 := parseSHA256Sums(txt, "JecoNAS-1.7.0-amd64.jup")
+	if got2 != "1051c1dd3446e60f43b1c7cb2218d3f5ba03b77d57da948842942e819403a6c4" {
+		t.Fatalf("unexpected amd64 sha256: %q", got2)
+	}
+	if parseSHA256Sums(txt, "other.img") != "" {
+		t.Fatalf("expected empty sha256 for unknown file")
+	}
+}
+
+func TestOnlineFirmwareCheckMockServer(t *testing.T) {
+	origVer, origMock := Version, mock
+	Version = "1.6.3"
+	mock = true
+	defer func() { Version, mock = origVer, origMock }()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"tag_name": "v1.7.0",
+			"name": "JecoNAS 1.7.0",
+			"published_at": "2026-11-28T13:00:00Z",
+			"html_url": "https://github.com/Jecocha/JecoNAS/releases/tag/v1.7.0",
+			"body": "Online updater",
+			"assets": [
+				{"name": "JecoNAS-1.7.0-arm.img", "size": 93000000, "browser_download_url": "https://github.com/Jecocha/JecoNAS/releases/download/v1.7.0/JecoNAS-1.7.0-arm.img"},
+				{"name": "JecoNAS-1.7.0-amd64.jup", "size": 7600000, "browser_download_url": "https://github.com/Jecocha/JecoNAS/releases/download/v1.7.0/JecoNAS-1.7.0-amd64.jup"},
+				{"name": "SHA256SUMS.txt", "size": 500, "browser_download_url": "https://github.com/Jecocha/JecoNAS/releases/download/v1.7.0/SHA256SUMS.txt"}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	rel, err := fetchGitHubLatestRelease(srv.URL, true)
+	if err != nil {
+		t.Fatalf("fetchGitHubLatestRelease failed: %v", err)
+	}
+	if !rel.UpdateAvail || rel.LatestVersion != "1.7.0" || rel.AssetName != "JecoNAS-1.7.0-arm.img" || !rel.HasSHA256 {
+		t.Fatalf("unexpected online release result: %+v", rel)
 	}
 }

@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.7.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Actualizador online directo desde GitHub Releases (Jecocha/JecoNAS) |
 | **1.6.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Idioma español y rutas de recursos en AirDC++ |
 | **1.6.2** | `PATCH` | RN104 (armhf) | 2026-11-28 | Automontaje Btrfs fiable tras actualizar, timeout de sesión configurable (5 min) y progreso en Tareas |
 | **1.6.1** | `PATCH` | RN104 (armhf) | 2026-11-27 | Corrección: inactividad de sesión y temporizador de actualización |
@@ -25,6 +26,12 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.7.0 — Actualizador online directo desde GitHub Releases (Jecocha/JecoNAS) (2026-11-28)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Nuevo bloque Actualización Online en Avanzado → Actualizaciones y Firmware: comprueba la última Release pública en GitHub (Jecocha/JecoNAS), muestra notas de la versión y permite descargar en streaming el paquete compatible (.img en RN104, .jup en x86-64).
+- Verificación criptográfica automática contra SHA256SUMS.txt, lista blanca HTTPS anti-SSRF de dominios GitHub y validación completa de cabecera 16 KB, MD5, csums.md5 y límites NAND antes de preparar el reinicio.
+- Progreso en tiempo real tanto en el bloque de firmware como en el Centro de Tareas y pantalla LCD.
 
 ## v1.6.3 — Idioma español y rutas de recursos en AirDC++ (2026-11-28)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

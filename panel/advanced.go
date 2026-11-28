@@ -579,7 +579,7 @@ func parseNetgearHeader(b []byte) (*FWHeader, error) {
 
 	// Version real JecoNAS (1.x.x) en linea aparte: la de info:: es la fija de compatibilidad (7.0.0)
 	if j := bytes.Index(b[:2048], []byte("jeconas::version=")); j >= 0 {
-		rest := b[j+len("jeconas::version="):2048]
+		rest := b[j+len("jeconas::version=") : 2048]
 		if e := bytes.IndexAny(rest, "\n\x00,"); e > 0 {
 			if v := string(rest[:e]); reFWVal.MatchString(v) {
 				h.Version = v
@@ -689,7 +689,6 @@ func handleFWUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	destPath := filepath.Join(dataDir, "staged_update.img")
 	dest, err := os.CreateTemp(dataDir, ".fw-upload-*.tmp")
 	if err != nil {
 		writeJSON(w, 500, H{"error": "Error creando archivo temporal: " + err.Error()})
@@ -768,25 +767,79 @@ func handleFWUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verificar archivos internos, límites NAND de RN104 (kernel/initrd <= 4 MiB) y cada MD5 en csums.md5
 	lcdFlashMessage("Firmware .img", "Verificando...", 5*time.Minute)
+	staged, code, err := validateAndStageRN104FileWith(tmpPath, fwHdr, calcMD5, totalSize)
+	if err != nil {
+		os.Remove(tmpPath)
+		writeJSON(w, code, H{"error": err.Error()})
+		return
+	}
+	fwStaged = staged
+
+	fwOK = true
+	lcdFlashMessage("FW "+fwHdr.Version, "Listo instalar", 20*time.Second)
+
+	writeJSON(w, 200, H{
+		"ok":       true,
+		"filename": filepath.Base(origName),
+		"staged":   fwStaged,
+	})
+}
+
+// validateAndStageRN104Image valida cabecera 16 KB, MD5, payload tar, csums.md5 y límites NAND de un .img RN104 y lo mueve a staged_update.img.
+func validateAndStageRN104Image(imgPath string) (*FWStagedInfo, int, error) {
+	f, err := os.Open(imgPath)
+	if err != nil {
+		return nil, 500, fmt.Errorf("error abriendo imagen %s: %w", imgPath, err)
+	}
+	headerBytes := make([]byte, 16384)
+	n, err := io.ReadFull(f, headerBytes)
+	if err != nil || n < 16384 {
+		f.Close()
+		return nil, 400, bad("La imagen es menor que la cabecera requerida de 16 KB")
+	}
+	fwHdr, err := parseNetgearHeader(headerBytes)
+	if err != nil {
+		f.Close()
+		return nil, 400, err
+	}
+	if fwHdr.Arch != "arm" {
+		f.Close()
+		return nil, 400, bad("Arquitectura incompatible: %s (se requiere 'arm')", fwHdr.Arch)
+	}
+	h := md5.New()
+	payloadSize, err := io.Copy(h, f)
+	f.Close()
+	if err != nil {
+		return nil, 500, fmt.Errorf("error leyendo payload: %w", err)
+	}
+	totalSize := int64(16384) + payloadSize
+	calcMD5 := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(calcMD5, fwHdr.MD5) {
+		return nil, 400, bad("Firma MD5 inválida: esperado=%s, calculado=%s", fwHdr.MD5, calcMD5)
+	}
+	if fwHdr.Size <= 0 || fwHdr.Size != totalSize {
+		return nil, 400, bad("Tamaño de imagen inconsistente: cabecera=%d, recibido=%d", fwHdr.Size, totalSize)
+	}
+	return validateAndStageRN104FileWith(imgPath, fwHdr, calcMD5, totalSize)
+}
+
+func validateAndStageRN104FileWith(tmpPath string, fwHdr *FWHeader, calcMD5 string, totalSize int64) (*FWStagedInfo, int, error) {
+	destPath := filepath.Join(dataDir, "staged_update.img")
 	var tarFiles []string
 	fileMD5 := map[string]string{}
 	fileSize := map[string]int64{}
 	fileType := map[string]byte{}
 	hardlinks := map[string]string{}
 	var csumsTxt string
+
 	fReopen, err := os.Open(tmpPath)
 	if err != nil {
-		os.Remove(tmpPath)
-		writeJSON(w, 500, H{"error": "Error verificando payload"})
-		return
+		return nil, 500, bad("Error verificando payload")
 	}
 	if _, err := fReopen.Seek(16384, io.SeekStart); err != nil {
 		fReopen.Close()
-		os.Remove(tmpPath)
-		writeJSON(w, 500, H{"error": "Error leyendo cabecera del payload"})
-		return
+		return nil, 500, bad("Error leyendo cabecera del payload")
 	}
 	tr := tar.NewReader(fReopen)
 	for {
@@ -796,15 +849,11 @@ func handleFWUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			fReopen.Close()
-			os.Remove(tmpPath)
-			writeJSON(w, 400, H{"error": "Payload tar corrupto"})
-			return
+			return nil, 400, bad("Payload tar corrupto")
 		}
 		if strings.HasPrefix(hdr.Name, "/") || strings.Contains(hdr.Name, "..") {
 			fReopen.Close()
-			os.Remove(tmpPath)
-			writeJSON(w, 400, H{"error": "Ruta inválida dentro del payload tar"})
-			return
+			return nil, 400, bad("Ruta inválida dentro del payload tar")
 		}
 		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeLink {
 			continue
@@ -812,9 +861,7 @@ func handleFWUpload(w http.ResponseWriter, r *http.Request) {
 		cleanName := filepath.Base(hdr.Name)
 		if _, dup := fileType[cleanName]; dup {
 			fReopen.Close()
-			os.Remove(tmpPath)
-			writeJSON(w, 400, H{"error": "Entrada duplicada en el payload tar: " + cleanName})
-			return
+			return nil, 400, bad("Entrada duplicada en el payload tar: %s", cleanName)
 		}
 		fileType[cleanName] = hdr.Typeflag
 		tarFiles = append(tarFiles, cleanName)
@@ -827,18 +874,14 @@ func handleFWUpload(w http.ResponseWriter, r *http.Request) {
 			b, err := io.ReadAll(io.LimitReader(tr, 64<<10))
 			if err != nil {
 				fReopen.Close()
-				os.Remove(tmpPath)
-				writeJSON(w, 400, H{"error": "Error leyendo csums.md5 interno"})
-				return
+				return nil, 400, bad("Error leyendo csums.md5 interno")
 			}
 			csumsTxt = string(b)
 		} else {
 			fh := md5.New()
 			if _, err := io.Copy(fh, tr); err != nil {
 				fReopen.Close()
-				os.Remove(tmpPath)
-				writeJSON(w, 400, H{"error": "Error verificando integridad de " + cleanName})
-				return
+				return nil, 400, bad("Error verificando integridad de %s", cleanName)
 			}
 			fileMD5[cleanName] = hex.EncodeToString(fh.Sum(nil))
 		}
@@ -853,18 +896,13 @@ func handleFWUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	reqFiles := []string{"csums.md5", "kernel", "initrd.gz", "root.tlz"}
-	for _, reqF := range reqFiles {
+	for _, reqF := range []string{"csums.md5", "kernel", "initrd.gz", "root.tlz"} {
 		if fileType[reqF] != tar.TypeReg || fileSize[reqF] <= 0 {
-			os.Remove(tmpPath)
-			writeJSON(w, 400, H{"error": "Payload incompleto o inválido: '" + reqF + "' ausente o vacío"})
-			return
+			return nil, 400, bad("Payload incompleto o inválido: '%s' ausente o vacío", reqF)
 		}
 	}
 	if fileSize["kernel"] > 4*1024*1024 || fileSize["initrd.gz"] > 4*1024*1024 {
-		os.Remove(tmpPath)
-		writeJSON(w, 400, H{"error": "kernel o initrd.gz supera el límite de 4 MiB del U-Boot RN104"})
-		return
+		return nil, 400, bad("kernel o initrd.gz supera el límite de 4 MiB del U-Boot RN104")
 	}
 	csumChecked := map[string]bool{}
 	for _, line := range strings.Split(csumsTxt, "\n") {
@@ -874,51 +912,32 @@ func handleFWUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		f := strings.Fields(line)
 		if len(f) != 2 || !reMD5Hex.MatchString(f[0]) {
-			os.Remove(tmpPath)
-			writeJSON(w, 400, H{"error": "Formato inválido en csums.md5 interno"})
-			return
+			return nil, 400, bad("Formato inválido en csums.md5 interno")
 		}
 		expHash, fname := strings.ToLower(f[0]), filepath.Base(f[1])
 		got, ok := fileMD5[fname]
 		if !ok || got != expHash {
-			os.Remove(tmpPath)
-			writeJSON(w, 400, H{"error": "Checksum interno csums.md5 inválido o ausente para " + fname})
-			return
+			return nil, 400, bad("Checksum interno csums.md5 inválido o ausente para %s", fname)
 		}
 		csumChecked[fname] = true
 	}
 	for _, reqF := range []string{"kernel", "initrd.gz", "root.tlz"} {
 		if !csumChecked[reqF] {
-			os.Remove(tmpPath)
-			writeJSON(w, 400, H{"error": "csums.md5 interno no incluye verificación para " + reqF})
-			return
+			return nil, 400, bad("csums.md5 interno no incluye verificación para %s", reqF)
 		}
 	}
-
 	if err := os.Rename(tmpPath, destPath); err != nil {
-		os.Remove(tmpPath)
-		writeJSON(w, 500, H{"error": "Error finalizando imagen staged: " + err.Error()})
-		return
+		return nil, 500, fmt.Errorf("Error finalizando imagen staged: %w", err)
 	}
-
-	fwStaged = &FWStagedInfo{
+	return &FWStagedInfo{
 		Header:        *fwHdr,
 		CalculatedMD5: calcMD5,
-		ValidMD5:      validMD5,
+		ValidMD5:      true,
 		TotalSize:     totalSize,
 		TarFiles:      tarFiles,
-		Ready:         validMD5,
+		Ready:         true,
 		UploadedAt:    time.Now().Format("2006-01-02 15:04:05"),
-	}
-
-	fwOK = true
-	lcdFlashMessage("FW "+fwHdr.Version, "Listo instalar", 20*time.Second)
-
-	writeJSON(w, 200, H{
-		"ok":       true,
-		"filename": filepath.Base(origName),
-		"staged":   fwStaged,
-	})
+	}, 200, nil
 }
 
 func getFWStatus(r *http.Request) (any, error) {
@@ -940,9 +959,9 @@ func postFWDiscard(r *http.Request) (any, error) {
 
 // postFWApply: prepara la actualización compatible con el initrd y la NAND del ReadyNAS RN104.
 // Si existen /dev/mtd2 y /dev/mtd3 y el initrd del RN104 busca /etc/.flash_update:
-//  1) Copia la imagen verificada a /var/backups/current_os.img y apunta /etc/.flash_update hacia ella
+//  1. Copia la imagen verificada a /var/backups/current_os.img y apunta /etc/.flash_update hacia ella
 //     (mecanismo nativo del initrd de Netgear RN104, que valida csums.md5 y flashea mtd2/mtd3/ubifs en arranque limpio).
-//  2) Crea /.os_update, sincroniza discos y reinicia.
+//  2. Crea /.os_update, sincroniza discos y reinicia.
 func postFWApply(r *http.Request) (any, error) {
 	fwMu.Lock()
 	defer fwMu.Unlock()
@@ -979,7 +998,7 @@ func postFWApply(r *http.Request) (any, error) {
 				return nil, fmt.Errorf("error actualizando JecoBackUpDrive-Setup.exe: %w", err)
 			}
 		}
-		osRel := fmt.Sprintf("PRETTY_NAME=\"JecoNAS %s+amd64 (Debian 13 trixie)\"\nNAME=\"JecoNAS\"\nVERSION_ID=\"%s\"\nVERSION=\"%s+amd64\"\nID=jeconas\nID_LIKE=debian\nHOME_URL=\"https://github.com/jeconas\"\n", man.Version, man.Version, man.Version)
+		osRel := fmt.Sprintf("PRETTY_NAME=\"JecoNAS %s+amd64 (Debian 13 trixie)\"\nNAME=\"JecoNAS\"\nVERSION_ID=\"%s\"\nVERSION=\"%s+amd64\"\nID=jeconas\nID_LIKE=debian\nHOME_URL=\"https://github.com/Jecocha/JecoNAS\"\n", man.Version, man.Version, man.Version)
 		_ = os.WriteFile("/etc/os-release", []byte(osRel), 0o644)
 		_ = os.Remove(stagedTGZ)
 		fwStaged = nil
@@ -1468,9 +1487,9 @@ func getTimezone(r *http.Request) (any, error) {
 }
 
 var (
-	reTZ        = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$`)
-	reDateTime  = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$`)
-	reNTPToken  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.:-]{0,127}$`)
+	reTZ       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$`)
+	reDateTime = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$`)
+	reNTPToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.:-]{0,127}$`)
 )
 
 func postTimezone(r *http.Request) (any, error) {
