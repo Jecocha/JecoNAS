@@ -1,0 +1,107 @@
+# Changelog de JecoNAS (RN104 + x86-64)
+
+Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
+- **MAJOR (`X.0.0`):** Cambio mayor de arquitectura, sistema base o ruptura de compatibilidad (ej. 1.0.0: Debian 13 + Kernel 6.18 reemplazando ReadyNAS OS 6).
+- **MINOR (`x.Y.0`):** Nuevas funcionalidades compatibles hacia atrás (apps, modos de red, rediseño WinBox, etc.).
+- **PATCH (`x.y.Z`):** Corrección de fallos, mejoras de seguridad o ajustes sin nuevas funcionalidades.
+- **Plataformas:** Misma versión SemVer limpia (`X.Y.Z`, con metadato SemVer 2.0 `+armhf` / `+amd64` en formato texto único) diferenciando plataforma en etiquetas (`RN104` / `x86-64`) y nombre del artefacto (`-arm.img`, `-amd64.iso`, `-amd64.jup`).
+
+> **Nota de alineación SemVer:** Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.
+
+## Resumen de versiones
+
+| Versión | Tipo SemVer | Plataformas | Fecha | Título |
+| :--- | :--- | :--- | :--- | :--- |
+| **1.6.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Idioma español y rutas de recursos en AirDC++ |
+| **1.6.2** | `PATCH` | RN104 (armhf) | 2026-11-28 | Automontaje Btrfs fiable tras actualizar, timeout de sesión configurable (5 min) y progreso en Tareas |
+| **1.6.1** | `PATCH` | RN104 (armhf) | 2026-11-27 | Corrección: inactividad de sesión y temporizador de actualización |
+| **1.6.0** | `MINOR` | RN104 (armhf) | 2026-11-27 | Interfaz estilo WinBox, IPv6 rescate en arranque, Changelog integrado y adopción SemVer |
+| **1.5.0** | `MINOR` | RN104 (armhf) | 2026-11-27 | Gestor modular .japp (0 KB en NAND) y RustDesk Server propio |
+| **1.4.0** | `MINOR` | RN104 (armhf) | 2026-11-27 | Modo Bridge L2 (br0) y Modo Router completo (NAT + Firewall WAN + DHCP LAN) |
+| **1.3.0** | `MINOR` | RN104 (armhf) | 2026-11-27 | JecoDLNA, CA HTTPS local, alertas instantáneas al móvil y cierre de sesión 30 min |
+| **1.2.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Auditoría de seguridad profunda (15 correcciones en NAS y cliente Windows) |
+| **1.2.0** | `MINOR` | RN104 (armhf) | 2026-11-26 | JecoBackUp Drive (PC ↔ NAS + ShareSync NAS ↔ NAS), progreso de subida FW y LCD Mostrar |
+| **1.1.0** | `MINOR` | RN104 (armhf) | 2026-11-26 | Automontaje Btrfs JBOD, LEDs SATA automáticos, IP Fallback DHCP y Centro de Tareas |
+| **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
+| **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
+| **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.6.3 — Idioma español y rutas de recursos en AirDC++ (2026-11-28)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- AirDC++ configura dcppboot.xml con LocalMode=0, ResourcePath y TempPath dentro de su carpeta persistente en el volumen de datos (<ConfigDir>/Language y <ConfigDir>/tmp), evitando el error 'es-ES.xml: No such file or directory' bajo ProtectSystem=strict.
+- En el arranque tras actualizar, jeconas-panel regenera dcppboot.xml, ajusta permisos a airdcpp:airdcpp y reinicia airdcppd si estaba habilitado.
+- Rutas de scripts auxiliares actualizadas a la estructura JecoNAS OS/.
+- [x86-64] Port oficial a PC x86-64 (amd64) sobre Debian 13 (Kernel 6.12 LTS): instalador híbrido BIOS+UEFI (JecoNAS-1.6.3-amd64.iso), paquete ligero de actualización offline (JecoNAS-1.6.3-amd64.jup), versionado SemVer 2.0 (+amd64 / +armhf), detección dinámica de discos (OS vs Datos), NICs y protección de md0.
+
+## v1.6.2 — Automontaje Btrfs fiable tras actualizar, timeout de sesión configurable (5 min) y progreso en Tareas (2026-11-28)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf)
+- Automontaje Btrfs tras actualizaciones reforzado: jeconas-mount-btrfs reintenta hasta 15 veces tras mdadm/udev/btrfs scan, se preserva /etc/mdadm/mdadm.conf y /etc/fstab explícitamente en el initrd y jeconas-panel respalda/restaura mounts.json en arranque.
+- Tiempo de inactividad de sesión configurable o desactivable desde Avanzado → Sistema y Config (por defecto 5 min), con sincronización real /api/session/ping sin falsos cierres mientras trabajas.
+- Centro de Tareas con barra de progreso y porcentaje (%) en tiempo real para desinstalación/instalación/subida de paquetes .japp, subida de firmware y tareas en curso.
+
+## v1.6.1 — Corrección: inactividad de sesión y temporizador de actualización (2026-11-27)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf) · *(antes `7.6.1`, cabecera .img `7.0.0`)*
+- Cierre de sesión por inactividad reescrito: reloj independiente del polling, compartido entre pestañas y comprobado cada segundo y al volver a la pestaña; ya no se salta con la clave por defecto.
+- Contador visible 'SESIÓN mm:ss' en la barra superior (rojo en los 2 últimos minutos) y aviso en el login al cerrar por inactividad.
+- Pantalla de actualización calibrada al RN104 real: corte de red a los ~14–15 s y panel accesible a los ~240 s.
+
+## v1.6.0 — Interfaz estilo WinBox, IPv6 rescate en arranque, Changelog integrado y adopción SemVer (2026-11-27)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf) · *(antes `7.6.0`, cabecera .img `7.6.0`)*
+- Rediseño de la interfaz con menú lateral izquierdo colapsable estilo MikroTik WinBox y tarjetas organizadas en pestañas con indicadores de estado.
+- Apps modulares (.japp) no instaladas ocultas hasta instalarse, botón Desinstalar en la cabecera de cada app y carga instantánea de volúmenes vía /proc/mounts.
+- Bonding (bond0) y Modo Bridge (br0) unificados en una única tarjeta mutua; configuraciones desactivadas (Router, PPPoE, Bonding/Bridge, Drive, DLNA, Alertas, RTC, SAI) ocultas por defecto.
+- IPv6 desactivado por defecto en eth0/eth1/bond0/br0 con rescate automático temporal en arranque si tras 18 s hay enlace pero no llega IPv4 real (sin interferencia con IP Fallback DHCP).
+- Preservación efectiva de /etc/machine-id y /etc/nut en actualizaciones (evita cambios de IP DHCP) y limpieza de machine-id/claves SSH en instalaciones limpias.
+- Redirección automática de /admin y /admin/ hacia /, overlay de actualización calibrado (~14 s corte de red, 5–6 min proceso completo) y visor Changelog integrado en Actualizaciones y Firmware.
+
+## v1.5.0 — Gestor modular .japp (0 KB en NAND) y RustDesk Server propio (2026-11-27)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf) · *(antes `7.0.8`, cabecera .img `7.0.8`)*
+- Gestor de paquetes modulares (.japp) instalado exclusivamente en el volumen de datos: instalación 1-clic online verificada por SHA-256 + ELF ARMv7 o subida offline sin consumir flash NAND.
+- Extracción de AirDC++ Web Client 2.14.0 fuera del rootfs base (~11 MiB ahorrados en root.tlz) conservando usuario y configuración previa.
+- Integración de RustDesk Server 1.1.16 (hbbs + hbbr) compatible con Armada 370 sin NEON, usuario aislado, límite MemoryMax y clave pública Ed25519 obligatoria (-k _).
+- Descarga directa de JecoBackUpDrive-Setup.exe embebido desde la tarjeta de JecoBackUp Drive.
+
+## v1.4.0 — Modo Bridge L2 (br0) y Modo Router completo (NAT + Firewall WAN + DHCP LAN) (2026-11-27)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf) · *(antes `7.0.7`, cabecera .img `7.0.7`)*
+- Nuevo Modo Bridge L2 (br0) para unir eth0 ↔ eth1 en el mismo segmento de red con STP opcional y exclusión mutua respecto a Bonding y Router.
+- Nuevo Modo Router completo entre WAN (ppp0/eth0/eth1) y LAN: NAT nftables, firewall stateful bloqueando entradas WAN al NAS, servidor DHCP LAN integrado en systemd-networkd, Reenvío de Puertos (DNAT) y lista de clientes LAN/DHCP.
+- Servicio temprano jeconas-router.service para aplicar reglas nftables y forwarding antes de levantar las interfaces de red.
+
+## v1.3.0 — JecoDLNA, CA HTTPS local, alertas instantáneas al móvil y cierre de sesión 30 min (2026-11-27)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf) · *(antes `7.0.6`, cabecera .img `7.0.6`)*
+- Servidor multimedia JecoDLNA (UPnP AV) nativo en Go para Smart TVs, VLC y Kodi con mínimo consumo de RAM (~2 MB).
+- Autoridad Certificadora HTTPS local descargable (jeconas-ca.crt) para eliminar el aviso de sitio no seguro en Edge/Chrome sobre IP local.
+- Notificaciones instantáneas por Telegram, Discord y ntfy, mantenimiento automático SMART semanal + Btrfs Scrub mensual y restaurador visual de versiones (.jbd-versions).
+- Cierre automático de sesión tras 30 minutos de inactividad real sin renovación por sondeos de gráficas ni barra superior.
+
+## v1.2.1 — Auditoría de seguridad profunda (15 correcciones en NAS y cliente Windows) (2026-11-26)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf) · *(antes `7.0.5`, cabecera .img `7.0.5`)*
+- Protección anti DNS Rebinding y CSRF/Origin en JecoBackUp Drive (cliente Windows 127.0.0.1:47890) y validación estricta de rutas anti Path Traversal.
+- Endurecimiento de handlers HTTP raw del NAS, desinstalador Windows corregido y ampliación de la batería de tests Go con detector -race.
+
+## v1.2.0 — JecoBackUp Drive (PC ↔ NAS + ShareSync NAS ↔ NAS), progreso de subida FW y LCD Mostrar (2026-11-26)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf) · *(antes `7.0.4`, cabecera .img `7.0.4`)*
+- Lanzamiento de JecoBackUp Drive con sincronización bidireccional/copia/descarga, versionado automático, exclusiones y cliente nativo Windows (JecoBackUpDrive-Setup.exe).
+- ShareSync HTTPS entre dos NAS JecoNAS con verificación de huella TLS.
+- Botón Mostrar inmediato por pantalla del carrusel LCD y ventana de progreso en tiempo real al subir imágenes .img.
+
+## v1.1.0 — Automontaje Btrfs JBOD, LEDs SATA automáticos, IP Fallback DHCP y Centro de Tareas (2026-11-26)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf) · *(antes `7.0.3`, cabecera .img `7.0.3`)*
+- Servicio jeconas-mount-btrfs.service para escanear dispositivos y montar volúmenes Btrfs multi-disco tras udev.
+- Barra superior de CPU/RAM/Uptime en tiempo real cada 3 s, IP Fallback automática en DHCP tras pérdida de servidor DHCP y corrección de enlaces 169.254.x.x.
+- LEDs frontales de bahías SATA automáticos con parpadeo por actividad I/O, pantalla personalizada en LCD y modal de Centro de Tareas.
+
+## v1.0.2 — Flasheador NAND web propio en initrd con progreso en pantalla LCD (2026-11-26)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf) · *(antes `7.0.2`, cabecera .img `7.0.2`)*
+- Actualización offline directa desde el panel web escribiendo kernel (mtd2), initrd (mtd3) y root.tlz preservando configuraciones del usuario.
+- Progreso detallado en 2 líneas en la pantalla LCD frontal 2×16 durante extracción y flasheo.
+
+## v1.0.1 — Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC (2026-11-26)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf) · *(antes `7.0.1`, cabecera .img `7.0.1`)*
+- Ajuste map to guest = Never cuando no hay recursos invitados para login directo desde Windows 11 sin error 0xc05d0003.
+- Enlace explícito WS-Discovery y mDNS/Bonjour en interfaz LAN y botón Sincronizar con este PC grabando hora en RTC hardware.
+
+## v1.0.0 — Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) (2026-11-26)
+- **Tipo:** MAJOR (X.0.0 — Cambio mayor) · **Plataformas:** RN104 (armhf) · *(antes `7.0.0`, cabecera .img `7.0.0`)*
+- Sistema operativo propio basado en Debian 13 (trixie armhf) y Linux 6.18 LTS para NETGEAR ReadyNAS RN104 (Armada 370), reemplazando ReadyNAS OS 6 / Frontview.
+- Panel web único en Go con almacenamiento Btrfs/mdadm, SMART, snapshots, copias, SMB/NFS/FTP/Rsync, red (bond0, PPPoE, WireGuard VPN), SAI/NUT, RTC ISL12057, LCD 2×16 y consola web.

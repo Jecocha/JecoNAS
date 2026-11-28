@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8"><title>JecoBackUp Drive — Cliente Windows</title>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0d1117;color:#c9d1d9}
+.wrap{max-width:920px;margin:20px auto;padding:0 16px}
+.hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #30363d;padding-bottom:12px;margin-bottom:16px}
+.hdr h1{margin:0;font-size:18px;color:#58a6ff}
+.card{background:#161b22;border:1px solid #30363d;border-radius:6px;margin-bottom:16px;overflow:hidden}
+.card-h{background:#1c2128;padding:10px 14px;font-size:12px;font-weight:700;color:#8b949e;text-transform:uppercase;border-bottom:1px solid #30363d;display:flex;justify-content:space-between;align-items:center}
+.card-b{padding:14px}.row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.fg{flex:1;min-width:180px;display:flex;flex-direction:column;gap:4px}label{font-size:11px;color:#8b949e}
+input,select{background:#0d1117;border:1px solid #30363d;color:#c9d1d9;padding:7px 9px;border-radius:4px;font-size:12px}
+.btn{background:#21262d;border:1px solid #30363d;color:#c9d1d9;padding:7px 12px;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600}
+.btn:hover{background:#30363d}.btn.pri{background:#1f6feb;border-color:#388bfd;color:#fff}.btn.dan{background:#da3633;border-color:#f85149;color:#fff}
+table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #21262d}th{color:#8b949e;font-size:11px}
+.tag{display:inline-block;padding:2px 7px;border-radius:3px;font-size:11px;font-weight:700;background:#21262d}
+.ok{background:rgba(46,160,67,.2);color:#3fb950}.err{background:rgba(248,81,73,.2);color:#f85149}.warn{background:rgba(210,153,34,.2);color:#d29922}
+#msg{font-size:12px;margin-top:6px;min-height:18px}
+</style></head><body><div class="wrap">
+<div class="hdr"><h1>⚡ JecoBackUp Drive — Cliente Windows</h1>
+<div style="display:flex;gap:8px;align-items:center"><span id="st-badge" class="tag ok">Listo</span><span id="st-last" style="font-size:11px;color:#8b949e"></span>
+<button class="btn pri" onclick="doAct('sync')">↻ Sincronizar ahora</button><button class="btn" id="btn-pause" onclick="doAct('pause')">Pausar</button></div></div>
+<div class="card"><div class="card-h"><span>1. Conexión con JecoNAS</span></div><div class="card-b">
+<div class="row"><div class="fg"><label>URL del NAS:</label><input id="c-url" placeholder="https://192.168.2.230"></div>
+<div class="fg"><label>Token de vinculación (JecoNAS → APPS):</label><input id="c-tok" type="password" placeholder="jb_..."></div>
+<div class="fg" style="max-width:120px"><label>Intervalo (seg):</label><input id="c-int" type="number" min="5" value="15"></div></div>
+<div class="row"><div class="fg"><label>Huella TLS SHA-256 (se detecta y fija al probar):</label><input id="c-fp" placeholder="Opcional en primera conexión"></div></div>
+<div style="display:flex;gap:8px"><button class="btn" onclick="testConn()">Probar conexión y cargar carpetas</button><button class="btn pri" onclick="saveConn()">Guardar conexión</button></div>
+<div id="msg"></div></div></div>
+<div class="card"><div class="card-h"><span>2. Carpetas sincronizadas (PC ↔ NAS)</span></div><div class="card-b">
+<div class="row"><div class="fg"><label>Carpeta en el NAS:</label><select id="p-folder"><option value="">(Pulsa "Probar conexión" primero)</option></select></div>
+<div class="fg"><label>Carpeta local en Windows:</label><div style="display:flex;gap:6px"><input id="p-local" style="flex:1" placeholder="C:\Users\TuUsuario\Documentos\NAS"><button type="button" class="btn" onclick="browseLocal()">Examinar...</button></div></div>
+<div class="fg"><label>Modo:</label><select id="p-mode"><option value="bidirectional">Bidireccional (PC ↔ NAS)</option><option value="backup">Solo copia (PC → NAS)</option><option value="download">Solo descarga (NAS → PC)</option></select></div></div>
+<div class="row" style="align-items:center"><div class="fg"><label>Excluir archivos / tipos / carpetas (separados por coma):</label><input id="p-excl" placeholder="*.tmp, *.log, *.iso, node_modules"></div>
+<div style="display:flex;gap:4px;flex-wrap:wrap;padding-top:14px">
+<button type="button" class="btn" style="padding:4px 7px;font-size:11px" onclick="addExcl('*.tmp, *.bak, *.log')">+ Temporales</button>
+<button type="button" class="btn" style="padding:4px 7px;font-size:11px" onclick="addExcl('*.mp4, *.mkv, *.avi, *.mov')">+ Vídeos</button>
+<button type="button" class="btn" style="padding:4px 7px;font-size:11px" onclick="addExcl('*.iso, *.img, *.vmdk')">+ ISOs</button>
+<button type="button" class="btn" style="padding:4px 7px;font-size:11px" onclick="addExcl('*.zip, *.rar, *.7z')">+ Comprimidos</button>
+</div></div>
+<button class="btn pri" onclick="addPair()">+ Añadir carpeta sincronizada</button>
+<table style="margin-top:12px"><thead><tr><th>Carpeta NAS</th><th>Ruta local Windows</th><th>Modo</th><th>Exclusiones</th><th>Acciones</th></tr></thead>
+<tbody id="tb-pairs"><tr><td colspan="5" style="color:#8b949e">Sin carpetas configuradas</td></tr></tbody></table></div></div>
+<div class="card"><div class="card-h"><span>3. Actividad reciente</span></div><div class="card-b">
+<table><thead><tr><th>Hora</th><th>Carpeta</th><th>Acción</th><th>Archivo</th><th>Detalle</th></tr></thead>
+<tbody id="tb-logs"><tr><td colspan="5" style="color:#8b949e">Sin actividad todavía</td></tr></tbody></table></div></div></div>
+<script>
+const CSRF="__CSRF__";let remoteFolders=[];
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+async function api(u,o={}){o.headers=Object.assign({'X-JBD':CSRF,'Content-Type':'application/json'},o.headers||{});const r=await fetch(u,o);const d=await r.json();if(!r.ok)throw new Error(d.error||'Error');return d;}
+function modeLabel(m){return m==='backup'?'Solo copia (PC → NAS)':(m==='download'?'Solo descarga (NAS → PC)':'Bidireccional (PC ↔ NAS)');}
+async function loadState(fill){const s=await api('/api/state');
+if(fill&&s.config){document.getElementById('c-url').value=s.config.serverURL||'https://192.168.2.230';const tk=document.getElementById('c-tok');tk.value='';tk.placeholder=s.hasToken?'•••••••• (token guardado — dejar vacío para mantener)':'jb_...';document.getElementById('c-fp').value=s.config.fingerprint||'';document.getElementById('c-int').value=s.config.intervalSec||15;}
+const st=document.getElementById('st-badge');st.innerText=s.status||'Listo';st.className='tag '+(s.paused?'warn':'ok');
+document.getElementById('btn-pause').innerText=s.paused?'Reanudar':'Pausar';document.getElementById('st-last').innerText=s.lastRun?('Última: '+s.lastRun):'';
+const pairs=(s.config&&s.config.pairs)||[];
+document.getElementById('tb-pairs').innerHTML=pairs.length?pairs.map(p=>`<tr><td><b>${esc(p.folderName||p.folderID)}</b></td><td><code>${esc(p.localPath)}</code></td><td><span class="tag ok">${esc(modeLabel(p.mode))}</span></td><td style="font-size:11px;color:#8b949e">${esc((p.excludes||[]).join(', ')||'-')}</td><td><button class="btn dan" data-del-id="${esc(p.id)}">Quitar</button></td></tr>`).join(''):'<tr><td colspan="5" style="color:#8b949e">Sin carpetas configuradas</td></tr>';
+const logs=s.logs||[];
+document.getElementById('tb-logs').innerHTML=logs.length?logs.map(l=>{const c=l.action==='ERROR'?'err':(l.action==='CONFLICTO'||l.action==='BORRADO'?'warn':'ok');return `<tr><td>${esc(l.time)}</td><td>${esc(l.pair)}</td><td><span class="tag ${c}">${esc(l.action)}</span></td><td><code>${esc(l.path)}</code></td><td>${esc(l.detail)}</td></tr>`;}).join(''):'<tr><td colspan="5" style="color:#8b949e">Sin actividad todavía</td></tr>';}
+async function testConn(){const m=document.getElementById('msg');m.style.color='#58a6ff';m.innerText='Conectando...';
+try{const r=await api('/api/test',{method:'POST',body:JSON.stringify({serverURL:document.getElementById('c-url').value,token:document.getElementById('c-tok').value,fingerprint:document.getElementById('c-fp').value})});
+if(r.fingerprint&&!document.getElementById('c-fp').value)document.getElementById('c-fp').value=r.fingerprint;
+remoteFolders=r.folders||[];document.getElementById('p-folder').innerHTML=remoteFolders.length?remoteFolders.map(f=>`<option value="${esc(f.id)}">${esc(f.name)} (${esc(f.path)})</option>`).join(''):'<option value="">(Sin carpetas habilitadas en JecoNAS)</option>';
+m.style.color='#3fb950';m.innerText='✓ Conectado a '+r.info+' — '+remoteFolders.length+' carpeta(s).';}catch(e){m.style.color='#f85149';m.innerText='✗ '+e.message;}}
+async function saveConn(){const m=document.getElementById('msg');try{await api('/api/config',{method:'POST',body:JSON.stringify({serverURL:document.getElementById('c-url').value,token:document.getElementById('c-tok').value,fingerprint:document.getElementById('c-fp').value,intervalSec:parseInt(document.getElementById('c-int').value)||15})});m.style.color='#3fb950';m.innerText='✓ Conexión guardada.';}catch(e){m.style.color='#f85149';m.innerText='✗ '+e.message;}}
+function addExcl(items){const el=document.getElementById('p-excl');const cur=el.value.split(/[,;\n]+/).map(s=>s.trim()).filter(Boolean);items.split(',').map(s=>s.trim()).forEach(x=>{if(x&&!cur.includes(x))cur.push(x)});el.value=cur.join(', ');}
+async function browseLocal(){try{const r=await api('/api/browse',{method:'POST',body:'{}'});if(r.path)document.getElementById('p-local').value=r.path;}catch(e){alert(e.message);}}
+async function addPair(){const fid=document.getElementById('p-folder').value;const f=remoteFolders.find(x=>x.id===fid);const excludes=(document.getElementById('p-excl').value||'').split(/[,;\n]+/).map(s=>s.trim()).filter(Boolean);try{await api('/api/pair/add',{method:'POST',body:JSON.stringify({folderID:fid,folderName:f?f.name:fid,localPath:document.getElementById('p-local').value.trim(),mode:document.getElementById('p-mode').value,excludes})});document.getElementById('p-local').value='';document.getElementById('p-excl').value='';loadState(false);}catch(e){alert(e.message);}}
+async function delPair(id){if(!confirm('¿Dejar de sincronizar esta carpeta?'))return;await api('/api/pair/delete',{method:'POST',body:JSON.stringify({id})});loadState(false);}
+async function doAct(a){await api('/api/action',{method:'POST',body:JSON.stringify({action:a})});loadState(false);}
+document.addEventListener("click",e=>{const b=e.target.closest("button[data-del-id]");if(b)delPair(b.dataset.delId);});loadState(true);setInterval(()=>loadState(false),3000);
+</script></body></html>

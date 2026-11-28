@@ -1,0 +1,2660 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JecoNAS 1.6.3 | ReadyNAS RN104</title>
+  <link rel="stylesheet" href="style.css?v=1.6.3">
+</head>
+<body>
+
+  <!-- Toast Stack -->
+  <div id="toast-container"></div>
+
+  <!-- Top Status Bar -->
+  <header>
+    <div class="brand">
+      <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
+      <span style="color:#38bdf8;">⚡</span>
+      <span>JecoNAS</span>
+      <span class="badge" id="top-version">1.6.3</span>
+      <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
+      <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
+    </div>
+    <div class="top-stats">
+      <div class="stat-pill"><span class="lbl">HOST:</span><span class="val" id="top-host">jeconas</span></div>
+      <div class="stat-pill"><span class="lbl">CPU:</span><span class="val" id="top-cpu">0%</span></div>
+      <div class="stat-pill"><span class="lbl">RAM:</span><span class="val" id="top-ram">0 / 512 MB</span></div>
+      <div class="stat-pill"><span class="lbl">UPTIME:</span><span class="val" id="top-uptime">0h 00m</span></div>
+      <div class="stat-pill" id="top-idle" style="display:none; cursor:pointer;" data-act="jump-tab" data-tab="avanzado" data-subtab="sys" title="Tiempo restante antes del cierre de sesión por inactividad (clic para configurar)"><span class="lbl">SESIÓN:</span><span class="val" id="top-idle-val">5:00</span></div>
+      <button class="btn-logout" id="btn-tasks" onclick="openTasksModal()" title="Ver tareas en curso e historial">📋 Tareas<span id="tasks-badge" class="badge" style="display:none; margin-left:5px; font-size:10px; padding:1px 5px;">0</span></button>
+      <button class="btn-logout" id="btn-admin-pass" onclick="openAdminPassModal()" title="Cambiar clave de acceso al panel">🔑 Clave</button>
+      <button class="btn-logout" onclick="logout()">Salir</button>
+    </div>
+  </header>
+
+  <!-- WinBox Shell: Menú lateral izquierdo + Área de pestañas -->
+  <div class="app-shell" id="app-shell">
+    <nav class="sidebar" id="sidebar">
+      <div class="sidebar-section">Panel</div>
+      <button class="tab-btn active" data-tab="inicio"><span class="tab-ico">📊</span><span class="tab-lbl">INICIO</span></button>
+      <button class="tab-btn" data-tab="apps"><span class="tab-ico">📦</span><span class="tab-lbl">APPS</span></button>
+      <div class="sidebar-section">Sistema NAS</div>
+      <button class="tab-btn" data-tab="red"><span class="tab-ico">🌐</span><span class="tab-lbl">RED</span></button>
+      <button class="tab-btn" data-tab="almacenamiento"><span class="tab-ico">💾</span><span class="tab-lbl">ALMACENAMIENTO</span></button>
+      <button class="tab-btn" data-tab="compartido"><span class="tab-ico">📂</span><span class="tab-lbl">COMPARTIDO</span></button>
+      <button class="tab-btn" data-tab="usuarios"><span class="tab-ico">👥</span><span class="tab-lbl">USUARIOS</span></button>
+      <div class="sidebar-section">Hardware</div>
+      <button class="tab-btn" data-tab="energia"><span class="tab-ico">⚡</span><span class="tab-lbl">ENERGIA</span></button>
+      <button class="tab-btn" data-tab="avanzado"><span class="tab-ico">🛠️</span><span class="tab-lbl">AVANZADO</span></button>
+    </nav>
+
+    <!-- Main View Container -->
+    <main id="content">
+
+    <!-- 1. INICIO -->
+    <section id="view-inicio" class="view active">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" id="home-subtab-overview" onclick="switchHomeSubtab('overview')">Resumen del Sistema</button>
+        <button class="subtab-btn" id="home-subtab-lcdbtn" onclick="switchHomeSubtab('lcdbtn')">LCD &amp; Botón Backup</button>
+      </div>
+
+      <div id="home-panel-overview">
+      <div class="grid-4" style="margin-bottom: 12px;">
+        <div class="wb-card">
+          <div class="wb-card-header">SISTEMA</div>
+          <div class="wb-card-body">
+            <div class="kv-list">
+              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.6.3</span></div>
+              <div class="kv-row"><span class="k">Kernel:</span><span class="v" id="sys-kernel">-</span></div>
+              <div class="kv-row"><span class="k">Arquitectura:</span><span class="v" id="sys-arch">armhf (ARMv7)</span></div>
+              <div class="kv-row"><span class="k" id="sys-cpu-lbl">CPU SoC:</span><span class="v" id="sys-cpumodel">Armada 370 1.2GHz</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="wb-card">
+          <div class="wb-card-header">MEMORIA RAM & SWAP</div>
+          <div class="wb-card-body">
+            <div class="kv-list">
+              <div class="kv-row"><span class="k">Total RAM:</span><span class="v" id="ram-total">512 MB</span></div>
+              <div class="kv-row"><span class="k">Disponible:</span><span class="v" id="ram-avail">-</span></div>
+              <div class="kv-row"><span class="k">Swap Total:</span><span class="v" id="swap-total">-</span></div>
+              <div class="kv-row"><span class="k">Swap Usado:</span><span class="v" id="swap-used">-</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="wb-card">
+          <div class="wb-card-header">TEMPERATURAS</div>
+          <div class="wb-card-body">
+            <div class="kv-list" id="home-temps-list">
+              <div class="kv-row"><span class="k">Cargando sensores...</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="wb-card">
+          <div class="wb-card-header">INTERFACES IP</div>
+          <div class="wb-card-body">
+            <div class="kv-list" id="home-ips-list">
+              <div class="kv-row"><span class="k">Cargando interfaces...</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Discos del sistema (solo PC x86-64) -->
+      <div class="wb-card" id="home-sysdisks-card" style="display:none;">
+        <div class="wb-card-header">DISCOS DEL SISTEMA (OS)</div>
+        <div class="wb-card-body">
+          <div class="bay-container" id="home-sysdisks-container"></div>
+        </div>
+      </div>
+
+      <!-- Resumen Bahías / Discos -->
+      <div class="wb-card">
+        <div class="wb-card-header" id="home-bays-title">ESTADO DE LAS 4 BAHÍAS SATA FRONTALES</div>
+        <div class="wb-card-body">
+          <div class="bay-container" id="home-bays-container"></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Volúmenes montados -->
+        <div class="wb-card">
+          <div class="wb-card-header">VOLÚMENES MONTADOS</div>
+          <div class="wb-card-body" id="home-volumes-list">
+            <div style="color:var(--text-dim);">Cargando volúmenes...</div>
+          </div>
+        </div>
+
+        <!-- Resumen de Apps y Servicios -->
+        <div class="wb-card">
+          <div class="wb-card-header">APPS Y SERVICIOS</div>
+          <div class="wb-card-body">
+            <div class="kv-list" id="home-apps-list">
+              <div class="kv-row"><span class="k">Cargando servicios...</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Gráfica de CPU en vivo -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>ACTIVIDAD CPU (ÚLTIMO MINUTO)</span>
+            <span id="cpu-chart-lbl" style="font-size:10px; color:var(--accent-text); font-family:var(--font-mono);">-</span>
+          </div>
+          <div class="wb-card-body">
+            <canvas id="cpu-chart" width="420" height="95" style="width: 100%; height: 95px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
+          </div>
+        </div>
+
+        <!-- Gráfica de RAM y Swap -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>MEMORIA RAM Y SWAP (%)</span>
+            <span id="ram-chart-lbl" style="font-size:10px; color:var(--accent-text); font-family:var(--font-mono);">-</span>
+          </div>
+          <div class="wb-card-body">
+            <canvas id="ram-chart" width="420" height="95" style="width: 100%; height: 95px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
+          </div>
+        </div>
+
+        <!-- Gráfica de Tráfico Red -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>TRÁFICO RED (RX / TX KB/s)</span>
+            <select id="home-net-sel" class="form-control" style="width:auto; min-width:135px; padding:2px 6px; font-size:11px;" onchange="onHomeNetChange()">
+              <option value="all">Total LAN</option>
+            </select>
+          </div>
+          <div class="wb-card-body">
+            <canvas id="net-chart" width="420" height="95" style="width: 100%; height: 95px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
+            <div id="net-chart-lbl" style="font-size:10px; color:var(--text-dim); margin-top:4px; font-family:var(--font-mono);">-</div>
+          </div>
+        </div>
+
+        <!-- Gráfica de E/S Discos y Volúmenes -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>E/S DISCOS Y VOLÚMENES (KB/s)</span>
+            <select id="home-disk-sel" class="form-control" style="width:auto; min-width:155px; padding:2px 6px; font-size:11px;" onchange="onHomeDiskChange()">
+              <option value="all">Total Discos SATA</option>
+            </select>
+          </div>
+          <div class="wb-card-body">
+            <canvas id="disk-chart" width="420" height="95" style="width: 100%; height: 95px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
+            <div id="disk-chart-lbl" style="font-size:10px; color:var(--text-dim); margin-top:4px; font-family:var(--font-mono);">-</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pantalla LCD Frontal 2x16 -->
+      <div class="wb-card" id="home-lcd-card">
+        <div class="wb-card-header">
+          <span>PANTALLA LCD FRONTAL (2x16)</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span class="status-tag status-green" id="lcd-status">ACTIVO (/dev/lcd)</span>
+            <button class="wb-btn" onclick="switchHomeSubtab('lcdbtn')">⚙ Carrusel y Botón</button>
+          </div>
+        </div>
+        <div class="wb-card-body">
+          <div style="background-color: #2b3a2a; border: 2px solid #3c543b; color: #9fe89d; font-family: var(--font-mono); font-size: 14px; font-weight: bold; letter-spacing: 2px; padding: 10px 14px; border-radius: 4px; margin-bottom: 8px;">
+            <div id="lcd-preview-1">ReadyNAS 104    </div>
+            <div id="lcd-preview-2">192.168.1.150   </div>
+          </div>
+          <form id="form-lcd" onsubmit="submitLCD(event)" style="display: flex; gap: 6px;">
+            <input type="text" id="lcd-input-1" class="form-control" maxlength="16" placeholder="Línea 1 (16 chars)" required>
+            <input type="text" id="lcd-input-2" class="form-control" maxlength="16" placeholder="Línea 2 (16 chars)">
+            <button type="submit" class="wb-btn primary">Enviar al LCD</button>
+          </form>
+        </div>
+      </div>
+      </div> <!-- /home-panel-overview -->
+
+      <!-- Apartado dedicado: PANTALLA LCD (CARRUSEL 2x16) & BOTÓN FRONTAL BACKUP -->
+      <div id="home-panel-lcdbtn" style="display:none;">
+        <div class="grid-2" style="align-items:start;">
+          <!-- Izquierda: Carrusel LCD 2x16 -->
+          <div class="wb-card">
+            <div class="wb-card-header">
+              <span>PANTALLA LCD FRONTAL — CARRUSEL AUTOMÁTICO (2x16)</span>
+              <div class="btn-group">
+                <button class="wb-btn" onclick="stepLCD(-1)" title="Pantalla anterior">◀</button>
+                <button class="wb-btn" onclick="stepLCD(1)" title="Siguiente pantalla">▶</button>
+              </div>
+            </div>
+            <div class="wb-card-body">
+              <div style="background-color:#2b3a2a; border:2px solid #3c543b; color:#9fe89d; font-family:var(--font-mono); font-size:15px; font-weight:bold; letter-spacing:2px; padding:12px 16px; border-radius:4px; margin-bottom:12px;">
+                <div id="lcd-cfg-preview-1">JecoNAS 1.6.3   </div>
+                <div id="lcd-cfg-preview-2">jeconas         </div>
+              </div>
+
+              <form onsubmit="saveLCDConfig(event)">
+                <div class="form-row">
+                  <div class="form-group" style="display:flex; align-items:center; padding-top:14px;">
+                    <label class="form-check"><input type="checkbox" id="lcd-car-en" checked> Activar carrusel automático</label>
+                  </div>
+                  <div class="form-group" style="max-width:150px;">
+                    <label>Intervalo (seg):</label>
+                    <input type="number" id="lcd-car-int" class="form-control" min="2" max="120" value="5">
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label>Pantallas incluidas en el carrusel:</label>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; background:var(--bg-darker); border:1px solid var(--border); padding:8px; border-radius:3px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="name" checked> Nombre y versión</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('name')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="ip" checked> Dirección IP y enlace</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('ip')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="volumes" checked> Ocupación por volúmenes</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('volumes')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="temps" checked> Temperaturas y ventilador</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('temps')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="cpuram" checked> CPU, RAM y Uptime</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('cpuram')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="raid" checked> Estado RAID (mdadm)</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('raid')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="datetime" checked> Fecha y Hora</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('datetime')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="ups"> SAI / UPS (NUT)</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('ups')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" value="wg"> WireGuard (peers)</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('wg')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;"><label class="form-check" style="margin:0;"><input type="checkbox" class="lcd-scr-chk" id="lcd-scr-custom" onchange="toggleLCDCustomInputs()" value="custom"> Mensaje personalizado</label><button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="showLCDScreen('custom')" title="Mostrar esta pantalla ahora en el LCD">Mostrar</button></div>
+                  </div>
+                </div>
+
+                <div id="lcd-custom-group" style="display:none; background:var(--bg-darker); border:1px solid var(--border); padding:8px; border-radius:3px; margin-bottom:10px;">
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label>Mensaje personalizado — Línea 1 (máx. 16):</label>
+                      <input type="text" id="lcd-custom-1" class="form-control" maxlength="16" placeholder="Mi JecoNAS">
+                    </div>
+                    <div class="form-group">
+                      <label>Línea 2 (máx. 16):</label>
+                      <input type="text" id="lcd-custom-2" class="form-control" maxlength="16" placeholder="Todo OK">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label class="form-check"><input type="checkbox" id="lcd-car-alert" checked> Fijar alertas críticas en el LCD (RAID degradado / corte SAI)</label>
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group" style="display:flex; align-items:center; padding-top:14px;">
+                    <label class="form-check"><input type="checkbox" id="lcd-night-en"> Modo nocturno (apagar luz)</label>
+                  </div>
+                  <div class="form-group" style="max-width:120px;"><label>Desde:</label><input type="time" id="lcd-night-start" class="form-control" value="23:00"></div>
+                  <div class="form-group" style="max-width:120px;"><label>Hasta:</label><input type="time" id="lcd-night-end" class="form-control" value="07:00"></div>
+                </div>
+
+                <button type="submit" class="wb-btn primary">Guardar Configuración LCD</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Derecha: Botón Físico Frontal Backup (KEY_COPY) -->
+          <div class="wb-card">
+            <div class="wb-card-header">
+              <span>BOTÓN FÍSICO FRONTAL BACKUP (KEY_COPY)</span>
+              <div class="btn-group">
+                <button class="wb-btn" onclick="testButton('short')">Probar Corta</button>
+                <button class="wb-btn" onclick="testButton('long')">Probar Larga</button>
+              </div>
+            </div>
+            <div class="wb-card-body">
+              <form onsubmit="saveButtonConfig(event)">
+                <div class="form-group">
+                  <label>Pulsación CORTA (&lt; 3 s) — por defecto: Avanzar LCD / encender luz:</label>
+                  <select id="btn-short-act" class="form-control" onchange="toggleButtonParamFields()">
+                    <option value="lcd_next">Avanzar pantalla / encender luz del LCD</option>
+                    <option value="lcd_temps">Mostrar temperaturas en el LCD</option>
+                    <option value="usb_backup">Copia USB de un toque (One-Touch Backup)</option>
+                    <option value="snapshot">Snapshot Btrfs instantáneo</option>
+                    <option value="wg_toggle">Activar / desactivar WireGuard</option>
+                    <option value="wol">Enviar Wake-on-LAN</option>
+                    <option value="script">Ejecutar script personalizado</option>
+                    <option value="none">Sin acción</option>
+                  </select>
+                </div>
+
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Pulsación LARGA (≥ N seg) — por defecto: Temperaturas en LCD:</label>
+                    <select id="btn-long-act" class="form-control" onchange="toggleButtonParamFields()">
+                      <option value="lcd_temps">Mostrar temperaturas en el LCD</option>
+                      <option value="lcd_next">Avanzar pantalla / encender luz del LCD</option>
+                      <option value="usb_backup">Copia USB de un toque (One-Touch Backup)</option>
+                      <option value="snapshot">Snapshot Btrfs instantáneo</option>
+                      <option value="wg_toggle">Activar / desactivar WireGuard</option>
+                      <option value="wol">Enviar Wake-on-LAN</option>
+                      <option value="script">Ejecutar script personalizado</option>
+                      <option value="none">Sin acción</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="max-width:110px;">
+                    <label>Duración (s):</label>
+                    <input type="number" id="btn-long-sec" class="form-control" min="1" max="15" value="3">
+                  </div>
+                </div>
+
+                <div id="btn-params-box" style="display:none; background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:8px; margin-bottom:10px;">
+                  <div style="font-weight:600; font-size:11px; color:var(--accent-text); margin-bottom:6px;">Parámetros de las Acciones</div>
+                  <div class="form-row">
+                    <div class="form-group" id="btn-param-usb" style="display:none;"><label>Carpeta destino Copia USB:</label><input type="text" id="btn-usb-dest" class="form-control" value="/data/usb-backup"></div>
+                    <div class="form-group" id="btn-param-snap" style="display:none;"><label>Volumen Snapshot:</label><input type="text" id="btn-snap-mount" class="form-control" value="/data"></div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group" id="btn-param-wg" style="display:none;"><label>Interfaz WireGuard:</label><input type="text" id="btn-wg-iface" class="form-control" value="wg0"></div>
+                    <div class="form-group" id="btn-param-wol" style="display:none;"><label>MAC Wake-on-LAN:</label><input type="text" id="btn-wol-mac" class="form-control" placeholder="AA:BB:CC:DD:EE:FF"></div>
+                  </div>
+                  <div class="form-group" id="btn-param-script" style="display:none; margin-bottom:0;">
+                    <label>Script personalizado (<code>/etc/jeconas/button-action.sh</code>):</label>
+                    <textarea id="btn-script" class="form-control" rows="4" style="font-family:var(--font-mono); font-size:11px;"></textarea>
+                  </div>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span id="btn-last-event" style="color:var(--text-dim); font-family:var(--font-mono); font-size:10px;"></span>
+                  <button type="submit" class="wb-btn primary">Guardar Botón Backup</button>
+                </div>
+              </form>
+              <div style="margin-top:10px; padding-top:8px; border-top:1px dotted var(--border); font-size:10px; color:var(--text-dim);">
+                <b>Otros botones físicos:</b> Power (apagado limpio vía systemd-logind) • Reset trasero ≥ 10 s (restablece <code>eth0</code> a DHCP y clave del panel a <code>password</code>).
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. ALMACENAMIENTO -->
+    <section id="view-almacenamiento" class="view">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" id="stor-subtab-disks" onclick="switchStorageSubtab('disks')">Discos y RAID</button>
+        <button class="subtab-btn" id="stor-subtab-vols" onclick="switchStorageSubtab('vols')">Volúmenes BTRFS</button>
+        <button class="subtab-btn" id="stor-subtab-snaps" onclick="switchStorageSubtab('snaps')">Snapshots <span class="subtab-dot" id="dot-stor-snaps"></span></button>
+        <button class="subtab-btn" id="stor-subtab-maint" onclick="switchStorageSubtab('maint')">SMART y Scrub <span class="subtab-dot" id="dot-stor-maint"></span></button>
+        <button class="subtab-btn" id="stor-subtab-backups" onclick="switchStorageSubtab('backups')">Copias de Seguridad</button>
+      </div>
+
+      <div id="stor-panel-disks">
+      <!-- Discos físicos -->
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span id="stor-disks-title">DISCOS SATA / BAHÍAS FÍSICAS</span>
+          <button class="wb-btn" onclick="loadStorage()">Refrescar</button>
+        </div>
+        <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+          <table class="wb-table" id="table-disks">
+            <thead>
+              <tr>
+                <th>Bahía</th>
+                <th>Disp.</th>
+                <th>Modelo</th>
+                <th>Serie</th>
+                <th>Capacidad</th>
+                <th>RPM</th>
+                <th>Temp</th>
+                <th>SMART</th>
+                <th>Reasig.</th>
+                <th>Horas</th>
+                <th>RAID</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Arrays RAID mdadm -->
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>ARRAYS RAID (MDADM)</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button class="wb-btn" onclick="loadStorage()">Refrescar</button>
+            <button class="wb-btn primary" onclick="openCreateVolModal()">+ Crear Array / Volumen</button>
+          </div>
+        </div>
+        <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+          <table class="wb-table" id="table-arrays">
+            <thead>
+              <tr>
+                <th>Array</th>
+                <th>Nivel</th>
+                <th>Estado</th>
+                <th>Dispositivos Miembro</th>
+                <th>Capacidad</th>
+                <th>Sincronización / Rebuild</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      </div> <!-- /stor-panel-disks -->
+
+      <div id="stor-panel-vols" style="display:none;">
+      <!-- Volúmenes Btrfs -->
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>VOLÚMENES DE ARCHIVOS BTRFS</span>
+          <button class="wb-btn" onclick="loadStorage()">Refrescar</button>
+        </div>
+        <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+          <table class="wb-table" id="table-volumes">
+            <thead>
+              <tr>
+                <th>Dispositivo</th>
+                <th>Etiqueta</th>
+                <th>Punto de Montaje</th>
+                <th>Capacidad</th>
+                <th>Uso</th>
+                <th>Disponible</th>
+                <th>Barra de Uso</th>
+                <th>Estado Scrub</th>
+                <th>Balance</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      </div> <!-- /stor-panel-vols -->
+
+      <div id="stor-panel-snaps" style="display:none;">
+      <!-- Snapshots Btrfs -->
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>SNAPSHOTS BTRFS</span>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span class="status-tag" id="snap-sched-tag">AUTO: DESACTIVADO</span>
+            <button class="wb-btn primary" onclick="openCreateSnapModal()">+ Nuevo Snapshot</button>
+          </div>
+        </div>
+        <div class="wb-card-body" style="border-bottom:1px solid var(--border); padding:8px 10px;">
+          <form onsubmit="saveSnapSchedule(event)" style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+            <label class="form-check" style="margin-bottom:6px;"><input type="checkbox" id="snap-sched-enabled" onchange="toggleSnapAutoInputs()"> Programación automática</label>
+            <div id="snap-sched-wrap" style="display:none; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+              <div class="form-group" style="margin:0; min-width:130px;">
+                <label>Volumen:</label>
+                <select id="snap-sched-mount" class="form-control"></select>
+              </div>
+              <div class="form-group" style="margin:0; min-width:170px;">
+                <label>Periodicidad:</label>
+                <select id="snap-sched-freq" class="form-control">
+                  <option value="hourly">Cada hora</option>
+                  <option value="daily">Diario (03:00)</option>
+                  <option value="weekly">Semanal (Dom 03:00)</option>
+                  <option value="monthly">Mensual (Día 1, 03:00)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin:0; width:125px;">
+                <label>Conservar últimos:</label>
+                <input type="number" id="snap-sched-keep" class="form-control" min="1" max="365" value="7">
+              </div>
+            </div>
+            <button type="submit" class="wb-btn primary">Guardar Programación</button>
+          </form>
+        </div>
+        <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+          <table class="wb-table" id="table-snapshots">
+            <thead>
+              <tr>
+                <th>Volumen</th>
+                <th>Nombre</th>
+                <th>Ruta</th>
+                <th>Creado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      </div> <!-- /stor-panel-snaps -->
+
+      <div id="stor-panel-maint" style="display:none;">
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>MANTENIMIENTO AUTOMÁTICO DE DISCOS (SMART + BTRFS SCRUB)</span>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="wb-btn" onclick="runMaintenanceNow('smart')">Ejecutar SMART ahora</button>
+            <button type="button" class="wb-btn" onclick="runMaintenanceNow('scrub')">Ejecutar Scrub ahora</button>
+          </div>
+        </div>
+        <div class="wb-card-body">
+          <form onsubmit="saveMaintenance(event)">
+            <div class="form-row" style="align-items:center;">
+              <div class="form-group" style="flex:0 0 auto;"><label class="form-check"><input type="checkbox" id="maint-smart-en" onchange="toggleMaintInputs()"> Test SMART semanal</label></div>
+              <div id="maint-smart-wrap" style="display:none; flex:2; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+                <div class="form-group" style="max-width:130px; margin:0;"><label>Día:</label>
+                  <select id="maint-smart-day" class="form-control">
+                    <option value="0">Domingo</option><option value="1">Lunes</option><option value="2">Martes</option>
+                    <option value="3">Miércoles</option><option value="4">Jueves</option><option value="5">Viernes</option><option value="6">Sábado</option>
+                  </select>
+                </div>
+                <div class="form-group" style="max-width:110px; margin:0;"><label>Hora:</label><input type="time" id="maint-smart-hour" class="form-control" value="03:00"></div>
+                <div class="form-group" style="max-width:140px; margin:0;"><label>Tipo:</label>
+                  <select id="maint-smart-mode" class="form-control"><option value="short">Corto (~2 min)</option><option value="long">Largo (completo)</option></select>
+                </div>
+              </div>
+              <div class="form-group" style="flex:1; font-size:11px; color:var(--text-dim);" id="maint-smart-last">Último SMART: Nunca</div>
+            </div>
+            <div class="form-row" style="align-items:center; border-top:1px solid var(--border); padding-top:8px; margin-top:8px;">
+              <div class="form-group" style="flex:0 0 auto;"><label class="form-check"><input type="checkbox" id="maint-scrub-en" onchange="toggleMaintInputs()"> Btrfs Scrub mensual</label></div>
+              <div id="maint-scrub-wrap" style="display:none; flex:2; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+                <div class="form-group" style="max-width:110px; margin:0;"><label>Día mes (1-28):</label><input type="number" id="maint-scrub-day" class="form-control" min="1" max="28" value="1"></div>
+                <div class="form-group" style="max-width:110px; margin:0;"><label>Hora:</label><input type="time" id="maint-scrub-hour" class="form-control" value="04:00"></div>
+                <div class="form-group" style="max-width:190px; margin:0;"><label>Volumen (vacío=todos):</label><input type="text" id="maint-scrub-mount" class="form-control" placeholder="/NAS_18TB"></div>
+              </div>
+              <div class="form-group" style="flex:1; font-size:11px; color:var(--text-dim);" id="maint-scrub-last">Último Scrub: Nunca</div>
+              <div class="form-group" style="flex:0 0 auto;"><button type="submit" class="wb-btn primary">Guardar Mantenimiento</button></div>
+            </div>
+          </form>
+        </div>
+      </div>
+      </div> <!-- /stor-panel-maint -->
+
+      <div id="stor-panel-backups" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>TAREAS DE COPIA DE SEGURIDAD (LOCAL / USB / RSYNC REMOTO)</span>
+            <div class="btn-group">
+              <button class="wb-btn primary" onclick="openBackupJobModal()">+ Nueva Tarea</button>
+              <button class="wb-btn" onclick="loadBackups()">Refrescar</button>
+            </div>
+          </div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="wb-table" id="table-backups">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Origen</th>
+                  <th>Destino / Modo</th>
+                  <th>Programación</th>
+                  <th>Última Ejecución</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. RED (Interfaces, Bonding, PPPoE + WireGuard VPN) -->
+    <section id="view-red" class="view">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" id="net-subtab-ifaces" onclick="switchNetSubtab('ifaces')">Interfaces (eth0/eth1)</button>
+        <button class="subtab-btn" id="net-subtab-link" onclick="switchNetSubtab('link')">Bonding / Bridge <span class="subtab-dot" id="dot-net-link"></span></button>
+        <button class="subtab-btn" id="net-subtab-pppoe" onclick="switchNetSubtab('pppoe')">PPPoE <span class="subtab-dot" id="dot-net-pppoe"></span></button>
+        <button class="subtab-btn" id="net-subtab-router" onclick="switchNetSubtab('router')">Modo Router <span class="subtab-dot" id="dot-net-router"></span></button>
+        <button class="subtab-btn" id="net-subtab-wg" onclick="switchNetSubtab('wg')">WireGuard VPN <span class="subtab-dot" id="dot-net-wg"></span></button>
+        <button class="subtab-btn" id="net-subtab-diag" onclick="switchNetSubtab('diag')">DNS, Rutas y Diagnóstico</button>
+      </div>
+
+      <div id="net-panel-ifaces">
+      <div class="grid-2" id="net-ifaces-grid"></div>
+      </div> <!-- /net-panel-ifaces -->
+
+      <!-- Bonding / Bridge Unificados -->
+      <div id="net-panel-link" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>AGREGACIÓN DE ENLACES (BONDING / BRIDGE L2)</span>
+            <span class="status-tag" id="link-status-tag">DESACTIVADO</span>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="saveLinkMode(event)">
+              <div id="net-link-desc" style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">
+                Elige un modo de combinación de <code>eth0</code> y <code>eth1</code> (mutuamente excluyentes entre sí y con el Modo Router): <b>Bonding (LACP/Failover)</b> o <b>Modo Bridge (Switch L2 transparente)</b>.
+              </div>
+              <div class="form-row" style="align-items:flex-end;">
+                <div class="form-group" style="max-width:340px;">
+                  <label>Modo de Agregación / Bridge:</label>
+                  <select class="form-control" id="link-agg-mode" onchange="toggleLinkModeInputs()">
+                    <option value="none">Desactivado (Interfaces eth0 / eth1 independientes)</option>
+                    <option value="bond">Bonding / Agregación LACP (bond0: eth0 + eth1)</option>
+                    <option value="bridge">Modo Bridge / Switch L2 (br0: eth0 ↔ eth1)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="flex:0 0 auto;">
+                  <button type="submit" class="wb-btn primary">Guardar y Aplicar</button>
+                </div>
+              </div>
+
+              <div id="bond-panel-wrap" style="display:none; border-top:1px solid var(--border); padding-top:10px; margin-top:4px;">
+                <div class="form-row">
+                  <div class="form-group" style="max-width:260px;">
+                    <label>Modo Bonding (<code>bond0</code>):</label>
+                    <select class="form-control" id="bond-mode">
+                      <option value="802.3ad">802.3ad (LACP Dinámico)</option>
+                      <option value="active-backup">active-backup (Failover)</option>
+                      <option value="balance-rr">balance-rr (Round-Robin)</option>
+                      <option value="balance-alb">balance-alb (Adaptativo)</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="flex:0 0 auto; padding-bottom:6px;"><label class="form-check"><input type="checkbox" id="bond-dhcp" checked onchange="toggleLinkModeInputs()"> Usar DHCP en bond0</label></div>
+                  <div class="form-group" style="flex:0 0 auto; padding-bottom:6px;"><label class="form-check"><input type="checkbox" id="bond-ipv6"> Habilitar IPv6</label></div>
+                </div>
+                <div id="bond-static-group" style="display:none;">
+                  <div class="form-row">
+                    <div class="form-group"><label>IP bond0:</label><input type="text" class="form-control" id="bond-ip" placeholder="192.168.1.150"></div>
+                    <div class="form-group"><label>Máscara:</label><input type="text" class="form-control" id="bond-mask" placeholder="255.255.255.0"></div>
+                    <div class="form-group"><label>Gateway:</label><input type="text" class="form-control" id="bond-gw" placeholder="192.168.1.1"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="bridge-panel-wrap" style="display:none; border-top:1px solid var(--border); padding-top:10px; margin-top:4px;">
+                <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:8px;">
+                  <label class="form-check"><input type="checkbox" id="br-stp"> STP (Spanning Tree)</label>
+                  <label class="form-check"><input type="checkbox" id="br-dhcp" checked onchange="toggleLinkModeInputs()"> Obtener IP de br0 por DHCP</label>
+                  <label class="form-check"><input type="checkbox" id="br-ipv6"> Habilitar IPv6</label>
+                </div>
+                <div id="br-static-group" style="display:none;">
+                  <div class="form-row">
+                    <div class="form-group"><label>IP br0:</label><input type="text" class="form-control" id="br-ip" placeholder="192.168.1.150"></div>
+                    <div class="form-group"><label>Máscara:</label><input type="text" class="form-control" id="br-mask" placeholder="255.255.255.0"></div>
+                    <div class="form-group"><label>Gateway:</label><input type="text" class="form-control" id="br-gw" placeholder="192.168.1.1"></div>
+                    <div class="form-group"><label>DNS (opcional):</label><input type="text" class="form-control" id="br-dns" placeholder="1.1.1.1 8.8.8.8"></div>
+                  </div>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div> <!-- /net-panel-link -->
+
+      <!-- Cliente PPPoE -->
+      <div id="net-panel-pppoe" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>CLIENTE PPPoE (FIBRA / ONT / ADSL — ppp0)</span>
+            <span class="status-tag" id="pppoe-status-tag">DESACTIVADO</span>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="savePPPoE(event)">
+              <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <label class="form-check"><input type="checkbox" id="pppoe-enabled" onchange="togglePPPoEInputs()"> Habilitar cliente PPPoE (conexión directa a ONT/Router con VLAN 802.1Q)</label>
+                <button type="submit" class="wb-btn primary">Guardar y Aplicar PPPoE</button>
+              </div>
+              <div id="pppoe-cfg-wrap" style="display:none; border-top:1px solid var(--border); padding-top:10px;">
+                <div class="grid-2" style="align-items:start;">
+                  <div>
+                    <div class="kv-list" id="pppoe-stats-wrap" style="margin-bottom:8px;">
+                      <div class="kv-row"><span class="k">Interfaz Túnel:</span><span class="v" id="pppoe-iface-lbl">ppp0 (desactivado)</span></div>
+                      <div class="kv-row"><span class="k">IP Asignada:</span><span class="v" id="pppoe-ip">-</span></div>
+                      <div class="kv-row"><span class="k">Gateway / Peer ISP:</span><span class="v" id="pppoe-peer">-</span></div>
+                      <div class="kv-row"><span class="k">Tráfico PPPoE:</span><span class="v" id="pppoe-traffic">-</span></div>
+                    </div>
+                    <div style="font-size:10px; color:var(--text-dim); padding-top:4px; border-top:1px dotted var(--border);">
+                      Soporta etiqueta <b>VLAN 802.1Q</b> (ej. <code>6</code> Movistar/O2, <code>20</code> Digi/Orange/MásMóvil) y TCP MSS Clamping automático con <code>nftables</code>.
+                    </div>
+                  </div>
+                  <div>
+                    <div class="form-row">
+                      <div class="form-group" style="max-width:120px;">
+                        <label>Interfaz Física:</label>
+                        <select id="pppoe-iface" class="form-control">
+                          <option value="eth0">eth0</option>
+                          <option value="eth1">eth1</option>
+                          <option value="bond0">bond0</option>
+                        </select>
+                      </div>
+                      <div class="form-group" style="max-width:115px;">
+                        <label>VLAN ID (0=no):</label>
+                        <input type="number" id="pppoe-vlan" class="form-control" min="0" max="4094" value="0">
+                      </div>
+                      <div class="form-group" style="max-width:95px;">
+                        <label>MTU:</label>
+                        <input type="number" id="pppoe-mtu" class="form-control" min="576" max="1500" value="1492">
+                      </div>
+                    </div>
+                    <div class="form-row">
+                      <div class="form-group"><label>Usuario PPPoE:</label><input type="text" id="pppoe-user" class="form-control" placeholder="adslppp@telefonicanetpa"></div>
+                      <div class="form-group"><label>Contraseña PPPoE:</label><input type="password" id="pppoe-pass" class="form-control" placeholder="(sin cambios si vacío)"></div>
+                      <div class="form-group"><label>Servicio (opcional):</label><input type="text" id="pppoe-service" class="form-control" placeholder="(auto)"></div>
+                    </div>
+                    <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
+                      <label class="form-check"><input type="checkbox" id="pppoe-defroute" checked> Ruta por defecto</label>
+                      <label class="form-check"><input type="checkbox" id="pppoe-peerdns" checked> Usar DNS del operador</label>
+                      <label class="form-check"><input type="checkbox" id="pppoe-mss" checked> TCP MSS Clamping</label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div> <!-- /net-panel-pppoe -->
+
+      <!-- Modo Router (NAT + Firewall + DHCP Server) -->
+      <div id="net-panel-router" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>MODO ROUTER (NAT + FIREWALL WAN + SERVIDOR DHCP LAN)</span>
+            <span class="status-tag" id="rtr-status-tag">DESACTIVADO</span>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="saveRouter(event)">
+              <div style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">
+                Convierte el ReadyNAS en router completo entre tu entrada Internet/PPPoE (WAN) y la boca local hacia tu PC o switch (LAN) con NAT, firewall <code>nftables</code> y servidor DHCP integrado.
+              </div>
+              <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <label class="form-check"><input type="checkbox" id="rtr-enabled" onchange="toggleRouterInputs()"> Habilitar Modo Router (NAT + Firewall WAN + Servidor DHCP LAN)</label>
+                <button type="submit" class="wb-btn primary">Guardar y Aplicar Modo Router</button>
+              </div>
+              <div id="rtr-cfg-group" style="display:none; border-top:1px solid var(--border); padding-top:10px;">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Interfaz WAN (Salida Internet):</label>
+                    <select id="rtr-wan" class="form-control" onchange="syncRouterLanIface()">
+                      <option value="ppp0">ppp0 (Cliente PPPoE)</option>
+                      <option value="eth0">eth0 (Router/ONT DHCP)</option>
+                      <option value="eth1">eth1 (Router/ONT DHCP)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Interfaz LAN (Hacia PC / Switch):</label>
+                    <select id="rtr-lan" class="form-control">
+                      <option value="eth1">eth1</option>
+                      <option value="eth0">eth0</option>
+                    </select>
+                  </div>
+                  <div class="form-group"><label>IP Gateway LAN (NAS):</label><input type="text" id="rtr-lan-ip" class="form-control" value="192.168.50.1" placeholder="192.168.50.1"></div>
+                  <div class="form-group"><label>Máscara LAN:</label><input type="text" id="rtr-lan-mask" class="form-control" value="255.255.255.0" placeholder="255.255.255.0"></div>
+                  <div class="form-group"><label>DNS entregados (LAN):</label><input type="text" id="rtr-dns" class="form-control" value="1.1.1.1 8.8.8.8" placeholder="1.1.1.1 8.8.8.8"></div>
+                </div>
+                <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:8px;">
+                  <label class="form-check"><input type="checkbox" id="rtr-dhcp-enabled" checked onchange="toggleRouterInputs()"> Activar Servidor DHCP en LAN</label>
+                  <label class="form-check"><input type="checkbox" id="rtr-block-wan" checked> Firewall WAN: bloquear accesos entrantes al NAS</label>
+                  <label class="form-check"><input type="checkbox" id="rtr-allow-wg" checked> Permitir puertos UDP WireGuard desde WAN</label>
+                </div>
+                <div id="rtr-dhcp-group" class="form-row">
+                  <div class="form-group" style="max-width:210px;"><label>Inicio pool DHCP (offset host):</label><input type="number" id="rtr-dhcp-start" class="form-control" min="1" max="65533" value="100"></div>
+                  <div class="form-group" style="max-width:210px;"><label>Tamaño pool DHCP (nº IPs):</label><input type="number" id="rtr-dhcp-size" class="form-control" min="1" max="65533" value="100"></div>
+                </div>
+                <div id="rtr-wan-warn" style="font-size:10px; color:#f2c94c; margin-bottom:4px; padding:6px 8px; border:1px solid rgba(242,201,76,0.35); border-radius:4px; background:rgba(242,201,76,0.06);">
+                  Con el Firewall WAN activo, los puertos del NAS (:443, SMB, SSH) quedan cerrados desde Internet/WAN: administra el NAS desde la interfaz LAN (<code>https://&lt;IP Gateway LAN&gt;</code>) o por WireGuard. Si pierdes acceso, mantén pulsado el botón Reset físico 10s.
+                </div>
+              </div>
+            </form>
+
+            <div id="rtr-extra-wrap" style="display:none;">
+              <!-- Reenvío de Puertos (DNAT) -->
+              <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+                <div style="font-weight:700; font-size:11px; margin-bottom:8px;">REENVÍO DE PUERTOS (PORT FORWARDING / DNAT)</div>
+                <form onsubmit="addRouterForward(event)" style="display:flex; gap:6px; flex-wrap:wrap; align-items:end; margin-bottom:8px;">
+                  <div class="form-group" style="margin:0; flex:1; min-width:100px;"><label>Nombre:</label><input type="text" id="rtr-fwd-name" class="form-control" placeholder="RDP / Web"></div>
+                  <div class="form-group" style="margin:0; width:90px;">
+                    <label>Proto:</label>
+                    <select id="rtr-fwd-proto" class="form-control">
+                      <option value="tcp">TCP</option>
+                      <option value="udp">UDP</option>
+                      <option value="both">TCP+UDP</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="margin:0; width:90px;"><label>Puerto WAN:</label><input type="number" id="rtr-fwd-ext" class="form-control" min="1" max="65535" placeholder="8080" required></div>
+                  <div class="form-group" style="margin:0; width:125px;"><label>IP Destino LAN:</label><input type="text" id="rtr-fwd-ip" class="form-control" placeholder="192.168.50.101" required></div>
+                  <div class="form-group" style="margin:0; width:90px;"><label>Puerto LAN:</label><input type="number" id="rtr-fwd-int" class="form-control" min="1" max="65535" placeholder="(igual)"></div>
+                  <button type="submit" class="wb-btn success">+ Añadir</button>
+                </form>
+                <table class="wb-table" id="table-rtr-forwards">
+                  <thead><tr><th>Nombre</th><th>Proto</th><th>WAN</th><th>Destino LAN</th><th>Acción</th></tr></thead>
+                  <tbody><tr><td colspan="5">Sin reglas de reenvío de puertos</td></tr></tbody>
+                </table>
+              </div>
+
+              <!-- Clientes LAN / DHCP -->
+              <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <span style="font-weight:700; font-size:11px;">CLIENTES LAN / DHCP CONECTADOS</span>
+                  <button type="button" class="wb-btn" onclick="refreshRouterClients()">Refrescar</button>
+                </div>
+                <table class="wb-table" id="table-rtr-clients">
+                  <thead><tr><th>IP LAN</th><th>Dirección MAC</th><th>Origen</th><th>Estado</th></tr></thead>
+                  <tbody><tr><td colspan="4">Sin clientes DHCP detectados</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div> <!-- /net-panel-router -->
+
+      <!-- DNS, Rutas Estáticas y Diagnóstico -->
+      <div id="net-panel-diag" style="display:none;">
+        <div class="wb-card" style="margin-bottom:12px;">
+          <div class="wb-card-header">
+            <span>DIAGNÓSTICO DE RED (PING &amp; IPERF3)</span>
+            <span class="status-tag" id="iperf-status-tag">IPERF3 PARADO</span>
+          </div>
+          <div class="wb-card-body">
+            <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center;">
+              <form onsubmit="runPing(event)" style="display:flex; gap:6px; flex:1;">
+                <input type="text" id="ping-target" class="form-control" placeholder="1.1.1.1 o 192.168.1.1" required>
+                <button type="submit" class="wb-btn primary">Ping (4)</button>
+              </form>
+              <button class="wb-btn" id="btn-iperf-toggle" onclick="toggleIperf()">Iniciar iperf3 -s (:5201)</button>
+            </div>
+            <pre class="pre-box" id="ping-output" style="height:120px; margin:0;">Listo para pruebas de conectividad o velocidad (iperf3 -c &lt;IP-NAS&gt;).</pre>
+          </div>
+        </div>
+
+        <div class="wb-card">
+          <div class="wb-card-header">HOSTNAME DEL NAS, DNS GLOBALES &amp; RUTAS ESTÁTICAS</div>
+          <div class="wb-card-body">
+            <div class="grid-2" style="margin-bottom:12px;">
+              <form onsubmit="saveHostname(event)">
+                <div class="form-group">
+                  <label>Hostname del NAS:</label>
+                  <div style="display:flex; gap:6px;">
+                    <input type="text" id="net-hostname-input" class="form-control" placeholder="jeconas" required>
+                    <button type="submit" class="wb-btn primary">Cambiar Hostname</button>
+                  </div>
+                </div>
+              </form>
+              <form onsubmit="saveGlobalDNS(event)">
+                <div class="form-group">
+                  <label>Servidores DNS Globales (aplicables incluso con DHCP, separados por espacio):</label>
+                  <div style="display:flex; gap:6px;">
+                    <input type="text" id="net-dns-servers" class="form-control" placeholder="1.1.1.1 8.8.8.8">
+                    <input type="text" id="net-dns-fallback" class="form-control" style="max-width:160px;" placeholder="Fallback (9.9.9.9)">
+                    <button type="submit" class="wb-btn primary">Guardar DNS</button>
+                  </div>
+                </div>
+              </form>
+            </div>
+
+            <div style="border-top:1px solid var(--border); padding-top:10px;">
+              <div style="font-weight:600; font-size:11px; margin-bottom:8px;">TABLA DE RUTAS Y RUTAS ESTÁTICAS</div>
+              <form onsubmit="addStaticRoute(event)" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+                <input type="text" id="rt-dst" class="form-control" style="max-width:170px;" placeholder="Red (10.20.0.0/24 o default)" required>
+                <input type="text" id="rt-gw" class="form-control" style="max-width:150px;" placeholder="Gateway (192.168.1.254)">
+                <select id="rt-iface" class="form-control" style="max-width:110px;">
+                  <option value="">auto</option>
+                  <option value="eth0">eth0</option>
+                  <option value="eth1">eth1</option>
+                  <option value="bond0">bond0</option>
+                  <option value="wg0">wg0</option>
+                </select>
+                <input type="number" id="rt-metric" class="form-control" style="max-width:95px;" placeholder="Métrica">
+                <button type="submit" class="wb-btn success">+ Añadir Ruta</button>
+              </form>
+              <table class="wb-table" id="table-routes">
+                <thead>
+                  <tr>
+                    <th>Destino</th>
+                    <th>Gateway</th>
+                    <th>Interfaz</th>
+                    <th>Métrica</th>
+                    <th>Origen</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div> <!-- /net-panel-diag -->
+
+      <!-- Sub-panel WireGuard VPN (Estilo WinBox / RouterOS v7) -->
+      <div id="net-panel-wg" style="display:none;">
+        <!-- WinBox Toolbar -->
+        <div class="wb-toolbar">
+          <button class="wb-btn primary" onclick="wgToolbarAction('add')"><b>[+]</b> Add</button>
+          <button class="wb-btn danger" onclick="wgToolbarAction('remove')"><b>[-]</b> Remove</button>
+          <button class="wb-btn success" onclick="wgToolbarAction('enable')"><b>[✓]</b> Enable</button>
+          <button class="wb-btn" onclick="wgToolbarAction('disable')"><b>[✗]</b> Disable</button>
+          <button class="wb-btn" onclick="wgToolbarAction('comment')"><b>[C]</b> Comment</button>
+          <span id="wg-sel-count" style="color:var(--text-dim); font-family:var(--font-mono); font-size:11px; margin-left:6px;"></span>
+          <div style="flex:1;"></div>
+          <button class="wb-btn" onclick="loadWG()">Refrescar</button>
+        </div>
+
+        <!-- Sub-tabs: WireGuard vs Peers -->
+        <div class="subtab-bar">
+          <button class="subtab-btn active" id="wg-subtab-ifaces" onclick="switchWGSubtab('ifaces')">Interfaces WireGuard</button>
+          <button class="subtab-btn" id="wg-subtab-peers" onclick="switchWGSubtab('peers')">Peers</button>
+        </div>
+
+        <!-- WireGuard Interfaces Table -->
+        <div id="wg-panel-ifaces" class="wb-table-wrapper">
+          <table class="wb-table" id="table-wg-ifaces">
+            <thead>
+              <tr>
+                <th width="26"><input type="checkbox" id="wg-ifaces-all" onclick="toggleAllWG('ifaces', this.checked)"></th>
+                <th width="36">Flag</th>
+                <th>Name</th>
+                <th>Listen Port</th>
+                <th>MTU</th>
+                <th>Addresses</th>
+                <th>NAT</th>
+                <th>Public Key</th>
+                <th>Comment</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <!-- WireGuard Peers Table (live update 2s) -->
+        <div id="wg-panel-peers" class="wb-table-wrapper" style="display:none;">
+          <table class="wb-table" id="table-wg-peers">
+            <thead>
+              <tr>
+                <th width="26"><input type="checkbox" id="wg-peers-all" onclick="toggleAllWG('peers', this.checked)"></th>
+                <th width="36">Flag</th>
+                <th>Interface</th>
+                <th>Name / ID</th>
+                <th>Public Key</th>
+                <th>Endpoint (Configurado)</th>
+                <th>Current Endpoint</th>
+                <th>Allowed Addresses</th>
+                <th>Rx</th>
+                <th>Tx</th>
+                <th>Last Handshake</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div> <!-- /net-panel-wg -->
+    </section>
+
+    <!-- 4. USUARIOS -->
+    <section id="view-usuarios" class="view">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" id="usr-subtab-users" onclick="switchUsersSubtab('users')">Usuarios del Sistema</button>
+        <button class="subtab-btn" id="usr-subtab-groups" onclick="switchUsersSubtab('groups')">Grupos</button>
+      </div>
+
+      <div id="usr-panel-users">
+        <div class="wb-toolbar">
+          <button class="wb-btn primary" onclick="openAddUserModal()">+ Nuevo Usuario</button>
+          <button class="wb-btn" onclick="loadUsers()">Refrescar</button>
+        </div>
+        <div class="wb-table-wrapper">
+          <table class="wb-table" id="table-users">
+            <thead>
+              <tr>
+                <th>Usuario</th>
+                <th>UID</th>
+                <th>GID</th>
+                <th>Carpeta Personal</th>
+                <th>Shell</th>
+                <th>Acceso Samba (SMB)</th>
+                <th>Privilegios Admin</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="usr-panel-groups" style="display:none;">
+        <div class="wb-toolbar">
+          <button class="wb-btn primary" onclick="openAddGroupModal()">+ Nuevo Grupo</button>
+          <button class="wb-btn" onclick="loadGroups()">Refrescar</button>
+        </div>
+        <div class="wb-table-wrapper">
+          <table class="wb-table" id="table-groups">
+            <thead>
+              <tr>
+                <th>Grupo</th>
+                <th>GID</th>
+                <th>Miembros</th>
+                <th>Tipo</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. COMPARTIDO -->
+    <section id="view-compartido" class="view">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" id="shr-subtab-shares" onclick="switchSharesSubtab('shares')">Carpetas y Servicios</button>
+        <button class="subtab-btn" id="shr-subtab-ftprsync" onclick="switchSharesSubtab('ftprsync')">FTP y Rsync <span class="subtab-dot" id="dot-shr-ftprsync"></span></button>
+        <button class="subtab-btn" id="shr-subtab-sessions" onclick="switchSharesSubtab('sessions')">Conexiones Activas</button>
+        <button class="subtab-btn" id="shr-subtab-files" onclick="switchSharesSubtab('files')">Explorador de Archivos</button>
+      </div>
+
+      <div id="shr-panel-shares">
+        <div class="wb-toolbar">
+          <button class="wb-btn primary" onclick="openAddShareModal()">+ Nueva Carpeta Compartida</button>
+          <button class="wb-btn" onclick="loadShares()">Refrescar</button>
+        </div>
+
+        <!-- Daemon Service Toggles -->
+        <div class="wb-card">
+          <div class="wb-card-header">INTERRUPTORES DE SERVICIOS DE COMPARTICIÓN</div>
+          <div class="wb-card-body">
+            <div class="grid-4" id="shares-services-grid"></div>
+          </div>
+        </div>
+
+        <!-- Shared Folders Table -->
+        <div class="wb-card">
+          <div class="wb-card-header">CARPETAS COMPARTIDAS EN RED</div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="wb-table" id="table-shares">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Ruta Física</th>
+                  <th>Comentario</th>
+                  <th>SMB (Windows / Mac)</th>
+                  <th>NFS (Linux/Mac)</th>
+                  <th>FTP</th>
+                  <th>Rsync</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Descubrimiento en Red (WS-Discovery + mDNS/Bonjour) -->
+        <div class="wb-card">
+          <div class="wb-card-header">DESCUBRIMIENTO AUTOMÁTICO EN RED (WINDOWS / MACOS)</div>
+          <div class="wb-card-body">
+            <form onsubmit="saveDiscovery(event)" style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
+              <label class="form-check"><input type="checkbox" id="disc-wsdd" checked> WS-Discovery Windows 10/11 (UDP 3702 / HTTP 5357)</label>
+              <label class="form-check"><input type="checkbox" id="disc-mdns" checked> mDNS / Bonjour macOS &amp; Linux (.local / Time Machine, UDP 5353)</label>
+              <button type="submit" class="wb-btn primary">Guardar Descubrimiento</button>
+            </form>
+          </div>
+        </div>
+
+      </div> <!-- /shr-panel-shares -->
+
+      <div id="shr-panel-ftprsync" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>CONFIGURACIÓN SERVIDOR FTP (VSFTPD :21)</span>
+            <span class="status-tag" id="ftp-panel-status">INACTIVO</span>
+          </div>
+          <div class="wb-card-body">
+            <div id="ftp-inactive-hint" style="font-size:11px; color:var(--text-dim);">
+              El servicio FTP (<code>vsftpd</code>) está desactivado. Actívalo desde la pestaña <b>Carpetas y Servicios</b> para mostrar y editar sus opciones.
+            </div>
+            <div id="ftp-cfg-wrap" style="display:none;">
+              <form onsubmit="saveFTPConfig(event)" style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+                <div class="form-group" style="margin:0; min-width:220px;">
+                  <label>Directorio Raíz FTP:</label>
+                  <input type="text" id="ftp-root" class="form-control" placeholder="/data">
+                </div>
+                <label class="form-check" style="margin-bottom:6px;"><input type="checkbox" id="ftp-write" checked> Permitir escritura</label>
+                <label class="form-check" style="margin-bottom:6px;"><input type="checkbox" id="ftp-chroot" checked> Enjaular usuarios (chroot)</label>
+                <label class="form-check" style="margin-bottom:6px;"><input type="checkbox" id="ftp-anon"> Acceso anónimo</label>
+                <button type="submit" class="wb-btn primary">Guardar vsftpd.conf</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">
+            <span>CONFIGURACIÓN SERVIDOR RSYNC (RSYNCD :873)</span>
+            <span class="status-tag" id="rsync-panel-status">INACTIVO</span>
+          </div>
+          <div class="wb-card-body">
+            <div id="rsync-inactive-hint" style="font-size:11px; color:var(--text-dim);">
+              El servidor Rsync (<code>rsyncd</code>) está desactivado. Actívalo desde la pestaña <b>Carpetas y Servicios</b> para mostrar y editar sus opciones.
+            </div>
+            <div id="rsync-cfg-wrap" style="display:none;">
+              <form onsubmit="saveRsyncConfig(event)" style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+                <div class="form-group" style="margin:0; min-width:130px;"><label>Usuario Rsync:</label><input type="text" id="rsync-user" class="form-control" value="jeconas"></div>
+                <div class="form-group" style="margin:0; min-width:190px;"><label>Contraseña Rsync:</label><input type="password" id="rsync-pass" class="form-control" placeholder="(sin cambios si vacío)"></div>
+                <div class="form-group" style="margin:0; min-width:160px;"><label>Permisos en disco:</label>
+                  <select id="rsync-runas" class="form-control"><option value="admin">Lectura/Escritura (admin/users)</option><option value="nobody">Solo sin privilegios (nobody)</option></select>
+                </div>
+                <div class="form-group" style="margin:0; flex:1; min-width:220px;"><label>Redes LAN permitidas:</label><input type="text" id="rsync-allow" class="form-control" value="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.1"></div>
+                <button type="submit" class="wb-btn primary">Guardar rsyncd.conf</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div> <!-- /shr-panel-ftprsync -->
+
+      <div id="shr-panel-sessions" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>CONEXIONES ACTIVAS (SMB / SSH / JECOBACKUP DRIVE)</span>
+            <button type="button" class="wb-btn" onclick="loadActiveSessions()">Refrescar conexiones</button>
+          </div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="data-table" id="table-active-sessions">
+              <thead><tr><th>Protocolo</th><th>Usuario / Equipo</th><th>IP Cliente</th><th>Detalle</th><th>Actividad</th></tr></thead>
+              <tbody><tr><td colspan="5" style="color:var(--text-dim);">Sin conexiones activas</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div> <!-- /shr-panel-sessions -->
+
+      <div id="shr-panel-files" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>EXPLORADOR DE ARCHIVOS WEB (VOLÚMENES MONTADOS)</span>
+            <div class="btn-group">
+              <button class="wb-btn" onclick="createFolderPrompt()">+ Nueva Carpeta</button>
+              <label class="wb-btn primary" style="cursor:pointer;">↑ Subir Archivos<input type="file" id="files-upload-input" multiple style="display:none;" onchange="uploadSelectedFiles(this.files)"></label>
+              <button class="wb-btn" onclick="loadFiles(currentFilesDir)">Refrescar</button>
+            </div>
+          </div>
+          <div class="wb-card-body" style="border-bottom:1px solid var(--border); padding:8px 10px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <select id="files-vol-sel" class="form-control" style="max-width:170px;" onchange="loadFiles(this.value)"></select>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-dim); cursor:pointer; user-select:none;"><input type="checkbox" id="files-show-hidden" onchange="loadFiles(currentFilesDir)"> Mostrar ocultos</label>
+            <div id="files-breadcrumb" style="flex:1; display:flex; gap:4px; flex-wrap:wrap; align-items:center; font-family:var(--font-mono); font-size:11px;"></div>
+          </div>
+          <div id="files-upload-prog" style="display:none; padding:6px 10px; border-bottom:1px solid var(--border); background:var(--bg-subpanel); font-size:11px; font-family:var(--font-mono);"></div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="wb-table" id="table-files">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Tipo</th>
+                  <th>Tamaño</th>
+                  <th>Modificado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. APPS (Aplicaciones Nativas RN104 armhf) -->
+    <section id="view-apps" class="view">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" id="apps-subtab-pkg" onclick="switchAppsSubtab('pkg')">Gestor de APPs</button>
+        <button class="subtab-btn" id="apps-subtab-rustdesk" style="display:none;" onclick="switchAppsSubtab('rustdesk')">RustDesk <span class="subtab-dot" id="dot-app-rustdesk"></span></button>
+        <button class="subtab-btn" id="apps-subtab-airdcpp" style="display:none;" onclick="switchAppsSubtab('airdcpp')">AirDC++ <span class="subtab-dot" id="dot-app-airdcpp"></span></button>
+        <button class="subtab-btn" id="apps-subtab-drive" onclick="switchAppsSubtab('drive')">JecoBackUp Drive <span class="subtab-dot" id="dot-app-drive"></span></button>
+        <button class="subtab-btn" id="apps-subtab-dlna" onclick="switchAppsSubtab('dlna')">JecoDLNA <span class="subtab-dot" id="dot-app-dlna"></span></button>
+        <div style="flex:1;"></div>
+        <button class="wb-btn" onclick="loadApps()">Refrescar</button>
+      </div>
+
+      <div id="apps-panel-pkg">
+      <!-- Gestor de Paquetes Modulares (.japp) -->
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>GESTOR DE PAQUETES DE APPS (.JAPP — INSTALACIÓN EN VOLUMEN DE DATOS)</span>
+          <span class="status-tag status-green">0 KB EN NAND</span>
+        </div>
+        <div class="wb-card-body">
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px;">
+            <div class="form-group" style="margin:0; min-width:210px;">
+              <label>Volumen de datos destino:</label>
+              <select id="pkg-volume" class="form-control"></select>
+            </div>
+            <div class="form-group" style="margin:0; flex:1; min-width:240px;">
+              <label>Instalar paquete offline (<code>.japp</code>):</label>
+              <input type="file" id="pkg-upload-file" class="form-control" accept=".japp,.tar.gz,.tgz" style="padding:4px 6px;">
+            </div>
+            <button type="button" class="wb-btn primary" onclick="uploadJappPackage()">Subir e Instalar .japp</button>
+          </div>
+          <div id="pkg-progress-wrap" style="display:none; margin-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-dim); margin-bottom:4px;">
+              <span id="pkg-progress-txt">Instalando paquete...</span>
+              <span id="pkg-progress-pct">0%</span>
+            </div>
+            <div style="height:8px; background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; overflow:hidden;">
+              <div id="pkg-progress-bar" style="width:0%; height:100%; background:var(--accent); transition:width .15s;"></div>
+            </div>
+          </div>
+          <table class="data-table" id="table-app-packages" style="font-size:11px;">
+            <thead><tr><th>Aplicación</th><th>Versión</th><th>Estado / Ruta en disco</th><th>Recursos</th><th>Acciones</th></tr></thead>
+            <tbody><tr><td colspan="5">Cargando catálogo...</td></tr></tbody>
+          </table>
+          <div id="apps-pkg-desc" style="font-size:10px; color:var(--text-dim); margin-top:8px;">
+            Instalación directa 1-clic online (con verificación estricta <b>SHA-256</b> y binario ELF32 ARMv7) o mediante archivo <code>.japp</code> sin tocar la memoria flash NAND. Tus configuraciones se conservan entre actualizaciones de JecoNAS.
+          </div>
+        </div>
+      </div>
+
+      </div> <!-- /apps-panel-pkg -->
+
+      <div id="apps-panel-rustdesk" style="display:none;">
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>RUSTDESK SERVER 1.1.16 (ESCRITORIO REMOTO P2P / RELAY PROPIO)</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span class="status-tag" id="rd-status-tag">NO INSTALADO</span>
+            <button type="button" class="wb-btn" id="btn-rd-toggle" onclick="toggleRustDesk()">Iniciar RustDesk</button>
+            <button type="button" class="wb-btn danger" id="btn-rd-uninstall" onclick="uninstallCatalogApp('rustdesk')" style="display:none;">Desinstalar</button>
+          </div>
+        </div>
+        <div class="wb-card-body">
+          <div id="rd-not-installed" style="display:none; padding:8px 10px; margin-bottom:10px; border:1px solid rgba(242,201,76,0.4); border-radius:4px; background:rgba(242,201,76,0.08); font-size:11px; color:#f2c94c;">
+            <b>Paquete no instalado todavía.</b> Instálalo desde la pestaña <b>Gestor de APPs</b>.
+          </div>
+          <form onsubmit="saveRustDesk(event)">
+            <div class="form-row" style="align-items:flex-end;">
+              <div class="form-group" style="flex:0 0 auto; padding-bottom:6px;">
+                <label class="form-check"><input type="checkbox" id="rd-enabled"> Activar en el arranque</label>
+              </div>
+              <div class="form-group" style="max-width:130px;"><label style="white-space:nowrap;">Puerto ID (hbbs):</label><input type="number" id="rd-id-port" class="form-control" min="1025" max="65533" value="21116"></div>
+              <div class="form-group" style="max-width:140px;"><label style="white-space:nowrap;">Puerto Relay (hbbr):</label><input type="number" id="rd-relay-port" class="form-control" min="1025" max="65533" value="21117"></div>
+              <div class="form-group" style="max-width:130px;"><label style="white-space:nowrap;">Límite RAM (MB):</label><input type="number" id="rd-mem" class="form-control" min="48" max="256" value="96"></div>
+              <div class="form-group" style="flex:0 0 auto; padding-bottom:6px;">
+                <label class="form-check"><input type="checkbox" id="rd-require-key" checked> Exigir clave (<code>-k _</code>)</label>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label>Carpeta de datos y claves Ed25519 (en volumen):</label><input type="text" id="rd-datadir" class="form-control" value="/data/rustdesk"></div>
+              <div class="form-group"><label>Dominio / IP pública Relay (opcional, ej. nas.midominio.com):</label><input type="text" id="rd-relay-host" class="form-control" placeholder="(auto / opcional)"></div>
+            </div>
+            <div class="form-row" style="align-items:flex-end;">
+              <div class="form-group" style="flex:1;">
+                <label>Clave Pública del Servidor (<code>id_ed25519.pub</code> — pegar en "Key" del cliente RustDesk):</label>
+                <div style="display:flex; gap:6px;">
+                  <input type="text" id="rd-pubkey" class="form-control" readonly placeholder="(se genera automáticamente al iniciar por primera vez)" style="font-family:var(--font-mono);">
+                  <button type="button" class="wb-btn" onclick="copyRustDeskKey()">Copiar Clave</button>
+                  <button type="button" class="wb-btn danger" onclick="regenRustDeskKey()">Rotar Claves</button>
+                </div>
+              </div>
+            </div>
+            <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:8px; margin-bottom:10px; font-size:11px; color:var(--text-dim);">
+              <b>Puertos a abrir en router/firewall si accedes desde Internet:</b> <code>21115 TCP</code> (test NAT), <code>21116 TCP/UDP</code> (ID/registro + NAT hole punching), <code>21117 TCP</code> (Relay). Ejecutado aislado como usuario sin privilegios <code>rustdesk</code> (<code>ProtectSystem=strict</code>).
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span id="rd-info-txt" style="color:var(--text-dim); font-family:var(--font-mono); font-size:10px;">RustDesk Server 1.1.16 ARMv7 (hbbs + hbbr) — probado sin NEON (VFPv3-D16).</span>
+              <button type="submit" class="wb-btn primary">Guardar Configuración RustDesk</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      </div> <!-- /apps-panel-rustdesk -->
+
+      <div id="apps-panel-airdcpp" style="display:none;">
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>AIRDC++ WEB CLIENT 2.14.0 (P2P / DIRECT CONNECT)</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span class="status-tag" id="air-status-tag">DETENIDO</span>
+            <button type="button" class="wb-btn success" id="btn-air-open" onclick="openAirDCPPUI()" style="display:none;">↗ Abrir AirDC++ Web</button>
+            <button type="button" class="wb-btn" id="btn-air-toggle" onclick="toggleAirDCPP()">Iniciar AirDC++</button>
+            <button type="button" class="wb-btn danger" id="btn-air-uninstall" onclick="uninstallCatalogApp('airdcpp')" style="display:none;">Desinstalar</button>
+          </div>
+        </div>
+        <div class="wb-card-body">
+          <div id="air-not-installed" style="display:none; padding:8px 10px; margin-bottom:10px; border:1px solid rgba(242,201,76,0.4); border-radius:4px; background:rgba(242,201,76,0.08); font-size:11px; color:#f2c94c;">
+            <b>AirDC++ no está instalado en el volumen de datos.</b> Pulsa <b>Instalar Online</b> en el Gestor de Paquetes arriba o sube <code>airdcpp-2.14.0-armhf.japp</code>. Tu configuración previa se mantiene intacta.
+          </div>
+          <form onsubmit="saveAirDCPP(event)">
+            <div class="form-row">
+              <div class="form-group" style="flex:0 0 auto; display:flex; align-items:center; padding-top:16px;">
+                <label class="form-check"><input type="checkbox" id="air-enabled"> Activar en el arranque</label>
+              </div>
+              <div class="form-group" style="max-width:115px;"><label>Web HTTP:</label><input type="number" id="air-port" class="form-control" min="1024" max="65535" value="5600"></div>
+              <div class="form-group" style="max-width:125px;"><label>HTTPS (0=off):</label><input type="number" id="air-tls-port" class="form-control" min="0" max="65535" value="0"></div>
+              <div class="form-group" style="max-width:130px;"><label>Límite RAM (MB):</label><input type="number" id="air-mem" class="form-control" min="128" max="384" value="280"></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group" style="max-width:160px;"><label>Usuario Web:</label><input type="text" id="air-user" class="form-control" value="admin"></div>
+              <div class="form-group" style="max-width:210px;"><label>Contraseña Web (mín. 8):</label><input type="password" id="air-pass" class="form-control" placeholder="Introduce clave inicial"></div>
+              <div class="form-group"><label>Directorio Config / LevelDB (en /data):</label><input type="text" id="air-cfgdir" class="form-control" value="/data/airdcpp/config"></div>
+              <div class="form-group"><label>Directorio Descargas (en /data):</label><input type="text" id="air-dldir" class="form-control" value="/data/airdcpp/downloads"></div>
+            </div>
+            <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:8px; margin-bottom:10px; font-size:11px; color:var(--text-dim);">
+              <b>Puertos P2P:</b> Se mantienen los puertos por defecto propios de AirDC++ (sin preconfiguración; puedes cambiarlos directamente dentro de la interfaz web de AirDC++ cuando los necesites). Ejecutado aislado como usuario sin privilegios <code>airdcpp</code> (<code>ProtectSystem=strict</code>, <code>Nice=10</code>, 1 hilo hash, protegido contra escritura en flash NAND).
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span id="air-info-txt" style="color:var(--text-dim); font-family:var(--font-mono); font-size:10px;">Binario oficial armhf 2.14.0 verificado por SHA256 y compatible con Armada 370 (VFPv3-D16 sin NEON).</span>
+              <button type="submit" class="wb-btn primary">Guardar Configuración AirDC++</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      </div> <!-- /apps-panel-airdcpp -->
+
+      <div id="apps-panel-drive" style="display:none;">
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>JECOBACKUP DRIVE (SINCRONIZACIÓN DE CARPETAS PC ↔ NAS)</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button type="button" class="wb-btn success" id="btn-drv-win-dl" onclick="downloadDriveWinClient()" style="display:none;">⬇ Cliente Windows (.exe)</button>
+            <span class="status-tag" id="drv-status-tag">DESACTIVADO</span>
+            <button type="button" class="wb-btn" id="btn-drv-toggle" onclick="toggleDrive()">Activar JecoBackUp Drive</button>
+          </div>
+        </div>
+        <div class="wb-card-body">
+          <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:8px 10px; font-size:11px; color:var(--text-dim); display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span>Motor nativo integrado en JecoNAS (HTTPS + SHA-256 + Bearer token). Compatible con el cliente <b>JecoBackUp Drive</b> para Windows (modos Bidireccional, Solo copia PC→NAS y Solo descarga NAS→PC).</span>
+            <span style="font-family:var(--font-mono); font-size:10px;">Huella TLS: <code id="drv-fingerprint">-</code></span>
+          </div>
+          <div id="drv-body-wrap" style="display:none; margin-top:12px;">
+
+          <!-- Carpetas sincronizables -->
+          <div style="margin-bottom:14px;">
+            <div style="font-size:11px; font-weight:700; color:var(--accent-text); text-transform:uppercase; margin-bottom:6px;">Carpetas sincronizables</div>
+            <form onsubmit="saveDriveFolder(event)" style="margin-bottom:8px;">
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:6px;">
+                <div class="form-group" style="margin:0; flex:1; min-width:140px;">
+                  <label>Nombre:</label>
+                  <input type="text" id="drv-fld-name" class="form-control" placeholder="Documentos" required>
+                </div>
+                <div class="form-group" style="margin:0; flex:2; min-width:200px;">
+                  <label>Ruta en el NAS:</label>
+                  <input type="text" id="drv-fld-path" class="form-control" placeholder="/NAS_18TB/COSAS_JESUS" required>
+                </div>
+                <div class="form-group" style="margin:0; max-width:115px;">
+                  <label>Versiones (0=off):</label>
+                  <input type="number" id="drv-fld-ver" class="form-control" min="0" max="50" value="5" title="Copias anteriores guardadas en .jbd-versions">
+                </div>
+                <div class="form-group" style="margin:0; padding-bottom:6px;">
+                  <label class="form-check"><input type="checkbox" id="drv-fld-ro"> Solo lectura</label>
+                </div>
+                <button type="submit" class="wb-btn primary">+ Añadir Carpeta</button>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <input type="text" id="drv-fld-excl" class="form-control" style="flex:1; min-width:240px;" placeholder="Excluir archivos/tipos/carpetas (ej: *.tmp, *.log, *.iso, node_modules)">
+                <span style="font-size:10px; color:var(--text-dim);">Excluir tipo:</span>
+                <button type="button" class="wb-btn" style="padding:2px 6px; font-size:10px;" onclick="addExcludePreset('drv-fld-excl','*.tmp, *.bak, *.log')">+ Temporales</button>
+                <button type="button" class="wb-btn" style="padding:2px 6px; font-size:10px;" onclick="addExcludePreset('drv-fld-excl','*.mp4, *.mkv, *.avi, *.mov')">+ Vídeos</button>
+                <button type="button" class="wb-btn" style="padding:2px 6px; font-size:10px;" onclick="addExcludePreset('drv-fld-excl','*.iso, *.img, *.vmdk')">+ Imágenes ISO</button>
+                <button type="button" class="wb-btn" style="padding:2px 6px; font-size:10px;" onclick="addExcludePreset('drv-fld-excl','*.zip, *.rar, *.7z')">+ Comprimidos</button>
+              </div>
+            </form>
+            <table class="data-table" id="table-drv-folders">
+              <thead><tr><th>Nombre</th><th>Ruta NAS</th><th>Permiso</th><th>Versiones</th><th>Exclusiones</th><th>Acciones</th></tr></thead>
+              <tbody><tr><td colspan="6" style="color:var(--text-dim);">Sin carpetas configuradas</td></tr></tbody>
+            </table>
+          </div>
+
+          <!-- Dispositivos Windows vinculados -->
+          <div style="margin-bottom:14px;">
+            <div style="font-size:11px; font-weight:700; color:var(--accent-text); text-transform:uppercase; margin-bottom:6px;">Dispositivos Windows vinculados</div>
+            <form onsubmit="createDriveDevice(event)" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:8px;">
+              <div class="form-group" style="margin:0; flex:1; min-width:200px;">
+                <label>Nombre del PC:</label>
+                <input type="text" id="drv-dev-name" class="form-control" placeholder="PC-Sobremesa" required>
+              </div>
+              <button type="submit" class="wb-btn primary">+ Vincular Nuevo PC (Generar Token)</button>
+            </form>
+            <div id="drv-new-token-box" style="display:none; background:rgba(31,111,235,0.12); border:1px solid var(--accent); border-radius:4px; padding:10px; margin-bottom:8px; font-size:11px;">
+              <div style="font-weight:700; color:var(--accent-text); margin-bottom:4px;">🔑 Token de vinculación (se muestra una sola vez — pégalo en JecoBackUp Drive en Windows):</div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <code id="drv-new-token-val" style="font-size:12px; padding:4px 8px; background:var(--bg-darker); border-radius:3px; user-select:all;"></code>
+                <button type="button" class="wb-btn" onclick="copyDriveToken()">Copiar Token</button>
+              </div>
+            </div>
+            <table class="data-table" id="table-drv-devices">
+              <thead><tr><th>Dispositivo</th><th>Última IP</th><th>Última sincronización</th><th>Vinculado</th><th>Acciones</th></tr></thead>
+              <tbody><tr><td colspan="5" style="color:var(--text-dim);">Sin dispositivos vinculados</td></tr></tbody>
+            </table>
+          </div>
+
+          <!-- ShareSync (Sincronización NAS <-> NAS) -->
+          <div style="margin-bottom:14px; border-top:1px solid var(--border); padding-top:12px;">
+            <div style="font-size:11px; font-weight:700; color:var(--accent-text); text-transform:uppercase; margin-bottom:6px;">ShareSync — Sincronización NAS ↔ NAS</div>
+            <form onsubmit="saveDrivePeer(event)" style="margin-bottom:8px;">
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:6px;">
+                <div class="form-group" style="margin:0; flex:1; min-width:130px;"><label>Nombre tarea:</label><input type="text" id="drv-peer-name" class="form-control" placeholder="NAS-Oficina" required></div>
+                <div class="form-group" style="margin:0; flex:1; min-width:180px;"><label>URL NAS remoto:</label><input type="text" id="drv-peer-url" class="form-control" placeholder="https://192.168.2.231" required></div>
+                <div class="form-group" style="margin:0; flex:1; min-width:160px;"><label>Token del NAS remoto:</label><input type="password" id="drv-peer-tok" class="form-control" placeholder="jb_..." required></div>
+                <div class="form-group" style="margin:0; flex:1; min-width:150px;"><label>Huella TLS (auto al probar):</label><input type="text" id="drv-peer-fp" class="form-control" placeholder="Opcional"></div>
+                <button type="button" class="wb-btn" onclick="testDrivePeer()">Probar y cargar carpetas</button>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+                <div class="form-group" style="margin:0; flex:1; min-width:140px;"><label>Carpeta local:</label><select id="drv-peer-loc" class="form-control"></select></div>
+                <div class="form-group" style="margin:0; flex:1; min-width:140px;"><label>Carpeta NAS remoto:</label><select id="drv-peer-rem" class="form-control"><option value="">(Pulsa Probar primero)</option></select></div>
+                <div class="form-group" style="margin:0; min-width:155px;"><label>Modo:</label>
+                  <select id="drv-peer-mode" class="form-control">
+                    <option value="bidirectional">Bidireccional (NAS ↔ NAS)</option>
+                    <option value="backup">Solo enviar (Local → Remoto)</option>
+                    <option value="download">Solo recibir (Remoto → Local)</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin:0; max-width:95px;"><label>Cada (min):</label><input type="number" id="drv-peer-int" class="form-control" min="1" max="1440" value="15"></div>
+                <div class="form-group" style="margin:0; flex:1; min-width:160px;"><label>Excluir tipos/patrones:</label><input type="text" id="drv-peer-excl" class="form-control" placeholder="*.tmp, *.iso"></div>
+                <button type="submit" class="wb-btn primary">+ Añadir ShareSync</button>
+              </div>
+            </form>
+            <table class="data-table" id="table-drv-peers" style="font-size:11px;">
+              <thead><tr><th>Tarea</th><th>NAS Remoto</th><th>Modo</th><th>Última ejecución</th><th>Estado</th><th>Acciones</th></tr></thead>
+              <tbody><tr><td colspan="6" style="color:var(--text-dim);">Sin tareas ShareSync NAS ↔ NAS</td></tr></tbody>
+            </table>
+          </div>
+
+          <!-- Actividad reciente -->
+          <div>
+            <div style="font-size:11px; font-weight:700; color:var(--text-dim); text-transform:uppercase; margin-bottom:6px;">Actividad reciente de sincronización</div>
+            <table class="data-table" id="table-drv-events" style="font-size:11px;">
+              <thead><tr><th>Hora</th><th>PC</th><th>Carpeta</th><th>Acción</th><th>Archivo</th><th>Tamaño</th></tr></thead>
+              <tbody><tr><td colspan="6" style="color:var(--text-dim);">Sin actividad todavía</td></tr></tbody>
+            </table>
+          </div>
+
+          </div> <!-- /drv-body-wrap -->
+        </div>
+      </div>
+      </div> <!-- /apps-panel-drive -->
+
+      <div id="apps-panel-dlna" style="display:none;">
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>JECO DLNA — SERVIDOR MULTIMEDIA SMART TV (UPnP AV)</span>
+          <span class="status-tag" id="dlna-status-tag">DESACTIVADO</span>
+        </div>
+        <div class="wb-card-body">
+          <form onsubmit="saveDLNA(event)">
+            <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:8px;">
+              <label class="form-check"><input type="checkbox" id="dlna-enabled" onchange="toggleDLNAInputs()"> Activar servidor DLNA (Smart TV / VLC / Kodi, ~2 MB RAM)</label>
+              <button type="submit" class="wb-btn primary">Guardar DLNA</button>
+            </div>
+            <div id="dlna-cfg-wrap" style="display:none; border-top:1px solid var(--border); padding-top:10px;">
+              <div class="form-row" style="align-items:flex-end;">
+                <div class="form-group" style="max-width:200px;"><label>Nombre visible en TV:</label><input type="text" id="dlna-name" class="form-control" value="JecoNAS Media"></div>
+                <div class="form-group" style="max-width:110px;"><label>Puerto HTTP:</label><input type="number" id="dlna-port" class="form-control" min="1024" max="65535" value="8200"></div>
+                <div class="form-group" style="flex:1; min-width:240px;"><label>Carpetas multimedia (separadas por coma):</label><input type="text" id="dlna-folders" class="form-control" placeholder="/NAS_18TB/PELICULAS_Y_SERIES"></div>
+              </div>
+              <div style="font-size:11px; color:var(--text-dim);">Compatible con Smart TVs LG, Samsung, Android TV, VLC y Kodi para reproducir vídeos (.mp4, .mkv, .avi), música y fotos.</div>
+            </div>
+          </form>
+        </div>
+      </div>
+      </div> <!-- /apps-panel-dlna -->
+    </section>
+
+    <!-- 7. AVANZADO -->
+    <section id="view-avanzado" class="view">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" id="adv-subtab-services" onclick="switchAdvSubtab('services')">Servicios</button>
+        <button class="subtab-btn" id="adv-subtab-sys" onclick="switchAdvSubtab('sys')">Sistema y Config</button>
+        <button class="subtab-btn" id="adv-subtab-updates" onclick="switchAdvSubtab('updates')">Actualizaciones y Firmware</button>
+        <button class="subtab-btn" id="adv-subtab-console" onclick="switchAdvSubtab('console')">Consola y Logs</button>
+      </div>
+
+      <div id="adv-panel-services">
+        <!-- Control de Servicios systemd (ancho completo para evitar recorte de botones) -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>SERVICIOS SYSTEMD DEL SISTEMA</span>
+            <button class="wb-btn" onclick="loadServices()">Refrescar</button>
+          </div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="wb-table" id="table-services">
+              <thead>
+                <tr>
+                  <th>Servicio</th>
+                  <th>Estado</th>
+                  <th>Arranque</th>
+                  <th>Descripción</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+      </div> <!-- /adv-panel-services -->
+
+      <div id="adv-panel-sys" style="display:none;">
+        <div class="grid-2" style="align-items:start;">
+          <!-- Backup y Restauración -->
+          <div class="wb-card">
+            <div class="wb-card-header">BACKUP Y RESTAURACIÓN DE CONFIGURACIÓN</div>
+            <div class="wb-card-body">
+              <p style="color:var(--text-dim); margin-bottom:8px;">Exporta o restaura <code>/etc/jeconas</code>, <code>/etc/wireguard</code>, Samba, NFS, FTP, Rsync, NUT, PPPoE y red.</p>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <a href="/api/config/backup" class="wb-btn primary" style="text-decoration:none;">⬇ Descargar Backup (.tar.gz)</a>
+                <button class="wb-btn" onclick="document.getElementById('cfg-restore-input').click()">⬆ Restaurar Backup (.tar.gz)</button>
+                <input type="file" id="cfg-restore-input" accept=".tar.gz,.tgz" style="display:none;" onchange="uploadConfigRestore(this)">
+              </div>
+            </div>
+          </div>
+
+          <!-- Fecha, Hora, Zona Horaria y NTP -->
+          <div class="wb-card">
+            <div class="wb-card-header">
+              <span>FECHA, HORA, ZONA HORARIA Y NTP</span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span style="font-size:10px; color:var(--accent-text);" id="tz-current-time">-</span>
+                <button type="button" class="wb-btn" style="padding:2px 8px; font-size:11px;" onclick="syncTimeWithPC()">Sincronizar con este PC</button>
+              </div>
+            </div>
+            <div class="wb-card-body">
+              <form onsubmit="saveTimezone(event)">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Zona Horaria:</label>
+                    <select id="tz-select" class="form-control"></select>
+                  </div>
+                  <div class="form-group" style="display:flex; align-items:flex-end; padding-bottom:6px;">
+                    <label class="form-check"><input type="checkbox" id="tz-ntp" checked onchange="toggleDateTimeInputs()"> Sincronización NTP Automática</label>
+                  </div>
+                </div>
+                <div class="form-group" id="tz-ntp-servers-wrap">
+                  <label>Servidores NTP (separados por espacio):</label>
+                  <input type="text" id="tz-ntp-servers" class="form-control" placeholder="0.es.pool.ntp.org 1.es.pool.ntp.org">
+                </div>
+                <div class="form-group" id="tz-manual-dt-wrap" style="display:none;">
+                  <label id="rtc-manual-lbl">Fecha y Hora Manual (se guarda también en el reloj RTC ISL12057 del RN104):</label>
+                  <input type="datetime-local" id="tz-manual-dt" class="form-control">
+                </div>
+                <button type="submit" class="wb-btn primary">Aplicar Fecha / Hora</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <!-- Seguridad y Cierre de Sesión por Inactividad -->
+        <div class="wb-card" style="margin-top:12px; margin-bottom:12px;">
+          <div class="wb-card-header">
+            <span>SEGURIDAD Y CIERRE DE SESIÓN POR INACTIVIDAD</span>
+            <span class="status-tag status-green" id="sess-timeout-tag">5 MIN</span>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="saveSessionTimeout(event)" style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+              <div class="form-group" style="margin:0; min-width:240px;">
+                <label>Tiempo de inactividad para cerrar sesión:</label>
+                <select id="sess-timeout-preset" class="form-control" onchange="toggleSessionTimeoutCustom()">
+                  <option value="0">Desactivado (sin cierre automático)</option>
+                  <option value="1">1 minuto</option>
+                  <option value="5" selected>5 minutos (por defecto)</option>
+                  <option value="10">10 minutos</option>
+                  <option value="15">15 minutos</option>
+                  <option value="30">30 minutos</option>
+                  <option value="60">1 hora (60 min)</option>
+                  <option value="120">2 horas (120 min)</option>
+                  <option value="custom">Personalizado (minutos)...</option>
+                </select>
+              </div>
+              <div class="form-group" id="sess-timeout-custom-wrap" style="margin:0; display:none; max-width:130px;">
+                <label>Minutos (1–1440):</label>
+                <input type="number" id="sess-timeout-custom" class="form-control" min="1" max="1440" value="5">
+              </div>
+              <button type="submit" class="wb-btn primary">Guardar Tiempo de Sesión</button>
+              <span style="font-size:11px; color:var(--text-dim); flex:1; min-width:220px;">Solo se renueva con interacción real (clics, teclado, scroll), nunca por actualizaciones automáticas.</span>
+            </form>
+          </div>
+        </div>
+
+        <!-- Notificaciones por Email (SMTP — SMART / RAID / SAI) -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>NOTIFICACIONES POR EMAIL (SMTP — SMART / RAID / SAI)</span>
+            <span class="status-tag" id="smtp-status-tag">DESACTIVADO</span>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="saveAlerts(event)">
+              <div style="margin-bottom:8px;">
+                <label class="form-check"><input type="checkbox" id="smtp-enabled" onchange="toggleAlertInputs()"> Activar alertas por Email (SMTP)</label>
+              </div>
+              <div id="smtp-cfg-wrap" style="display:none; border-left:2px solid var(--border); padding-left:10px; margin-bottom:10px;">
+                <div class="form-row">
+                  <div class="form-group"><label>Servidor SMTP:</label><input type="text" id="smtp-host" class="form-control" placeholder="smtp.gmail.com"></div>
+                  <div class="form-group" style="max-width:95px;"><label>Puerto:</label><input type="number" id="smtp-port" class="form-control" value="587"></div>
+                  <div class="form-group" style="max-width:140px;">
+                    <label>Seguridad:</label>
+                    <select id="smtp-sec" class="form-control">
+                      <option value="starttls">STARTTLS (587)</option>
+                      <option value="tls">SSL/TLS (465)</option>
+                      <option value="none">Sin cifrado (25)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group"><label>Usuario SMTP:</label><input type="text" id="smtp-user" class="form-control" placeholder="tu@correo.com"></div>
+                  <div class="form-group"><label>Contraseña / App Password:</label><input type="password" id="smtp-pass" class="form-control" placeholder="(sin cambios si vacío)"></div>
+                  <div class="form-group"><label>Remitente (From):</label><input type="text" id="smtp-from" class="form-control" placeholder="jeconas@dominio.com"></div>
+                  <div class="form-group"><label>Destinatario (To):</label><input type="text" id="smtp-to" class="form-control" placeholder="alertas@correo.com"></div>
+                </div>
+              </div>
+              <div style="border-top:1px solid var(--border); margin:10px 0 8px 0; padding-top:8px; font-size:11px; font-weight:700; color:var(--accent-text);">NOTIFICACIONES INSTANTÁNEAS AL MÓVIL (OPCIONALES, FUNCIONAN SIN SMTP)</div>
+              <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:8px;">
+                <label class="form-check"><input type="checkbox" id="tg-enabled" onchange="toggleAlertInputs()"> Telegram</label>
+                <label class="form-check"><input type="checkbox" id="disc-enabled" onchange="toggleAlertInputs()"> Discord</label>
+                <label class="form-check"><input type="checkbox" id="ntfy-enabled" onchange="toggleAlertInputs()"> ntfy</label>
+              </div>
+              <div id="tg-cfg-wrap" class="form-row" style="display:none; align-items:flex-end;">
+                <div class="form-group"><label>Bot Token (@BotFather):</label><input type="password" id="tg-token" class="form-control" placeholder="(sin cambios si vacío)"></div>
+                <div class="form-group" style="max-width:180px;"><label>Chat ID:</label><input type="text" id="tg-chat" class="form-control" placeholder="123456789"></div>
+              </div>
+              <div id="disc-cfg-wrap" class="form-row" style="display:none; align-items:flex-end;">
+                <div class="form-group"><label>Discord Webhook URL:</label><input type="password" id="disc-webhook" class="form-control" placeholder="(sin cambios si vacío)"></div>
+              </div>
+              <div id="ntfy-cfg-wrap" class="form-row" style="display:none; align-items:flex-end;">
+                <div class="form-group"><label>URL Topic ntfy (https://ntfy.sh/tu_topic):</label><input type="text" id="ntfy-url" class="form-control" placeholder="https://ntfy.sh/jeconas-mi-topic"></div>
+              </div>
+              <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin-top:4px;">
+                <label class="form-check"><input type="checkbox" id="smtp-smart" checked> Fallo SMART / Temp</label>
+                <label class="form-check"><input type="checkbox" id="smtp-raid" checked> Degradación RAID</label>
+                <label class="form-check"><input type="checkbox" id="smtp-ups" checked> Corte eléctrico SAI/UPS</label>
+                <div style="display:flex; align-items:center; gap:5px;">
+                  <span style="color:var(--text-dim); font-family:var(--font-mono); font-size:11px;">Umbral Temp (°C):</span>
+                  <input type="number" id="smtp-temp" class="form-control" style="width:65px;" value="55" min="30" max="95">
+                </div>
+                <div style="flex:1;"></div>
+                <span id="smtp-last-info" style="color:var(--text-dim); font-family:var(--font-mono); font-size:10px;"></span>
+                <button type="button" class="wb-btn" onclick="sendTestAlert()">Enviar Prueba</button>
+                <button type="submit" class="wb-btn primary">Guardar Alertas</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">CERTIFICADO HTTPS LOCAL (QUITAR AVISO "NO SEGURO" EN WINDOWS / EDGE / CHROME)</div>
+          <div class="wb-card-body" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+            <div style="font-size:11px; color:var(--text-dim); flex:1; min-width:260px;">
+              JecoNAS genera su propia Autoridad Certificadora local (<code>jeconas-ca.crt</code>) y firma el certificado HTTPS con tus IPs locales. Descárgalo en Windows, haz doble clic → <b>Instalar certificado → Equipo local → Entidades de certificación raíz de confianza</b> y el aviso rojo desaparecerá para siempre.
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="wb-btn primary" onclick="downloadCACert()">⬇ Descargar CA (jeconas-ca.crt)</button>
+              <button type="button" class="wb-btn" onclick="regenLocalCert()">↻ Regenerar certificado para IP actual</button>
+            </div>
+          </div>
+        </div>
+      </div> <!-- /adv-panel-sys -->
+
+      <div id="adv-panel-updates" style="display:none;">
+        <!-- Actualizaciones del Sistema Base (Debian Trixie APT) -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>ACTUALIZACIONES DEL SISTEMA BASE (DEBIAN TRIXIE APT)</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span class="status-tag status-yellow" id="apt-reboot-tag" style="display:none;">Reinicio recomendado</span>
+              <span class="status-tag" id="apt-status-tag">Sin comprobar</span>
+            </div>
+          </div>
+          <div class="wb-card-body">
+            <div id="apt-reboot-banner" style="display:none; background:rgba(245, 158, 11, 0.14); border:1px solid var(--warning); border-radius:3px; padding:8px 10px; margin-bottom:10px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+              <span style="font-size:12px;">⚠ Hay actualizaciones aplicadas que requieren <b>reiniciar el NAS</b> para surtir efecto.</span>
+              <button type="button" class="wb-btn danger" id="btn-apt-reboot" onclick="runAptAction('safe-reboot')">🔄 Reiniciar NAS (parada segura)</button>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
+              <button class="wb-btn primary" id="btn-apt-check" onclick="runAptAction('check')">Buscar actualizaciones</button>
+              <button class="wb-btn danger" id="btn-apt-sec" onclick="runAptAction('upgrade-security')">Instalar solo seguridad</button>
+              <button class="wb-btn success" id="btn-apt-all" onclick="runAptAction('upgrade-all')">Actualizar todos</button>
+              <button class="wb-btn" id="btn-apt-clean" onclick="runAptAction('clean')">Limpiar caché</button>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:8px; margin-bottom:8px;">
+              <span style="font-size:11px; font-weight:600;">Política automática:</span>
+              <select id="apt-mode" class="form-control" style="min-width:290px; flex:1;" onchange="toggleAptTimeInput()">
+                <option value="manual">Manual (solo cuando pulses actualizar)</option>
+                <option value="notify">Solo comprobar cada 24h (avisar sin instalar)</option>
+                <option value="auto-security">Automático: solo parches de seguridad (sin reiniciar)</option>
+                <option value="auto-all">Automático: seguridad y resto de paquetes (preguntar para reiniciar)</option>
+                <option value="auto-all-reboot">Automático: seguridad y resto + reinicio seguro (para servicios antes)</option>
+              </select>
+              <div style="display:flex; align-items:center; gap:5px;">
+                <span style="font-size:11px; color:var(--text-dim);">Hora:</span>
+                <input type="time" id="apt-time" class="form-control" style="width:95px;" value="04:00">
+              </div>
+              <label class="form-check"><input type="checkbox" id="apt-notify-email"> Avisar por email SMTP</label>
+              <button type="button" class="wb-btn primary" id="btn-apt-save-cfg" onclick="saveAptConfig()">Guardar Política</button>
+            </div>
+            <div id="apt-meta-info" style="font-size:11px; color:var(--text-dim); margin-bottom:8px; font-family:var(--font-mono);"></div>
+            <div style="overflow-x:auto; border:1px solid var(--border); border-radius:3px;">
+              <table class="wb-table" id="table-apt-pkgs">
+                <thead>
+                  <tr>
+                    <th>Paquete</th>
+                    <th>Versión Actual</th>
+                    <th>Nueva Versión</th>
+                    <th>Origen</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <pre class="log-console" id="apt-output" style="height:180px; margin-top:8px; user-select:text;">Pulsa "Buscar actualizaciones" para consultar los repositorios oficiales de Debian Trixie.</pre>
+          </div>
+        </div>
+
+        <!-- Actualización Manual de Firmware (.img) -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span id="fw-card-title">ACTUALIZACIÓN MANUAL DE FIRMWARE JECONAS (.IMG)</span>
+            <a href="/api/config/backup" class="wb-btn" style="text-decoration:none;">⬇ Backup Config previo</a>
+          </div>
+          <div class="wb-card-body">
+            <div id="fw-dropzone" style="border: 2px dashed var(--border-light); border-radius: 4px; padding: 14px; text-align: center; cursor: pointer; background: var(--bg-darker);">
+              <div id="fw-drop-title" style="font-weight: 600;">📦 Haga clic o arrastre aquí el firmware JecoNAS .img</div>
+              <div id="fw-drop-sub" style="font-size: 10px; color: var(--text-dim); margin-top:2px;">Actualización offline local: validación automática de cabecera 16 KB, arquitectura arm, MD5 y csums.md5 interno</div>
+              <input type="file" id="fw-file-input" accept=".img" style="display:none;" onchange="handleFWFileSelect(this)">
+            </div>
+            <div id="fw-staging-info" style="display:none; background: var(--bg-subpanel); border: 1px solid var(--border); border-radius: 3px; padding: 10px; margin-top:10px;"></div>
+          </div>
+        </div>
+
+        <!-- Historial de Cambios (Changelog SemVer X.Y.Z) -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>HISTORIAL DE CAMBIOS (CHANGELOG — SEMVER X.Y.Z)</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span class="status-tag status-green" id="chg-current-badge">v1.6.3</span>
+              <button type="button" class="wb-btn" onclick="loadChangelog()">Refrescar</button>
+            </div>
+          </div>
+          <div class="wb-card-body">
+            <div style="font-size:10px; color:var(--text-dim); margin-bottom:10px;">
+              Esquema <b>MAJOR.MINOR.PATCH</b>: <b>MAJOR</b> cambios mayores de plataforma/SO · <b>MINOR</b> nuevas funciones compatibles · <b>PATCH</b> correcciones de bugs y seguridad.
+            </div>
+            <div id="changelog-list" style="display:flex; flex-direction:column; gap:8px;">Cargando historial de cambios...</div>
+          </div>
+        </div>
+
+        <!-- Restablecimiento del Sistema (OS Reinstall / Factory Reset) -->
+        <div class="wb-card" id="adv-reset-card">
+          <div class="wb-card-header" id="adv-reset-title">RESTABLECIMIENTO DEL SISTEMA (OS REINSTALL / FACTORY RESET)</div>
+          <div class="wb-card-body" id="adv-reset-body">
+            <div class="grid-2">
+              <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:10px;">
+                <div style="font-weight:600; margin-bottom:4px;">Reinstalar Sistema (OS Reinstall)</div>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Reinstala JecoNAS 1.6.3 limpio en <code>/dev/md0</code>, restablece <code>eth0</code> a DHCP y la clave de <code>admin</code> a <code>password</code>. <b>Conserva tus volúmenes de datos intactos.</b></p>
+                <button type="button" class="wb-btn" onclick="triggerSystemReset('os_reinstall')">Reinstalar Sistema (conservar datos)</button>
+              </div>
+              <div style="background:rgba(239, 68, 68, 0.08); border:1px solid var(--danger); border-radius:3px; padding:10px;">
+                <div style="font-weight:600; color:var(--danger); margin-bottom:4px;">Restablecimiento de Fábrica (Factory Reset)</div>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Limpia las particiones de todos los discos insertados (<code>wipefs</code>/<code>sgdisk -Z</code>), recrea RAID desde cero e instala JecoNAS 1.6.3 limpio. <b>Borra todos los datos.</b></p>
+                <button type="button" class="wb-btn danger" onclick="triggerSystemReset('factory_reset')">Factory Reset (BORRAR TODO)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div> <!-- /adv-panel-updates -->
+
+      <div id="adv-panel-console" style="display:none;">
+        <!-- Consola de Logs en vivo & Terminal de Comandos -->
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span>CONSOLA DEL SISTEMA</span>
+              <button class="wb-btn primary" id="btn-con-logs" onclick="switchConsoleMode('logs')">Logs en vivo</button>
+              <button class="wb-btn" id="btn-con-term" onclick="switchConsoleMode('term')">Terminal / Comandos</button>
+            </div>
+            <div class="btn-group">
+              <button class="wb-btn" id="btn-con-pause" onclick="toggleLogPause()">Pausar Logs</button>
+              <button class="wb-btn" onclick="clearLogs()">Limpiar Consola</button>
+            </div>
+          </div>
+          <div class="wb-card-body">
+            <div id="term-quickbar" style="display:none; gap:5px; flex-wrap:wrap; margin-bottom:8px;">
+              <span style="color:var(--text-dim); font-family:var(--font-mono); font-size:10px; align-self:center;">Atajos:</span>
+              <button type="button" class="wb-btn" onclick="runQuickCmd('uname -a')">uname -a</button>
+              <button type="button" class="wb-btn" onclick="runQuickCmd('free -m')">free -m</button>
+              <button type="button" class="wb-btn" onclick="runQuickCmd('df -h')">df -h</button>
+              <button type="button" class="wb-btn" onclick="runQuickCmd('cat /proc/mdstat')">mdstat</button>
+              <button type="button" class="wb-btn" onclick="runQuickCmd('lsblk')">lsblk</button>
+              <button type="button" class="wb-btn" onclick="runQuickCmd('ip a')">ip a</button>
+              <button type="button" class="wb-btn" onclick="runQuickCmd('wg show')">wg show</button>
+              <button type="button" class="wb-btn" onclick="runQuickCmd('help')">help</button>
+            </div>
+            <div class="log-console" id="log-console" style="user-select:text; height:380px;">Esperando eventos del sistema...</div>
+            <div class="log-console" id="term-console" style="display:none; user-select:text; height:380px; color:#e2e8f0;">JecoNAS Terminal — escribe un comando o 'help' y pulsa Enter.
+</div>
+            <form onsubmit="submitConsoleCmd(event)" style="display:flex; gap:6px; margin-top:8px; align-items:center;">
+              <span id="term-prompt" style="font-family:var(--font-mono); font-size:11px; color:var(--accent-text); white-space:nowrap;">root@jeconas:/root#</span>
+              <input type="text" id="term-input" class="form-control" placeholder="Escribe un comando Linux (ej: df -h, free -m, cat /proc/mdstat)..." autocomplete="off" onkeydown="handleTermKey(event)">
+              <button type="submit" class="wb-btn primary">Ejecutar</button>
+            </form>
+          </div>
+        </div>
+      </div> <!-- /adv-panel-console -->
+    </section>
+
+    <!-- 8. ENERGIA -->
+    <section id="view-energia" class="view">
+      <div class="subtab-bar">
+        <button class="subtab-btn active" id="pwr-subtab-power" onclick="switchPowerSubtab('power')">Energía y WoL</button>
+        <button class="subtab-btn" id="pwr-subtab-rtc" onclick="switchPowerSubtab('rtc')">Programación RTC <span class="subtab-dot" id="dot-pwr-rtc"></span></button>
+        <button class="subtab-btn" id="pwr-subtab-ups" onclick="switchPowerSubtab('ups')">SAI / UPS <span class="subtab-dot" id="dot-pwr-ups"></span></button>
+        <button class="subtab-btn" id="pwr-subtab-hw" onclick="switchPowerSubtab('hw')">Ventilador, Discos y LEDs</button>
+      </div>
+
+      <div id="pwr-panel-power">
+      <div class="grid-2">
+        <!-- Control de Energía -->
+        <div class="wb-card">
+          <div class="wb-card-header">CONTROL DE ENERGÍA Y REINICIO</div>
+          <div class="wb-card-body">
+            <p id="pwr-hw-desc" style="color: var(--text-dim); margin-bottom: 12px;">Comandos directos al hardware y controladores de alimentación del RN104.</p>
+            <div style="display: flex; gap: 12px; flex-wrap:wrap;">
+              <button class="wb-btn primary" style="padding: 10px 20px; font-size: 13px;" onclick="confirmPower('reboot')">🔄 Reiniciar NAS</button>
+              <button class="wb-btn danger" style="padding: 10px 20px; font-size: 13px;" onclick="confirmPower('poweroff')">⏻ Apagar NAS</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Wake-on-LAN (WOL) -->
+        <div class="wb-card">
+          <div class="wb-card-header">WAKE-ON-LAN (ETHTOOL)</div>
+          <div class="wb-card-body">
+            <div class="kv-list" id="wol-status-list" style="margin-bottom: 12px;"></div>
+            <div style="border-top: 1px solid var(--border); padding-top: 10px;">
+              <label style="font-weight: 600; display: block; margin-bottom: 4px;">Enviar Paquete Mágico Wake-on-LAN:</label>
+              <form onsubmit="sendWakePacket(event)" style="display: flex; gap: 6px;">
+                <input type="text" id="wake-mac-input" class="form-control" placeholder="AA:BB:CC:DD:EE:FF" required>
+                <button type="submit" class="wb-btn primary">Despertar Equipo</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      </div> <!-- /pwr-panel-power -->
+
+      <div id="pwr-panel-rtc" style="display:none;">
+      <!-- Programación RTC de Encendido y Apagado -->
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>PROGRAMACIÓN AUTOMÁTICA DE APAGADO Y ENCENDIDO (RTC HARDWARE ISL12057)</span>
+          <span class="status-tag" id="ps-next-info">Sin programación</span>
+        </div>
+        <div class="wb-card-body">
+          <form onsubmit="savePowerSchedule(event)">
+            <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:8px;">
+              <label class="form-check"><input type="checkbox" id="ps-enabled" onchange="togglePowerSchedInputs()"> Activar programación automática por RTC</label>
+              <button type="submit" class="wb-btn primary">Guardar Horario RTC</button>
+            </div>
+            <div id="ps-cfg-wrap" style="display:none; border-top:1px solid var(--border); padding-top:10px;">
+              <div class="form-row" style="align-items:center;">
+                <div class="form-group" style="max-width:170px;">
+                  <label>Acción:</label>
+                  <select id="ps-action" class="form-control" onchange="togglePowerSchedAction()">
+                    <option value="poweroff">Apagar NAS</option>
+                    <option value="reboot">Reiniciar NAS</option>
+                  </select>
+                </div>
+                <div class="form-group" style="flex:1; min-width:240px;">
+                  <label>Días:</label>
+                  <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">
+                    <label class="form-check"><input type="checkbox" class="ps-day-chk" value="1" checked> Lun</label>
+                    <label class="form-check"><input type="checkbox" class="ps-day-chk" value="2" checked> Mar</label>
+                    <label class="form-check"><input type="checkbox" class="ps-day-chk" value="3" checked> Mié</label>
+                    <label class="form-check"><input type="checkbox" class="ps-day-chk" value="4" checked> Jue</label>
+                    <label class="form-check"><input type="checkbox" class="ps-day-chk" value="5" checked> Vie</label>
+                    <label class="form-check"><input type="checkbox" class="ps-day-chk" value="6"> Sáb</label>
+                    <label class="form-check"><input type="checkbox" class="ps-day-chk" value="0"> Dom</label>
+                  </div>
+                </div>
+                <div class="form-group" style="max-width:140px;">
+                  <label id="ps-shut-label">Hora de Apagado:</label>
+                  <input type="time" id="ps-shut-time" class="form-control" value="00:00">
+                </div>
+                <div class="form-group" id="ps-wake-chk-grp" style="flex:0 0 auto; padding-top:16px;">
+                  <label class="form-check"><input type="checkbox" id="ps-wake-en"> Despertar por RTC</label>
+                </div>
+                <div class="form-group" id="ps-wake-time-grp" style="max-width:140px;">
+                  <label>Hora de Encendido:</label>
+                  <input type="time" id="ps-wake-time" class="form-control" value="08:00">
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+      </div> <!-- /pwr-panel-rtc -->
+
+      <div id="pwr-panel-ups" style="display:none;">
+      <!-- Gestión Gráfica de SAI / UPS (NUT) -->
+      <div class="wb-card">
+        <div class="wb-card-header">
+          <span>GESTIÓN DE SAI / UPS (NUT)</span>
+          <span class="status-tag" id="ups-status-tag">DESACTIVADO</span>
+        </div>
+        <div class="wb-card-body">
+          <div id="ups-grid" class="grid-2" style="align-items:start;">
+            <div id="ups-status-col" style="display:none;">
+              <div class="kv-list" style="margin-bottom:8px;">
+                <div class="kv-row"><span class="k">Modelo SAI:</span><span class="v" id="ups-model">-</span></div>
+                <div class="kv-row"><span class="k">Estado Eléctrico:</span><span class="v" id="ups-state">Desactivado</span></div>
+                <div class="kv-row"><span class="k">Carga de Batería:</span><span class="v" id="ups-bat-txt">-</span></div>
+                <div class="kv-row"><span class="k">Autonomía Estimada:</span><span class="v" id="ups-runtime">-</span></div>
+                <div class="kv-row"><span class="k">Carga Aplicada / Voltaje:</span><span class="v" id="ups-load-v">-</span></div>
+              </div>
+              <div class="prog-bar"><div class="prog-fill green" id="ups-bat-bar" style="width:0%;"></div></div>
+            </div>
+            <div>
+              <form onsubmit="saveUPS(event)">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label>Modo NUT:</label>
+                    <select id="ups-mode" class="form-control" onchange="toggleUPSInputs()">
+                      <option value="disabled">Desactivado</option>
+                      <option id="ups-usb-opt" value="usb">Local USB (conectado al RN104)</option>
+                      <option value="netclient">Cliente de Red NUT (servidor remoto)</option>
+                    </select>
+                  </div>
+                  <div class="form-group" id="ups-driver-wrap" style="display:none;">
+                    <label>Driver USB:</label>
+                    <select id="ups-driver" class="form-control">
+                      <option value="usbhid-ups">usbhid-ups (APC, Eaton, CyberPower, Salicru)</option>
+                      <option value="nutdrv_qx">nutdrv_qx (Voltronic, Riello, genéricos)</option>
+                      <option value="blazer_usb">blazer_usb (Megatec/Mustek)</option>
+                      <option value="apcsmart">apcsmart (APC serie)</option>
+                    </select>
+                  </div>
+                  <div class="form-group" style="flex:0 0 auto; padding-bottom:2px;">
+                    <button type="submit" class="wb-btn primary">Guardar SAI / NUT</button>
+                  </div>
+                </div>
+                <div class="form-row" id="ups-net-wrap" style="display:none;">
+                  <div class="form-group"><label>IP Servidor NUT:</label><input type="text" id="ups-host" class="form-control" placeholder="192.168.1.10"></div>
+                  <div class="form-group" style="max-width:90px;"><label>Puerto:</label><input type="number" id="ups-netport" class="form-control" value="3493"></div>
+                </div>
+                <div id="ups-auth-wrap" style="display:none; flex-direction:column; gap:8px;">
+                  <div class="form-row" style="margin-bottom:0;">
+                    <div class="form-group"><label>Nombre SAI:</label><input type="text" id="ups-name" class="form-control" value="ups"></div>
+                    <div class="form-group"><label>Usuario NUT:</label><input type="text" id="ups-user" class="form-control" value="monuser"></div>
+                    <div class="form-group"><label>Clave NUT:</label><input type="password" id="ups-pass" class="form-control" placeholder="(sin cambios si vacío)"></div>
+                  </div>
+                  <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+                    <label class="form-check"><input type="checkbox" id="ups-autooff" checked> Apagado seguro en batería baja</label>
+                    <div style="display:flex; align-items:center; gap:4px;">
+                      <span style="color:var(--text-dim); font-family:var(--font-mono); font-size:11px;">Mín. %:</span>
+                      <input type="number" id="ups-minbat" class="form-control" style="width:60px;" value="20" min="5" max="90">
+                    </div>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+      </div> <!-- /pwr-panel-ups -->
+
+      <div id="pwr-panel-hw" style="display:none;">
+      <!-- Ventilador y Control Térmico -->
+      <div class="wb-card">
+        <div class="wb-card-header">CONTROL TÉRMICO Y VENTILADOR TRASERO</div>
+        <div class="wb-card-body">
+          <div class="grid-2">
+            <div>
+              <div class="kv-list">
+                <div class="kv-row"><span class="k">Velocidad Actual:</span><span class="v" id="fan-rpm">0 RPM</span></div>
+                <div class="kv-row"><span class="k">Ciclo de Trabajo (PWM):</span><span class="v" id="fan-pwm">0 / 255</span></div>
+                <div class="kv-row"><span class="k">Modo de Control:</span><span class="v" id="fan-mode-lbl">Automático</span></div>
+                <div class="kv-row"><span class="k">Controlador:</span><span class="v" id="fan-hwmon">-</span></div>
+              </div>
+            </div>
+            <div>
+              <form onsubmit="saveFan(event)">
+                <div class="form-group">
+                  <label>Modo de Regulación:</label>
+                  <select class="form-control" id="fan-mode-select" onchange="toggleFanSlider()">
+                    <option value="auto">Automático (Curva Térmica por Hardware G762)</option>
+                    <option value="manual">Manual Fijo (Definir PWM 0-255)</option>
+                  </select>
+                </div>
+                <div class="form-group" id="fan-slider-group" style="display:none;">
+                  <label>Velocidad Manual PWM (<span id="fan-slider-val">128</span>):</label>
+                  <input type="range" min="30" max="255" value="128" class="form-control" id="fan-slider" oninput="document.getElementById('fan-slider-val').innerText = this.value">
+                </div>
+                <button type="submit" class="wb-btn primary">Aplicar Control de Ventilador</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Reposo de Discos (hdparm) -->
+        <div class="wb-card">
+          <div class="wb-card-header">REPOSO DE DISCOS SATA (HDPARM -S)</div>
+          <div class="wb-card-body">
+            <p style="color:var(--text-dim); margin-bottom:10px;">Reduce consumo eléctrico y ruido poniendo en reposo los discos SATA tras inactividad.</p>
+            <form onsubmit="saveGlobalSpindown(event)" style="display:flex; gap:8px; align-items:flex-end;">
+              <div class="form-group" style="margin:0; flex:1;">
+                <label>Tiempo de inactividad (todos los discos SATA):</label>
+                <select id="global-spindown" class="form-control">
+                  <option value="0">Desactivado (siempre activos)</option>
+                  <option value="60">5 minutos (-S 60)</option>
+                  <option value="120">10 minutos (-S 120)</option>
+                  <option value="180">15 minutos (-S 180)</option>
+                  <option value="241">30 minutos (-S 241)</option>
+                  <option value="242">1 hora (-S 242)</option>
+                </select>
+              </div>
+              <button type="submit" class="wb-btn primary">Aplicar hdparm</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- LEDs Frontales RN104 -->
+        <div class="wb-card">
+          <div class="wb-card-header">CONTROL DE LEDS FRONTALES (/SYS/CLASS/LEDS)</div>
+          <div class="wb-card-body" style="padding:0;">
+            <table class="wb-table" id="table-leds">
+              <thead>
+                <tr>
+                  <th>LED</th>
+                  <th>Estado / Trigger</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      </div> <!-- /pwr-panel-hw -->
+    </section>
+
+    </main>
+  </div> <!-- /app-shell -->
+
+  <!-- ==================== MODALES ==================== -->
+
+  <!-- Login Overlay Modal -->
+  <div class="modal-overlay" id="modal-login">
+    <div class="modal-box" style="max-width: 360px;">
+      <div class="modal-header"><span>⚡ Autenticación JecoNAS</span></div>
+      <div class="modal-body">
+        <form onsubmit="submitLogin(event)">
+          <div class="form-group">
+            <label>Usuario:</label>
+            <input type="text" id="login-user" class="form-control" value="admin" required autofocus>
+          </div>
+          <div class="form-group">
+            <label>Contraseña:</label>
+            <input type="password" id="login-pass" class="form-control" placeholder="••••••••" required>
+          </div>
+          <div class="form-group">
+            <label class="form-check"><input type="checkbox" id="login-show-pass" onchange="document.getElementById('login-pass').type = this.checked ? 'text' : 'password'"> Mostrar contraseña</label>
+          </div>
+          <div id="login-error" style="color:var(--danger); font-size:11px; margin-bottom:8px; display:none;"></div>
+          <button type="submit" class="wb-btn primary" style="width:100%; padding: 6px;">Iniciar Sesión</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Confirm / Prompt Modal (replaces native browser confirm/prompt) -->
+  <div class="modal-overlay" id="modal-dialog">
+    <div class="modal-box" style="max-width: 420px;">
+      <div class="modal-header">
+        <span id="dialog-title">Confirmación</span>
+        <button class="modal-close" onclick="resolveDialog(null)">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="dialog-message" style="margin-bottom:10px; color:var(--text-main); white-space:pre-line;"></p>
+        <div class="form-group" id="dialog-input-wrap" style="display:none;">
+          <input type="text" id="dialog-input" class="form-control" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmDialog();}">
+          <label id="dialog-showpass-wrap" style="display:none; align-items:center; gap:6px; margin-top:6px; font-size:11px; color:var(--text-dim); cursor:pointer;"><input type="checkbox" id="dialog-showpass" onchange="document.getElementById('dialog-input').type=this.checked?'text':'password'"> Mostrar contraseña</label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="wb-btn" onclick="resolveDialog(null)">Cancelar</button>
+        <button class="wb-btn primary" id="dialog-ok-btn" onclick="confirmDialog()">Aceptar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Change Admin Panel Password Modal -->
+  <div class="modal-overlay" id="modal-admin-pass">
+    <div class="modal-box" style="max-width: 380px;">
+      <div class="modal-header">
+        <span>🔑 Cambiar Contraseña del Panel Web</span>
+        <button class="modal-close" id="adm-close-btn" onclick="closeModal('modal-admin-pass')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="adm-must-change-msg" style="display:none; background:rgba(245,158,11,0.14); border:1px solid var(--warning); color:var(--warning); padding:8px; border-radius:3px; font-size:11px; margin-bottom:10px;">
+          Por seguridad, debes cambiar la contraseña inicial por defecto antes de operar el NAS (también actualiza SSH para <code>admin</code>).
+        </div>
+        <form onsubmit="submitAdminPassword(event)">
+          <div class="form-group">
+            <label>Contraseña actual:</label>
+            <input type="password" id="adm-old-pass" class="form-control" required>
+          </div>
+          <div class="form-group">
+            <label>Nueva contraseña (mín. 8 caracteres):</label>
+            <input type="password" id="adm-new-pass" class="form-control" minlength="8" required>
+          </div>
+          <div class="form-group">
+            <label class="form-check"><input type="checkbox" onchange="const t=this.checked?'text':'password';document.getElementById('adm-old-pass').type=t;document.getElementById('adm-new-pass').type=t;"> Mostrar contraseñas</label>
+          </div>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" id="adm-cancel-btn" onclick="closeModal('modal-admin-pass')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Clave</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Btrfs Snapshot Modal -->
+  <div class="modal-overlay" id="modal-create-snap">
+    <div class="modal-box" style="max-width: 440px;">
+      <div class="modal-header">
+        <span>Nuevo Snapshot Btrfs</span>
+        <button class="modal-close" onclick="closeModal('modal-create-snap')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitCreateSnap(event)">
+          <div class="form-group">
+            <label>Volumen Btrfs:</label>
+            <select id="snap-mount" class="form-control" required></select>
+          </div>
+          <div class="form-group">
+            <label>Nombre del Snapshot (vacío = automático por fecha):</label>
+            <input type="text" id="snap-name" class="form-control" placeholder="ej: backup-manual">
+          </div>
+          <div class="form-group">
+            <label class="form-check"><input type="checkbox" id="snap-ro" checked> Solo lectura (recomendado, -r)</label>
+          </div>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-create-snap')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Crear Snapshot</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Volume / RAID Array Modal -->
+  <div class="modal-overlay" id="modal-create-vol">
+    <div class="modal-box" style="max-width: 520px;">
+      <div class="modal-header">
+        <span>Crear Array RAID / Volumen Btrfs</span>
+        <button class="modal-close" onclick="closeModal('modal-create-vol')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitCreateVolume(event)">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Nombre del Volumen (punto de montaje /nombre):</label>
+              <input type="text" id="vol-name" class="form-control" placeholder="data" required>
+            </div>
+            <div class="form-group">
+              <label>Nivel RAID:</label>
+              <select id="vol-level" class="form-control">
+                <option value="raid5">RAID 5 (mín. 3 discos, tolera 1 fallo)</option>
+                <option value="raid1">RAID 1 (mín. 2 discos, espejo)</option>
+                <option value="raid6">RAID 6 (mín. 4 discos, tolera 2 fallos)</option>
+                <option value="raid10">RAID 10 (mín. 4 discos)</option>
+                <option value="raid0">RAID 0 (mín. 2 discos, sin redundancia)</option>
+                <option id="raid-jbod-opt" value="jbod">JBOD (1-4 discos, suma capacidad, Btrfs)</option>
+                <option value="single">Single (1 disco, sin RAID)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Discos libres disponibles (marca los que quieras usar):</label>
+            <div id="vol-free-disks" style="background:var(--bg-darker); border:1px solid var(--border); padding:8px; border-radius:3px;"></div>
+          </div>
+          <div class="form-group">
+            <label style="color:var(--warning);">Confirmación (escribe el nombre del volumen — BORRARÁ los discos seleccionados):</label>
+            <input type="text" id="vol-confirm" class="form-control" placeholder="Repite el nombre del volumen" required>
+          </div>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-create-vol')">Cancelar</button>
+            <button type="submit" class="wb-btn danger">Crear y Formatear</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Array Members Management Modal -->
+  <div class="modal-overlay" id="modal-array-members">
+    <div class="modal-box" style="max-width: 540px;">
+      <div class="modal-header">
+        <span id="modal-arr-title">Gestionar Array RAID</span>
+        <button class="modal-close" onclick="closeModal('modal-array-members')">&times;</button>
+      </div>
+      <div class="modal-body" id="modal-arr-body"></div>
+      <div class="modal-footer">
+        <button class="wb-btn primary" onclick="closeModal('modal-array-members')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SMART Detail Modal -->
+  <div class="modal-overlay" id="modal-smart">
+    <div class="modal-box" style="max-width: 700px;">
+      <div class="modal-header">
+        <span id="modal-smart-title">Informe SMART</span>
+        <button class="modal-close" onclick="closeModal('modal-smart')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <pre class="pre-box" id="modal-smart-text">Cargando...</pre>
+      </div>
+      <div class="modal-footer">
+        <button class="wb-btn primary" onclick="closeModal('modal-smart')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WireGuard Interface Modal -->
+  <div class="modal-overlay" id="modal-wg-iface">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span id="modal-wg-iface-title">WireGuard Interface</span>
+        <button class="modal-close" onclick="closeModal('modal-wg-iface')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-wg-iface" onsubmit="submitWGIface(event)">
+          <input type="hidden" id="wg-iface-orig">
+          <div class="form-group">
+            <label>Name:</label>
+            <input type="text" id="wg-iface-name" class="form-control" placeholder="wg0" required>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Listen Port:</label>
+              <input type="number" id="wg-iface-port" class="form-control" placeholder="13231" required>
+            </div>
+            <div class="form-group">
+              <label>MTU (1420 recomendada):</label>
+              <input type="number" id="wg-iface-mtu" class="form-control" placeholder="1420">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Address (CIDR en la interfaz, ej: 10.10.0.1/24):</label>
+            <input type="text" id="wg-iface-addr" class="form-control" placeholder="10.10.0.1/24">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-check" style="margin-top:18px;"><input type="checkbox" id="wg-iface-nat"> Activar NAT / Masquerade (acceso a LAN)</label>
+            </div>
+            <div class="form-group">
+              <label>Interfaz salida NAT:</label>
+              <select id="wg-iface-nat-if" class="form-control">
+                <option value="eth0">eth0</option>
+                <option value="eth1">eth1</option>
+                <option value="bond0">bond0</option>
+                <option value="br0">br0</option>
+                <option value="ppp0">ppp0 (PPPoE)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Private Key:</label>
+            <div style="display:flex; gap:6px;">
+              <input type="password" id="wg-iface-priv" class="form-control" placeholder="Clave privada base64..." autocomplete="off" oninput="recalcWGPubKey()">
+              <button type="button" class="wb-btn" onclick="generateWGKeys()">Generar</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Public Key (calculada automáticamente):</label>
+            <input type="text" id="wg-iface-pub" class="form-control" readonly>
+          </div>
+          <div class="form-group">
+            <label>Comment:</label>
+            <input type="text" id="wg-iface-comment" class="form-control" placeholder="Túnel principal">
+          </div>
+          <div class="modal-footer" style="padding: 10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-wg-iface')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Interfaz</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- WireGuard Peer Modal -->
+  <div class="modal-overlay" id="modal-wg-peer">
+    <div class="modal-box" style="max-width: 640px;">
+      <div class="modal-header">
+        <span id="modal-wg-peer-title">WireGuard Peer</span>
+        <button class="modal-close" onclick="closeModal('modal-wg-peer')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-wg-peer" onsubmit="submitWGPeer(event)">
+          <input type="hidden" id="wg-peer-id">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Interface:</label>
+              <select id="wg-peer-iface" class="form-control" required></select>
+            </div>
+            <div class="form-group">
+              <label>Nombre identificativo:</label>
+              <input type="text" id="wg-peer-name" class="form-control" placeholder="Movil-Phenom" required>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Public Key del Peer:</label>
+            <input type="text" id="wg-peer-pub" class="form-control" placeholder="Base64 public key..." required>
+          </div>
+          <div class="form-group">
+            <label>Preshared Key (Opcional):</label>
+            <input type="password" id="wg-peer-psk" class="form-control" placeholder="Opcional" autocomplete="off">
+          </div>
+          <div class="form-group">
+            <label>Allowed Addresses (ej: 10.10.0.2/32):</label>
+            <input type="text" id="wg-peer-allowed" class="form-control" placeholder="10.10.0.2/32" required>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Endpoint Address (Opcional):</label>
+              <input type="text" id="wg-peer-ep-addr" class="form-control" placeholder="IP o DNS remoto">
+            </div>
+            <div class="form-group">
+              <label>Endpoint Port:</label>
+              <input type="number" id="wg-peer-ep-port" class="form-control" placeholder="51820">
+            </div>
+            <div class="form-group">
+              <label>Keepalive (seg):</label>
+              <input type="number" id="wg-peer-ka" class="form-control" placeholder="25">
+            </div>
+          </div>
+          <div style="background: var(--bg-subpanel); border: 1px solid var(--border); border-radius: 3px; padding: 8px; margin: 8px 0;">
+            <div style="font-weight: 600; font-size: 11px; margin-bottom: 6px; color: var(--accent-text);">Generador de Configuración de Cliente / Móvil</div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>IP del Cliente:</label>
+                <input type="text" id="wg-peer-client-addr" class="form-control" placeholder="10.10.0.2/32">
+              </div>
+              <div class="form-group">
+                <label>DNS del Cliente:</label>
+                <input type="text" id="wg-peer-client-dns" class="form-control" placeholder="1.1.1.1">
+              </div>
+              <div class="form-group">
+                <label>Endpoint Público NAS:</label>
+                <input type="text" id="wg-peer-client-ep" class="form-control" placeholder="midominio.com ó IP">
+              </div>
+            </div>
+            <button type="button" class="wb-btn" onclick="autoGenClientKeys()">Autogenerar Claves de Cliente</button>
+            <input type="hidden" id="wg-peer-client-priv">
+          </div>
+          <div class="form-group">
+            <label>Comment:</label>
+            <input type="text" id="wg-peer-comment" class="form-control">
+          </div>
+          <div class="modal-footer" style="padding: 10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-wg-peer')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Peer</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- WireGuard Client Config & QR Modal -->
+  <div class="modal-overlay" id="modal-wg-qr">
+    <div class="modal-box" style="max-width: 480px; text-align: center;">
+      <div class="modal-header">
+        <span id="modal-wg-qr-title">Configuración de Cliente WireGuard</span>
+        <button class="modal-close" onclick="closeModal('modal-wg-qr')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="background: white; padding: 12px; border-radius: 4px; display: inline-block; margin-bottom: 12px;">
+          <img id="wg-qr-img" style="width: 220px; height: 220px; display: block;" alt="QR Code">
+        </div>
+        <p style="font-size: 11px; color: var(--text-dim); margin-bottom: 8px;">Escanee este código QR con la app móvil de WireGuard.</p>
+        <textarea id="wg-conf-text" class="form-control" rows="8" readonly style="font-family: var(--font-mono); font-size: 10px;"></textarea>
+      </div>
+      <div class="modal-footer">
+        <button class="wb-btn" onclick="downloadWGConf()">Descargar archivo .conf</button>
+        <button class="wb-btn primary" onclick="closeModal('modal-wg-qr')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Folder Modal (Create & Edit) -->
+  <div class="modal-overlay" id="modal-share">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span id="modal-share-title">Carpeta Compartida</span>
+        <button class="modal-close" onclick="closeModal('modal-share')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-share" onsubmit="submitShare(event)">
+          <div class="form-group">
+            <label>Nombre del Recurso:</label>
+            <input type="text" id="share-name" class="form-control" placeholder="multimedia" required>
+          </div>
+          <div class="form-group">
+            <label>Ruta Física:</label>
+            <input type="text" id="share-path" class="form-control" placeholder="/data/multimedia" required>
+          </div>
+          <div class="form-group">
+            <label>Comentario / Descripción:</label>
+            <input type="text" id="share-comment" class="form-control">
+          </div>
+          <div style="background: var(--bg-subpanel); border: 1px solid var(--border); border-radius: 3px; padding: 8px; margin: 8px 0;">
+            <div style="font-weight:600; margin-bottom:6px;">SMB (Windows / macOS):</div>
+            <div class="form-row">
+              <label class="form-check"><input type="checkbox" id="share-smb-en" checked> Habilitar SMB</label>
+              <label class="form-check"><input type="checkbox" id="share-smb-guest"> Permitir Invitados</label>
+              <label class="form-check"><input type="checkbox" id="share-smb-ro"> Solo Lectura</label>
+            </div>
+            <div class="form-row" style="margin-top:4px;">
+              <label class="form-check"><input type="checkbox" id="share-smb-recycle"> Papelera de reciclaje (.recycle)</label>
+              <label class="form-check"><input type="checkbox" id="share-smb-tm"> Compatible Apple Time Machine</label>
+            </div>
+            <div class="form-group" style="margin-top:6px;">
+              <label>Usuarios SMB permitidos (vacío = todos, ej: admin phenom):</label>
+              <input type="text" id="share-smb-users" class="form-control" placeholder="Opcional">
+            </div>
+            <div style="font-weight:600; margin:8px 0 6px 0;">NFS / FTP / Rsync:</div>
+            <div class="form-row">
+              <label class="form-check"><input type="checkbox" id="share-nfs-en"> NFS</label>
+              <label class="form-check"><input type="checkbox" id="share-nfs-ro"> NFS Solo Lectura</label>
+              <label class="form-check"><input type="checkbox" id="share-ftp-en"> FTP</label>
+              <label class="form-check"><input type="checkbox" id="share-rsync-en"> Rsync</label>
+            </div>
+            <div class="form-group" style="margin-top:6px;">
+              <label>Subredes / Hosts permitidos NFS (ej: 192.168.1.0/24):</label>
+              <input type="text" id="share-nfs-allowed" class="form-control" value="192.168.0.0/16">
+            </div>
+          </div>
+          <div class="modal-footer" style="padding: 10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-share')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Recurso</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- User Modal -->
+  <div class="modal-overlay" id="modal-user">
+    <div class="modal-box" style="max-width: 400px;">
+      <div class="modal-header">
+        <span>Nuevo Usuario</span>
+        <button class="modal-close" onclick="closeModal('modal-user')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitAddUser(event)">
+          <div class="form-group">
+            <label>Nombre de usuario:</label>
+            <input type="text" id="user-name" class="form-control" placeholder="juan" required>
+          </div>
+          <div class="form-group">
+            <label>Contraseña:</label>
+            <input type="password" id="user-pass" class="form-control" required>
+          </div>
+          <div class="form-group">
+            <label class="form-check"><input type="checkbox" onchange="document.getElementById('user-pass').type = this.checked ? 'text' : 'password'"> Mostrar contraseña</label>
+          </div>
+          <div class="form-group">
+            <label class="form-check"><input type="checkbox" id="user-smb" checked> Sincronizar acceso con Samba (SMB)</label>
+          </div>
+          <div class="form-group">
+            <label class="form-check"><input type="checkbox" id="user-admin"> Privilegios de Administrador (sudo)</label>
+          </div>
+          <div class="modal-footer" style="padding: 10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-user')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Crear Usuario</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Backup Job Modal -->
+  <div class="modal-overlay" id="modal-backup-job">
+    <div class="modal-box" style="max-width: 520px;">
+      <div class="modal-header">
+        <span id="modal-bk-title">Nueva Tarea de Copia de Seguridad</span>
+        <button class="modal-close" onclick="closeModal('modal-backup-job')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitBackupJob(event)">
+          <input type="hidden" id="bk-id">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Nombre de la tarea:</label>
+              <input type="text" id="bk-name" class="form-control" placeholder="Copia Fotos" required>
+            </div>
+            <div class="form-group" style="max-width:150px;">
+              <label>Tipo de Destino:</label>
+              <select id="bk-desttype" class="form-control">
+                <option value="local">Carpeta Local (/data)</option>
+                <option value="usb">Disco USB externo</option>
+                <option value="rsync">Servidor Rsync remoto</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Carpeta Origen (dentro de volumen montado):</label>
+            <input type="text" id="bk-src" class="form-control" placeholder="/data/fotos" required>
+          </div>
+          <div class="form-group">
+            <label>Destino (ruta local, subcarpeta USB o user@host:/ruta Rsync):</label>
+            <input type="text" id="bk-dest" class="form-control" placeholder="/data/backups/fotos" required>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Modo:</label>
+              <select id="bk-mode" class="form-control">
+                <option value="copy">Copiar / Actualizar (sin borrar destino)</option>
+                <option value="sync">Sincronizar espejo (--delete)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Programación:</label>
+              <select id="bk-schedule" class="form-control">
+                <option value="manual">Manual</option>
+                <option value="hourly">Cada hora</option>
+                <option value="daily">Diario</option>
+                <option value="weekly">Semanal (Domingo)</option>
+              </select>
+            </div>
+            <div class="form-group" style="max-width:110px;">
+              <label>Hora:</label>
+              <input type="time" id="bk-time" class="form-control" value="03:00">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-check"><input type="checkbox" id="bk-enabled" checked> Tarea habilitada</label>
+          </div>
+          <div class="modal-footer" style="padding: 10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-backup-job')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Tarea</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Group Modal -->
+  <div class="modal-overlay" id="modal-group">
+    <div class="modal-box" style="max-width: 380px;">
+      <div class="modal-header">
+        <span>Nuevo Grupo del Sistema</span>
+        <button class="modal-close" onclick="closeModal('modal-group')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitAddGroup(event)">
+          <div class="form-group">
+            <label>Nombre del Grupo (minúsculas/números/_/-):</label>
+            <input type="text" id="grp-name" class="form-control" placeholder="multimedia" required>
+          </div>
+          <div class="modal-footer" style="padding: 10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-group')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Crear Grupo</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Group Members Modal -->
+  <div class="modal-overlay" id="modal-group-members">
+    <div class="modal-box" style="max-width: 420px;">
+      <div class="modal-header">
+        <span id="grpm-title">Miembros del Grupo</span>
+        <button class="modal-close" onclick="closeModal('modal-group-members')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitGroupMembers(event)">
+          <input type="hidden" id="grpm-name">
+          <div id="grpm-list" style="max-height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-bottom:10px;"></div>
+          <div class="modal-footer" style="padding: 10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-group-members')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Miembros</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Task Center Modal -->
+  <div class="modal-overlay" id="modal-tasks">
+    <div class="modal-box" style="max-width: 720px; width: 92%;">
+      <div class="modal-header">
+        <span>📋 Centro de Tareas</span>
+        <button class="modal-close" onclick="closeModal('modal-tasks')">&times;</button>
+      </div>
+      <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <span style="font-size:11px; color:var(--text-dim);">Seguimiento en vivo de acciones enviadas al NAS (montajes, servicios, red, discos, usuarios, actualizaciones).</span>
+          <button type="button" class="wb-btn" onclick="clearTaskHistory()">Limpiar historial</button>
+        </div>
+        <div style="margin-bottom:14px;">
+          <div style="font-size:11px; font-weight:700; color:var(--accent-text); text-transform:uppercase; margin-bottom:6px;">En curso</div>
+          <div id="tasks-running-list" style="font-size:12px; color:var(--text-dim);">Sin tareas en ejecución</div>
+        </div>
+        <div>
+          <div style="font-size:11px; font-weight:700; color:var(--text-dim); text-transform:uppercase; margin-bottom:6px;">Completadas / Fallidas</div>
+          <table class="data-table" id="table-tasks-history" style="font-size:11px;">
+            <thead>
+              <tr><th>Hora</th><th>Tarea</th><th>Estado</th><th>Duración</th><th>Detalle</th></tr>
+            </thead>
+            <tbody><tr><td colspan="5" style="color:var(--text-dim);">Sin historial de tareas</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="wb-btn primary" onclick="closeModal('modal-tasks')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JecoBackUp Drive Versions Modal -->
+  <div class="modal-overlay" id="modal-drv-versions">
+    <div class="modal-box" style="max-width: 760px; width: 92%;">
+      <div class="modal-header">
+        <span id="drv-ver-title">🗂️ Versiones anteriores (.jbd-versions)</span>
+        <button class="modal-close" onclick="closeModal('modal-drv-versions')">&times;</button>
+      </div>
+      <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+        <table class="data-table" id="table-drv-versions" style="font-size:11px;">
+          <thead><tr><th>Archivo original</th><th>Versión</th><th>Fecha</th><th>Tamaño</th><th>Acciones</th></tr></thead>
+          <tbody><tr><td colspan="5" style="color:var(--text-dim);">Cargando versiones...</td></tr></tbody>
+        </table>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="wb-btn primary" onclick="closeModal('modal-drv-versions')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=1.6.3"></script>
+</body>
+</html>

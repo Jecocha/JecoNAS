@@ -1,0 +1,723 @@
+package main
+
+import (
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type SyncPair struct {
+	ID         string   `json:"id"`
+	FolderID   string   `json:"folderID"`
+	FolderName string   `json:"folderName"`
+	LocalPath  string   `json:"localPath"`
+	Mode       string   `json:"mode"` // bidirectional | backup | download
+	Excludes   []string `json:"excludes,omitempty"`
+	Enabled    bool     `json:"enabled"`
+}
+
+type ClientConfig struct {
+	ServerURL   string     `json:"serverURL"`
+	Token       string     `json:"token"`
+	Fingerprint string     `json:"fingerprint"`
+	IntervalSec int        `json:"intervalSec"`
+	Pairs       []SyncPair `json:"pairs"`
+}
+
+type FileMeta struct {
+	Size   int64  `json:"size"`
+	Mtime  int64  `json:"mtime"`
+	SHA256 string `json:"sha256"`
+}
+
+type SyncState struct {
+	Pairs map[string]map[string]FileMeta `json:"pairs"`
+}
+
+type LogEntry struct {
+	Time   string `json:"time"`
+	Pair   string `json:"pair"`
+	Action string `json:"action"`
+	Path   string `json:"path"`
+	Detail string `json:"detail"`
+}
+
+type RemoteFolder struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly"`
+}
+
+type RemoteManifestEntry struct {
+	Rel    string `json:"rel"`
+	Size   int64  `json:"size"`
+	Mtime  int64  `json:"mtime"`
+	SHA256 string `json:"sha256"`
+}
+
+var (
+	cfgMu         sync.Mutex
+	appCfg        ClientConfig
+	syncState     = SyncState{Pairs: map[string]map[string]FileMeta{}}
+	syncMu        sync.Mutex
+	syncPaused    bool
+	syncStatus    = "Listo"
+	syncLastRun   = ""
+	syncTriggerCh = make(chan struct{}, 1)
+	logMu         sync.Mutex
+	syncLogs      []LogEntry
+	lastPeerFP    string
+)
+
+func appDataDir() string {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base, _ = os.UserConfigDir()
+	}
+	dir := filepath.Join(base, "JecoBackUpDrive")
+	_ = os.MkdirAll(dir, 0o700)
+	return dir
+}
+
+func loadClientConfig() {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	if b, err := os.ReadFile(filepath.Join(appDataDir(), "config.json")); err == nil {
+		_ = json.Unmarshal(b, &appCfg)
+	}
+	if appCfg.IntervalSec < 5 {
+		appCfg.IntervalSec = 15
+	}
+	if sb, err := os.ReadFile(filepath.Join(appDataDir(), "state.json")); err == nil {
+		_ = json.Unmarshal(sb, &syncState)
+	}
+	if syncState.Pairs == nil {
+		syncState.Pairs = map[string]map[string]FileMeta{}
+	}
+}
+
+func saveClientConfigLocked() error {
+	b, err := json.MarshalIndent(appCfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(appDataDir(), "config.json"), b, 0o600)
+}
+
+func saveSyncState() {
+	if b, err := json.Marshal(syncState); err == nil {
+		_ = os.WriteFile(filepath.Join(appDataDir(), "state.json"), b, 0o600)
+	}
+}
+
+func addLog(pair, action, path, detail string) {
+	logMu.Lock()
+	defer logMu.Unlock()
+	syncLogs = append([]LogEntry{{Time: time.Now().Format("15:04:05"), Pair: pair, Action: action, Path: path, Detail: detail}}, syncLogs...)
+	if len(syncLogs) > 100 {
+		syncLogs = syncLogs[:100]
+	}
+}
+
+func isPaused() bool { cfgMu.Lock(); defer cfgMu.Unlock(); return syncPaused }
+
+func togglePause() {
+	cfgMu.Lock()
+	syncPaused = !syncPaused
+	p := syncPaused
+	syncStatus = map[bool]string{true: "Pausado", false: "Listo"}[p]
+	cfgMu.Unlock()
+	addLog("-", "INFO", "-", map[bool]string{true: "Sincronizacion pausada", false: "Sincronizacion reanudada"}[p])
+	if !p {
+		triggerSyncNow()
+	}
+}
+
+func triggerSyncNow() {
+	select {
+	case syncTriggerCh <- struct{}{}:
+	default:
+	}
+}
+
+func certSHA256Colon(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.Raw)
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(parts, ":")
+}
+
+func normalizeServerURL(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return "", errors.New("la URL del NAS debe usar https:// (ej: https://192.168.2.230)")
+	}
+	return strings.TrimRight(u.Scheme+"://"+u.Host, "/"), nil
+}
+
+func makeHTTPClient(pinnedFP string) (*http.Client, func() string, func()) {
+	want := strings.ToUpper(strings.TrimSpace(pinnedFP))
+	var fpMu sync.Mutex
+	detected := ""
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true, // Pinning SHA-256 manual en VerifyPeerCertificate
+			MinVersion:         tls.VersionTLS12,
+			VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+				if len(rawCerts) == 0 {
+					return errors.New("el servidor no envio certificado TLS")
+				}
+				cert, err := x509.ParseCertificate(rawCerts[0])
+				if err != nil {
+					return err
+				}
+				got := certSHA256Colon(cert)
+				fpMu.Lock()
+				detected = got
+				fpMu.Unlock()
+				if want != "" && got != want {
+					return fmt.Errorf("huella TLS no coincide (esperada %s, recibida %s)", want, got)
+				}
+				return nil
+			},
+		},
+	}
+	hc := &http.Client{
+		Transport: tr,
+		Timeout:   5 * time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	getFP := func() string { fpMu.Lock(); defer fpMu.Unlock(); return detected }
+	return hc, getFP, tr.CloseIdleConnections
+}
+
+func apiInfo(serverURL, token, fp string) (string, []RemoteFolder, string, error) {
+	base, err := normalizeServerURL(serverURL)
+	if err != nil {
+		return "", nil, "", err
+	}
+	req, err := http.NewRequest("GET", base+"/api/drive/sync/info", nil)
+	if err != nil {
+		return "", nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
+	hc, getFP, closeIdle := makeHTTPClient(fp)
+	defer closeIdle()
+	resp, err := hc.Do(req)
+	if err != nil {
+		return "", nil, "", err
+	}
+	defer resp.Body.Close()
+	var res struct {
+		OK       bool           `json:"ok"`
+		Hostname string         `json:"hostname"`
+		Device   string         `json:"device"`
+		Folders  []RemoteFolder `json:"folders"`
+		Error    string         `json:"error"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	if resp.StatusCode != 200 || !res.OK {
+		if res.Error != "" {
+			return "", nil, "", errors.New(res.Error)
+		}
+		return "", nil, "", fmt.Errorf("error HTTP %d", resp.StatusCode)
+	}
+	return res.Hostname + " (" + res.Device + ")", res.Folders, getFP(), nil
+}
+
+func isIgnoredLocal(rel string) bool {
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." || seg == ".." || seg == ".recycle" || seg == ".snapshots" ||
+			seg == "desktop.ini" || seg == "Thumbs.db" || strings.HasPrefix(seg, ".jbd.") ||
+			strings.HasSuffix(seg, ".jbd.tmp") || strings.HasPrefix(seg, "~$") {
+			return true
+		}
+	}
+	return false
+}
+
+func fileSHA256(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func scanLocal(root string, prev map[string]FileMeta, excludes []string) (map[string]FileMeta, error) {
+	res := map[string]FileMeta{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if isIgnoredLocal(rel) || matchesExclude(rel, excludes) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		sz, mt := info.Size(), info.ModTime().Unix()
+		if old, ok := prev[rel]; ok && old.Size == sz && old.Mtime == mt && old.SHA256 != "" {
+			res[rel] = old
+			return nil
+		}
+		sha, err := fileSHA256(p)
+		if err != nil {
+			return nil
+		}
+		res[rel] = FileMeta{Size: sz, Mtime: mt, SHA256: sha}
+		return nil
+	})
+	return res, err
+}
+
+func fetchRemoteManifest(hc *http.Client, baseURL, token, folderID string) (map[string]FileMeta, error) {
+	req, err := http.NewRequest("GET", baseURL+"/api/drive/sync/manifest?folder="+url.QueryEscape(folderID), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("manifest HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Entries []RemoteManifestEntry `json:"entries"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	m := map[string]FileMeta{}
+	for _, e := range out.Entries {
+		m[e.Rel] = FileMeta{Size: e.Size, Mtime: e.Mtime, SHA256: e.SHA256}
+	}
+	return m, nil
+}
+
+func uploadFile(hc *http.Client, baseURL, token, folderID, rel, localPath string, mtime int64) (FileMeta, error) {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return FileMeta{}, err
+	}
+	defer f.Close()
+	u := fmt.Sprintf("%s/api/drive/sync/file?folder=%s&rel=%s&mtime=%d", baseURL, url.QueryEscape(folderID), url.QueryEscape(rel), mtime)
+	req, err := http.NewRequest("PUT", u, f)
+	if err != nil {
+		return FileMeta{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return FileMeta{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return FileMeta{}, fmt.Errorf("subida HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	var res struct {
+		Size   int64  `json:"size"`
+		Mtime  int64  `json:"mtime"`
+		SHA256 string `json:"sha256"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	return FileMeta{Size: res.Size, Mtime: res.Mtime, SHA256: res.SHA256}, nil
+}
+
+func downloadFile(hc *http.Client, baseURL, token, folderID, rel, localPath string, remoteMeta FileMeta) error {
+	u := fmt.Sprintf("%s/api/drive/sync/file?folder=%s&rel=%s", baseURL, url.QueryEscape(folderID), url.QueryEscape(rel))
+	req, err := http.NewRequest("GET", u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("descarga HTTP %d", resp.StatusCode)
+	}
+	parent := filepath.Dir(localPath)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(parent, ".jbd.tmp.*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := io.Copy(tmp, resp.Body); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	mt := remoteMeta.Mtime
+	if hdr := resp.Header.Get("X-Drive-Mtime"); hdr != "" {
+		if v, err := strconv.ParseInt(hdr, 10, 64); err == nil {
+			mt = v
+		}
+	}
+	if mt > 0 {
+		t := time.Unix(mt, 0)
+		_ = os.Chtimes(tmpPath, t, t)
+	}
+	if err := os.Rename(tmpPath, localPath); err != nil {
+		_ = os.Chmod(localPath, 0o666)
+		if err2 := os.Rename(tmpPath, localPath); err2 != nil {
+			return err2
+		}
+	}
+	cleanup = false
+	return nil
+}
+
+func deleteRemoteFile(hc *http.Client, baseURL, token, folderID, rel string) error {
+	u := fmt.Sprintf("%s/api/drive/sync/file?folder=%s&rel=%s", baseURL, url.QueryEscape(folderID), url.QueryEscape(rel))
+	req, err := http.NewRequest("DELETE", u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("borrado remoto HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func syncAllPairs() {
+	if !syncMu.TryLock() {
+		return
+	}
+	defer syncMu.Unlock()
+
+	cfgMu.Lock()
+	if syncPaused || appCfg.ServerURL == "" || appCfg.Token == "" || len(appCfg.Pairs) == 0 {
+		cfgMu.Unlock()
+		return
+	}
+	cfg := appCfg
+	pairs := append([]SyncPair(nil), appCfg.Pairs...)
+	syncStatus = "Sincronizando..."
+	cfgMu.Unlock()
+
+	baseURL, err := normalizeServerURL(cfg.ServerURL)
+	if err != nil {
+		addLog("-", "ERROR", cfg.ServerURL, err.Error())
+		return
+	}
+	hc, getFP, closeIdle := makeHTTPClient(cfg.Fingerprint)
+	defer closeIdle()
+
+	for _, pair := range pairs {
+		if !pair.Enabled || pair.LocalPath == "" || pair.FolderID == "" {
+			continue
+		}
+		if err := os.MkdirAll(pair.LocalPath, 0o755); err != nil {
+			addLog(pair.FolderName, "ERROR", pair.LocalPath, err.Error())
+			continue
+		}
+		prev := syncState.Pairs[pair.ID]
+		if prev == nil {
+			prev = map[string]FileMeta{}
+		}
+		loc, err := scanLocal(pair.LocalPath, prev, pair.Excludes)
+		if err != nil {
+			addLog(pair.FolderName, "ERROR", pair.LocalPath, err.Error())
+			continue
+		}
+		remRaw, err := fetchRemoteManifest(hc, baseURL, cfg.Token, pair.FolderID)
+		if err != nil {
+			addLog(pair.FolderName, "ERROR", pair.FolderName, err.Error())
+			continue
+		}
+		rem := map[string]FileMeta{}
+		for k, v := range remRaw {
+			if _, cleanRel, err := safeLocalSyncPath(pair.LocalPath, k); err == nil {
+				if !isIgnoredLocal(cleanRel) && !matchesExclude(cleanRel, pair.Excludes) {
+					rem[cleanRel] = v
+				}
+			}
+		}
+		nextState := map[string]FileMeta{}
+		allKeys := map[string]bool{}
+		for k := range loc {
+			allKeys[k] = true
+		}
+		for k := range rem {
+			allKeys[k] = true
+		}
+		for k := range prev {
+			allKeys[k] = true
+		}
+
+		for rel := range allKeys {
+			l, hasL := loc[rel]
+			r, hasR := rem[rel]
+			p, hasP := prev[rel]
+			fullLocal, cleanRel, pathErr := safeLocalSyncPath(pair.LocalPath, rel)
+			if pathErr != nil {
+				addLog(pair.FolderName, "ERROR", rel, "Ruta bloqueada por seguridad: "+pathErr.Error())
+				continue
+			}
+			rel = cleanRel
+
+			switch pair.Mode {
+			case "backup":
+				if hasL && (!hasR || l.SHA256 != r.SHA256) {
+					if m, err := uploadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, l.Mtime); err != nil {
+						addLog(pair.FolderName, "ERROR", rel, err.Error())
+					} else {
+						nextState[rel] = m
+						addLog(pair.FolderName, "SUBIDA", rel, "Copia de seguridad al NAS")
+					}
+				} else if hasL && hasR {
+					nextState[rel] = r
+				}
+			case "download":
+				if hasR && (!hasL || l.SHA256 != r.SHA256) {
+					if err := downloadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, r); err != nil {
+						addLog(pair.FolderName, "ERROR", rel, err.Error())
+					} else {
+						nextState[rel] = r
+						addLog(pair.FolderName, "BAJADA", rel, "Descargado desde el NAS")
+					}
+				} else if !hasR && hasL && hasP {
+					_ = os.Remove(fullLocal)
+					addLog(pair.FolderName, "BORRADO", rel, "Eliminado localmente")
+				} else if hasR {
+					nextState[rel] = r
+				}
+			default: // bidirectional
+				if hasL && hasR {
+					if l.SHA256 == r.SHA256 {
+						nextState[rel] = r
+						continue
+					}
+					lChanged := !hasP || l.SHA256 != p.SHA256
+					rChanged := !hasP || r.SHA256 != p.SHA256
+					if lChanged && !rChanged {
+						if m, err := uploadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, l.Mtime); err != nil {
+							addLog(pair.FolderName, "ERROR", rel, err.Error())
+						} else {
+							nextState[rel] = m
+							addLog(pair.FolderName, "SUBIDA", rel, "Actualizado en NAS")
+						}
+					} else if rChanged && !lChanged {
+						if err := downloadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, r); err != nil {
+							addLog(pair.FolderName, "ERROR", rel, err.Error())
+						} else {
+							nextState[rel] = r
+							addLog(pair.FolderName, "BAJADA", rel, "Actualizado en PC")
+						}
+					} else {
+						ext := filepath.Ext(fullLocal)
+						baseNoExt := strings.TrimSuffix(fullLocal, ext)
+						confPath := fmt.Sprintf("%s.conflict-%s%s", baseNoExt, time.Now().Format("20060102-150405"), ext)
+						if err := os.Rename(fullLocal, confPath); err != nil {
+							addLog(pair.FolderName, "ERROR", rel, "Conflicto aplazado (archivo en uso): "+err.Error())
+							continue
+						}
+						if err := downloadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, r); err == nil {
+							nextState[rel] = r
+						}
+						addLog(pair.FolderName, "CONFLICTO", rel, "Copia local: "+filepath.Base(confPath))
+					}
+				} else if hasL && !hasR {
+					if hasP && l.SHA256 == p.SHA256 {
+						_ = os.Remove(fullLocal)
+						addLog(pair.FolderName, "BORRADO", rel, "Borrado en NAS -> eliminado en PC")
+					} else {
+						if m, err := uploadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, l.Mtime); err != nil {
+							addLog(pair.FolderName, "ERROR", rel, err.Error())
+						} else {
+							nextState[rel] = m
+							addLog(pair.FolderName, "SUBIDA", rel, "Subido al NAS")
+						}
+					}
+				} else if !hasL && hasR {
+					if hasP && r.SHA256 == p.SHA256 {
+						if err := deleteRemoteFile(hc, baseURL, cfg.Token, pair.FolderID, rel); err != nil {
+							addLog(pair.FolderName, "ERROR", rel, err.Error())
+							nextState[rel] = r
+						} else {
+							addLog(pair.FolderName, "BORRADO", rel, "Borrado en PC -> eliminado en NAS")
+						}
+					} else {
+						if err := downloadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, r); err != nil {
+							addLog(pair.FolderName, "ERROR", rel, err.Error())
+						} else {
+							nextState[rel] = r
+							addLog(pair.FolderName, "BAJADA", rel, "Descargado del NAS")
+						}
+					}
+				}
+			}
+		}
+		syncState.Pairs[pair.ID] = nextState
+	}
+	saveSyncState()
+	if cfg.Fingerprint == "" {
+		if det := getFP(); det != "" {
+			cfgMu.Lock()
+			if appCfg.Fingerprint == "" {
+				appCfg.Fingerprint = det
+				_ = saveClientConfigLocked()
+			}
+			cfgMu.Unlock()
+		}
+	}
+
+	cfgMu.Lock()
+	if !syncPaused {
+		syncStatus = "Sincronizado"
+	}
+	syncLastRun = time.Now().Format("15:04:05")
+	cfgMu.Unlock()
+}
+
+func syncLoop() {
+	for {
+		cfgMu.Lock()
+		iv := appCfg.IntervalSec
+		cfgMu.Unlock()
+		if iv < 5 {
+			iv = 15
+		}
+		select {
+		case <-syncTriggerCh:
+			syncAllPairs()
+		case <-time.After(time.Duration(iv) * time.Second):
+			syncAllPairs()
+		}
+	}
+}
+
+
+func matchesExclude(rel string, excludes []string) bool {
+	if len(excludes) == 0 {
+		return false
+	}
+	lowRel := strings.ToLower(rel)
+	base := strings.ToLower(filepath.Base(rel))
+	segs := strings.Split(lowRel, "/")
+	for _, raw := range excludes {
+		pat := strings.ToLower(strings.TrimSpace(raw))
+		if pat == "" {
+			continue
+		}
+		if strings.HasPrefix(pat, ".") && !strings.ContainsAny(pat, "*?/") && strings.HasSuffix(base, pat) {
+			return true
+		}
+		if ok, _ := filepath.Match(pat, base); ok {
+			return true
+		}
+		if ok, _ := filepath.Match(pat, lowRel); ok {
+			return true
+		}
+		for _, sg := range segs {
+			if sg == pat {
+				return true
+			}
+			if ok, _ := filepath.Match(pat, sg); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+
+var winReservedNames = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
+func safeLocalSyncPath(rootDir, rel string) (string, string, error) {
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\x00") || strings.Contains(rel, "\\") || strings.Contains(rel, ":") {
+		return "", "", errors.New("caracteres prohibidos en ruta relativa")
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", "", errors.New("path traversal detectado")
+		}
+	}
+	cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+rel)), "/")
+	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "../") || cleanRel == ".." {
+		return "", "", errors.New("path traversal detectado")
+	}
+	for _, seg := range strings.Split(cleanRel, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", "", errors.New("segmento invalido")
+		}
+		base := strings.ToUpper(strings.TrimSuffix(seg, filepath.Ext(seg)))
+		if winReservedNames[base] {
+			return "", "", errors.New("nombre reservado de Windows")
+		}
+	}
+	rootClean := filepath.Clean(rootDir)
+	full := filepath.Clean(filepath.Join(rootClean, filepath.FromSlash(cleanRel)))
+	pfx := strings.ToLower(rootClean)
+	if !strings.HasSuffix(pfx, string(os.PathSeparator)) {
+		pfx += string(os.PathSeparator)
+	}
+	if !strings.HasPrefix(strings.ToLower(full), pfx) {
+		return "", "", errors.New("escape fuera de la carpeta local")
+	}
+	return full, cleanRel, nil
+}

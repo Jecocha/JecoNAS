@@ -1,0 +1,375 @@
+// JecoNAS panel - servidor web unico (API + SPA embebida) para ReadyNAS RN104.
+package main
+
+import (
+	"crypto/tls"
+	"embed"
+	"flag"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Version se incrusta en compilacion: -ldflags "-X main.Version=1.0.0"
+var Version = "dev"
+
+//go:embed web
+var webFS embed.FS
+
+var (
+	flagListen    = flag.String("listen", ":80", "direccion HTTP")
+	flagTLS       = flag.String("tls", ":443", "direccion HTTPS (vacio = desactivado)")
+	flagAllowHTTP = flag.Bool("allow-http", false, "servir el panel en HTTP plano sin redirigir a HTTPS")
+	flagData      = flag.String("data", "/etc/jeconas", "directorio de configuracion/estado")
+	flagMock      = flag.Bool("mock", false, "hardware simulado (vista previa en PC x86_64)")
+)
+
+var (
+	mock    bool
+	dataDir string
+	fsRoot  = "/" // en modo mock los ficheros de sistema se escriben en <data>/mockroot
+)
+
+func main() {
+	flag.Parse()
+	mock = *flagMock
+	dataDir = *flagData
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		log.Fatal(err)
+	}
+	_ = os.Chmod(dataDir, 0o700)
+	if mock {
+		fsRoot = filepath.Join(dataDir, "mockroot")
+		mockInit()
+	}
+	authInit()
+	go cpuSampler()
+	go applySavedSpindown()
+	go alertMonitorLoop()
+	go lcdCarouselLoop()
+	go buttonEventLoop()
+	go backupSchedulerLoop()
+	go powerScheduleLoop()
+	go startDiscoveryServices()
+	go aptAutoCheckLoop()
+	go dhcpFallbackLoop()
+	go ipv6BootRescueLoop()
+	go sataBayLEDLoop()
+	go driveShareSyncLoop()
+	go maintenanceScheduleLoop()
+	go ensureBtrfsMountsOnBoot()
+	go startDLNAService()
+	go initRouterOnBoot()
+	go initInstalledAppsOnBoot()
+
+	mux := buildAppMux()
+	h := logMW(secHeadersMW(authMW(mux)))
+
+	tlsActive := false
+	if *flagTLS != "" {
+		cert, err := loadOrCreateCert()
+		if err != nil {
+			log.Printf("TLS desactivado: %v", err)
+		} else if ln, err := net.Listen("tcp", *flagTLS); err != nil {
+			log.Printf("TLS desactivado (listen %s): %v", *flagTLS, err)
+		} else {
+			tlsActive = true
+			tlsSrv := &http.Server{
+				Handler:           h,
+				TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, GetCertificate: getActiveCertificate, MinVersion: tls.VersionTLS12},
+				ReadHeaderTimeout: 10 * time.Second,
+				IdleTimeout:       60 * time.Second,
+				MaxHeaderBytes:    1 << 16,
+			}
+			go func() {
+				log.Printf("HTTPS en %s", *flagTLS)
+				log.Printf("HTTPS: %v", tlsSrv.ServeTLS(ln, "", ""))
+			}()
+		}
+	}
+
+	httpHandler := h
+	if tlsActive && !mock && !*flagAllowHTTP {
+		// En hardware real redirigir :80 -> HTTPS :443 para evitar tráfico en claro y fuga de jnsid a :5600
+		_, tlsPort, _ := net.SplitHostPort(*flagTLS)
+		httpHandler = secHeadersMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			host := r.Host
+			if hOnly, _, err := net.SplitHostPort(host); err == nil {
+				host = hOnly
+			}
+			host = strings.Trim(host, "[]")
+			if tlsPort != "" && tlsPort != "443" {
+				host = net.JoinHostPort(host, tlsPort)
+			} else if strings.Contains(host, ":") {
+				host = "[" + host + "]"
+			}
+			http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+		}))
+		log.Printf("HTTP en %s redirigiendo a HTTPS (%s)", *flagListen, *flagTLS)
+	} else {
+		log.Printf("JecoNAS panel %s escuchando en %s (mock=%v)", Version, *flagListen, mock)
+	}
+	srv := &http.Server{
+		Addr:              *flagListen,
+		Handler:           httpHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
+	log.Fatal(srv.ListenAndServe())
+}
+
+func buildAppMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	routes(mux)
+	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/", http.StatusFound)
+	})
+	mux.HandleFunc("GET /admin/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/", http.StatusFound)
+	})
+	sub, _ := fs.Sub(webFS, "web")
+	static := http.FileServer(http.FS(sub))
+	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		static.ServeHTTP(w, r)
+	}))
+	return mux
+}
+
+func routes(m *http.ServeMux) {
+	// sesion
+	m.HandleFunc("POST /api/login", handleLogin)
+	m.HandleFunc("POST /api/logout", handleLogout)
+	m.HandleFunc("GET /api/session", api(getSession))
+	m.HandleFunc("POST /api/auth/password", api(postAdminPassword))
+	m.HandleFunc("POST /api/session/timeout", api(postSessionTimeout))
+	m.HandleFunc("POST /api/session/ping", api(postSessionPing))
+	m.HandleFunc("GET /api/tasks/progress", api(getTaskProgress))
+	// INICIO + LCD & Botón Frontal
+	m.HandleFunc("GET /api/home", api(getHome))
+	m.HandleFunc("GET /api/topbar", api(getTopbar))
+	m.HandleFunc("GET /api/lcd", api(getLCD))
+	m.HandleFunc("POST /api/lcd", api(postLCD))
+	m.HandleFunc("GET /api/lcd/config", api(getLCDButtonConfig))
+	m.HandleFunc("POST /api/lcd/config", api(postLCDConfig))
+	m.HandleFunc("POST /api/lcd/step", api(postLCDStep))
+	m.HandleFunc("POST /api/lcd/show", api(postLCDShow))
+	m.HandleFunc("POST /api/button/config", api(postButtonConfig))
+	m.HandleFunc("POST /api/button/test", api(postButtonTest))
+	// ALMACENAMIENTO
+	m.HandleFunc("GET /api/storage", api(getStorage))
+	m.HandleFunc("GET /api/storage/smart", api(getSmartDetail))
+	m.HandleFunc("POST /api/storage/scrub", api(postScrub))
+	m.HandleFunc("POST /api/storage/balance", api(postBalance))
+	m.HandleFunc("POST /api/storage/smarttest", api(postSmartTest))
+	m.HandleFunc("POST /api/storage/mount", api(postMount))
+	m.HandleFunc("POST /api/storage/umount", api(postUmount))
+	m.HandleFunc("POST /api/storage/volume", api(postCreateVolume))
+	m.HandleFunc("POST /api/storage/volume/delete", api(postDeleteVolume))
+	m.HandleFunc("POST /api/storage/array/delete", api(postDeleteArray))
+	m.HandleFunc("POST /api/storage/array/member", api(postArrayMember))
+	m.HandleFunc("POST /api/storage/disk/wipe", api(postDiskWipe))
+	m.HandleFunc("POST /api/storage/disk/spindown", api(postDiskSpindown))
+	m.HandleFunc("GET /api/storage/snapshots", api(getSnapshots))
+	m.HandleFunc("POST /api/storage/snapshots", api(postSnapshot))
+	m.HandleFunc("POST /api/storage/snapshots/schedule", api(postSnapshotSchedule))
+	m.HandleFunc("GET /api/storage/maintenance", api(getMaintenance))
+	m.HandleFunc("POST /api/storage/maintenance", api(postMaintenance))
+	m.HandleFunc("POST /api/storage/maintenance/run", api(postMaintenanceRun))
+	m.HandleFunc("GET /api/backups", api(getBackups))
+	m.HandleFunc("POST /api/backups/save", api(postBackupSave))
+	m.HandleFunc("POST /api/backups/delete", api(postBackupDelete))
+	m.HandleFunc("POST /api/backups/run", api(postBackupRun))
+	// RED
+	m.HandleFunc("GET /api/network", api(getNetwork))
+	m.HandleFunc("POST /api/network/iface", api(postIface))
+	m.HandleFunc("POST /api/network/hostname", api(postHostname))
+	m.HandleFunc("POST /api/network/dns", api(postDNS))
+	m.HandleFunc("POST /api/network/route", api(postRoute))
+	m.HandleFunc("POST /api/network/bond", api(postBond))
+	m.HandleFunc("POST /api/network/ping", api(postNetPing))
+	m.HandleFunc("POST /api/network/iperf", api(postIperf))
+	m.HandleFunc("GET /api/network/pppoe", api(getPPPoE))
+	m.HandleFunc("POST /api/network/pppoe", api(postPPPoE))
+	m.HandleFunc("POST /api/network/bridge", api(postBridge))
+	m.HandleFunc("POST /api/network/router", api(postRouter))
+	m.HandleFunc("POST /api/network/router/forward/add", api(postRouterForwardAdd))
+	m.HandleFunc("POST /api/network/router/forward/delete", api(postRouterForwardDel))
+	m.HandleFunc("GET /api/network/router/clients", api(getRouterClients))
+	// WIREGUARD
+	m.HandleFunc("GET /api/wg", api(getWG))
+	m.HandleFunc("GET /api/wg/live", api(getWGLive))
+	m.HandleFunc("POST /api/wg/iface", api(postWGIface))
+	m.HandleFunc("POST /api/wg/peer", api(postWGPeer))
+	m.HandleFunc("POST /api/wg/action", api(postWGAction))
+	m.HandleFunc("POST /api/wg/genkey", api(postWGGenKey))
+	m.HandleFunc("POST /api/wg/pubkey", api(postWGPubKey))
+	m.HandleFunc("GET /api/wg/client", api(getWGClient))
+	// USUARIOS Y GRUPOS
+	m.HandleFunc("GET /api/users", api(getUsers))
+	m.HandleFunc("POST /api/users/add", api(postUserAdd))
+	m.HandleFunc("POST /api/users/passwd", api(postUserPasswd))
+	m.HandleFunc("POST /api/users/delete", api(postUserDelete))
+	m.HandleFunc("POST /api/users/smb", api(postUserSmb))
+	m.HandleFunc("GET /api/groups", api(getGroups))
+	m.HandleFunc("POST /api/groups/add", api(postGroupAdd))
+	m.HandleFunc("POST /api/groups/members", api(postGroupMembers))
+	m.HandleFunc("POST /api/groups/delete", api(postGroupDelete))
+	// COMPARTIDO, EXPLORADOR WEB Y APPS
+	m.HandleFunc("GET /api/shares", api(getShares))
+	m.HandleFunc("POST /api/shares/save", api(postShareSave))
+	m.HandleFunc("POST /api/shares/delete", api(postShareDelete))
+	m.HandleFunc("POST /api/shares/service", api(postShareService))
+	m.HandleFunc("POST /api/shares/ftp", api(postFTPRoot))
+	m.HandleFunc("GET /api/shares/rsync", api(getRsyncConfig))
+	m.HandleFunc("POST /api/shares/rsync", api(postRsyncConfig))
+	m.HandleFunc("GET /api/sessions/active", api(getActiveSessions))
+	m.HandleFunc("POST /api/shares/recycle/empty", api(postShareRecycleEmpty))
+	m.HandleFunc("GET /api/shares/discovery", api(getDiscovery))
+	m.HandleFunc("POST /api/shares/discovery", api(postDiscovery))
+	m.HandleFunc("GET /api/files/list", api(getFilesList))
+	m.HandleFunc("POST /api/files/mkdir", api(postFilesMkdir))
+	m.HandleFunc("POST /api/files/rename", api(postFilesRename))
+	m.HandleFunc("POST /api/files/delete", api(postFilesDelete))
+	m.HandleFunc("POST /api/files/upload", handleFilesUpload)
+	m.HandleFunc("GET /api/files/download", handleFilesDownload)
+	m.HandleFunc("GET /api/apps/packages", api(getPackages))
+	m.HandleFunc("POST /api/apps/packages/install", api(postPackageInstall))
+	m.HandleFunc("POST /api/apps/packages/upload", handlePackageUpload)
+	m.HandleFunc("POST /api/apps/packages/uninstall", api(postPackageUninstall))
+	m.HandleFunc("GET /api/apps/rustdesk", api(getRustDesk))
+	m.HandleFunc("POST /api/apps/rustdesk", api(postRustDesk))
+	m.HandleFunc("POST /api/apps/rustdesk/action", api(postRustDeskAction))
+	m.HandleFunc("GET /api/apps/airdcpp", api(getAirDCPP))
+	m.HandleFunc("POST /api/apps/airdcpp", api(postAirDCPP))
+	m.HandleFunc("POST /api/apps/airdcpp/action", api(postAirDCPPAction))
+	// JECOBACKUP DRIVE
+	m.HandleFunc("GET /api/apps/drive", api(getDriveAdmin))
+	m.HandleFunc("POST /api/apps/drive/toggle", api(postDriveToggle))
+	m.HandleFunc("POST /api/apps/drive/folder/save", api(postDriveFolderSave))
+	m.HandleFunc("POST /api/apps/drive/folder/delete", api(postDriveFolderDelete))
+	m.HandleFunc("POST /api/apps/drive/device/create", api(postDriveDeviceCreate))
+	m.HandleFunc("POST /api/apps/drive/device/revoke", api(postDriveDeviceRevoke))
+	m.HandleFunc("POST /api/apps/drive/peer/test", api(postDrivePeerTest))
+	m.HandleFunc("POST /api/apps/drive/peer/save", api(postDrivePeerSave))
+	m.HandleFunc("POST /api/apps/drive/peer/delete", api(postDrivePeerDelete))
+	m.HandleFunc("POST /api/apps/drive/peer/run", api(postDrivePeerRun))
+	m.HandleFunc("GET /api/apps/drive/versions", api(getDriveVersions))
+	m.HandleFunc("POST /api/apps/drive/versions/restore", api(postDriveVersionRestore))
+	m.HandleFunc("POST /api/apps/drive/versions/delete", api(postDriveVersionDelete))
+	m.HandleFunc("GET /api/apps/drive/client/windows", handleDriveWinClientDownload)
+	m.HandleFunc("GET /api/apps/dlna", api(getDLNA))
+	m.HandleFunc("POST /api/apps/dlna", api(postDLNA))
+	m.HandleFunc("GET /api/drive/sync/info", handleDriveSyncInfo)
+	m.HandleFunc("GET /api/drive/sync/manifest", handleDriveSyncManifest)
+	m.HandleFunc("GET /api/drive/sync/file", handleDriveSyncFileGet)
+	m.HandleFunc("PUT /api/drive/sync/file", handleDriveSyncFilePut)
+	m.HandleFunc("DELETE /api/drive/sync/file", handleDriveSyncFileDelete)
+	// AVANZADO
+	m.HandleFunc("GET /api/services", api(getServices))
+	m.HandleFunc("POST /api/services", api(postService))
+	m.HandleFunc("GET /api/logs/stream", handleLogStream)
+	m.HandleFunc("POST /api/console/exec", api(postConsoleExec))
+	m.HandleFunc("POST /api/firmware/upload", handleFWUpload)
+	m.HandleFunc("GET /api/firmware/status", api(getFWStatus))
+	m.HandleFunc("GET /api/changelog", api(getChangelog))
+	m.HandleFunc("POST /api/firmware/apply", api(postFWApply))
+	m.HandleFunc("POST /api/firmware/discard", api(postFWDiscard))
+	m.HandleFunc("GET /api/config/backup", handleConfigBackup)
+	m.HandleFunc("POST /api/config/restore", handleConfigRestore)
+	m.HandleFunc("GET /api/system/timezone", api(getTimezone))
+	m.HandleFunc("POST /api/system/timezone", api(postTimezone))
+	m.HandleFunc("POST /api/system/time/sync-browser", api(postSyncBrowserTime))
+	m.HandleFunc("GET /api/alerts", api(getAlerts))
+	m.HandleFunc("POST /api/alerts", api(postAlerts))
+	m.HandleFunc("POST /api/alerts/test", api(postAlertsTest))
+	m.HandleFunc("GET /api/updates/status", api(getUpdatesStatus))
+	m.HandleFunc("POST /api/updates/action", api(postUpdatesAction))
+	m.HandleFunc("POST /api/updates/config", api(postUpdatesConfig))
+	m.HandleFunc("POST /api/system/reset", api(postSystemReset))
+	m.HandleFunc("GET /api/system/ca.crt", handleDownloadCA)
+	m.HandleFunc("POST /api/system/cert/regen", api(postRegenCert))
+	// ENERGIA
+	m.HandleFunc("GET /api/power", api(getPower))
+	m.HandleFunc("POST /api/power/action", api(postPowerAction))
+	m.HandleFunc("POST /api/power/wol", api(postWOL))
+	m.HandleFunc("POST /api/power/wake", api(postWake))
+	m.HandleFunc("POST /api/power/fan", api(postFan))
+	m.HandleFunc("POST /api/power/led", api(postLED))
+	m.HandleFunc("GET /api/power/ups", api(getUPS))
+	m.HandleFunc("POST /api/power/ups", api(postUPS))
+	m.HandleFunc("POST /api/power/schedule", api(postPowerSchedule))
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *statusRecorder) WriteHeader(c int)           { s.code = c; s.ResponseWriter.WriteHeader(c) }
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+func (s *statusRecorder) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func validRequestHost(hostHeader string) bool {
+	if hostHeader == "" {
+		return false
+	}
+	h := hostHeader
+	if parsed, _, err := net.SplitHostPort(hostHeader); err == nil {
+		h = parsed
+	}
+	h = strings.Trim(strings.ToLower(h), "[]")
+	if h == "" || strings.ContainsAny(h, "/\\ \t\r\n") {
+		return false
+	}
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	hn := strings.ToLower(getHostname())
+	if h == "localhost" || h == hn || h == hn+".local" ||
+		strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") || strings.HasSuffix(h, ".home") ||
+		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".box") || strings.HasSuffix(h, ".arpa") {
+		return true
+	}
+	return false
+}
+
+func secHeadersMW(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !validRequestHost(r.Host) {
+			http.Error(w, "Misdirected Request (invalid Host)", http.StatusMisdirectedRequest)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		if r.TLS != nil {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func logMW(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w, code: 200}
+		t := time.Now()
+		next.ServeHTTP(rec, r)
+		p := r.URL.Path
+		sensitiveGet := p == "/api/config/backup" || p == "/api/wg/client" || p == "/api/logs/stream" || p == "/api/files/download"
+		if strings.HasPrefix(p, "/api/") && (r.Method != "GET" || sensitiveGet) {
+			log.Printf("%s %s %s %d %s", r.RemoteAddr, r.Method, p, rec.code, time.Since(t).Round(time.Millisecond))
+		}
+	})
+}

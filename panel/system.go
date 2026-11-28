@@ -1,0 +1,742 @@
+package main
+
+import (
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ---------------------------------------------------------------- CPU / RAM / RED / DISCOS
+
+type netSeries struct {
+	Rx []float64
+	Tx []float64
+}
+
+type diskSeries struct {
+	Read  []float64
+	Write []float64
+}
+
+var reMdDisk = regexp.MustCompile(`^md[0-9]+$`)
+
+var cpuStat = struct {
+	sync.Mutex
+	pct           float64
+	hist          []float64
+	ramHist       []float64
+	swapHist      []float64
+	netRxHist     []float64
+	netTxHist     []float64
+	diskReadHist  []float64
+	diskWriteHist []float64
+	netMap        map[string]*netSeries
+	diskMap       map[string]*diskSeries
+}{
+	hist:          []float64{0},
+	ramHist:       []float64{0},
+	swapHist:      []float64{0},
+	netRxHist:     []float64{0},
+	netTxHist:     []float64{0},
+	diskReadHist:  []float64{0},
+	diskWriteHist: []float64{0},
+	netMap:        map[string]*netSeries{"all": {Rx: []float64{0}, Tx: []float64{0}}},
+	diskMap:       map[string]*diskSeries{"all": {Read: []float64{0}, Write: []float64{0}}},
+}
+
+func readNetByIface() map[string][2]uint64 {
+	m := map[string][2]uint64{}
+	b, err := os.ReadFile("/proc/net/dev")
+	if err != nil {
+		return m
+	}
+	lines := strings.Split(string(b), "\n")
+	if len(lines) <= 2 {
+		return m
+	}
+	for _, line := range lines[2:] {
+		p := strings.SplitN(line, ":", 2)
+		if len(p) != 2 {
+			continue
+		}
+		ifn := strings.TrimSpace(p[0])
+		if ifn == "lo" || strings.HasPrefix(ifn, "docker") || strings.HasPrefix(ifn, "veth") {
+			continue
+		}
+		f := strings.Fields(p[1])
+		if len(f) >= 9 {
+			r, _ := strconv.ParseUint(f[0], 10, 64)
+			t, _ := strconv.ParseUint(f[8], 10, 64)
+			m[ifn] = [2]uint64{r, t}
+		}
+	}
+	var lanRx, lanTx uint64
+	if rc := loadRouterConf(); rc.Enabled && rc.LanIface != "" {
+		if lv, ok := m[rc.LanIface]; ok {
+			lanRx, lanTx = lv[0], lv[1]
+		}
+	} else if b0, ok := m["bond0"]; ok {
+		lanRx, lanTx = b0[0], b0[1]
+	} else if br0, ok := m["br0"]; ok {
+		lanRx, lanTx = br0[0], br0[1]
+	} else {
+		for ifn, v := range m {
+			if strings.HasPrefix(ifn, "wg") || strings.HasPrefix(ifn, "ppp") {
+				continue
+			}
+			lanRx += v[0]
+			lanTx += v[1]
+		}
+	}
+	m["all"] = [2]uint64{lanRx, lanTx}
+	return m
+}
+
+func readDiskByDev() map[string][2]uint64 {
+	m := map[string][2]uint64{}
+	b, err := os.ReadFile("/proc/diskstats")
+	if err != nil {
+		return m
+	}
+	var allRd, allWr uint64
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 10 {
+			continue
+		}
+		dev := f[2]
+		isPhys := reDev.MatchString(dev)
+		isMd := reMdDisk.MatchString(dev)
+		if !isPhys && !isMd {
+			continue
+		}
+		r, _ := strconv.ParseUint(f[5], 10, 64)
+		w, _ := strconv.ParseUint(f[9], 10, 64)
+		m[dev] = [2]uint64{r, w}
+		if isPhys {
+			allRd += r
+			allWr += w
+		}
+	}
+	m["all"] = [2]uint64{allRd, allWr}
+	return m
+}
+
+func appendRing(s []float64, v float64, max int) []float64 {
+	s = append(s, v)
+	if len(s) > max {
+		return s[len(s)-max:]
+	}
+	return s
+}
+
+func readCPUTimes() (idle, total uint64) {
+	b, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return
+	}
+	line := strings.SplitN(string(b), "\n", 2)[0]
+	f := strings.Fields(line)
+	if len(f) < 2 {
+		return
+	}
+	for i, v := range f[1:] {
+		n, _ := strconv.ParseUint(v, 10, 64)
+		total += n
+		if i == 3 || i == 4 { // idle + iowait
+			idle += n
+		}
+	}
+	return
+}
+
+func cpuSampler() {
+	pi, pt := readCPUTimes()
+	pNet := readNetByIface()
+	pDisk := readDiskByDev()
+	step := 0
+	for {
+		time.Sleep(2 * time.Second)
+		step++
+		i, t := readCPUTimes()
+		curNet := readNetByIface()
+		curDisk := readDiskByDev()
+
+		var pct float64
+		if t > pt && i >= pi {
+			pct = 100 * (1 - float64(i-pi)/float64(t-pt))
+			if pct < 0 {
+				pct = 0
+			} else if pct > 100 {
+				pct = 100
+			}
+		}
+		mem := memInfo()
+		var ramPct, swapPct float64
+		if mem["MemTotal"] > 0 && mem["MemTotal"] >= mem["MemAvailable"] {
+			used := mem["MemTotal"] - mem["MemAvailable"]
+			ramPct = float64(used) / float64(mem["MemTotal"]) * 100.0
+		}
+		if mem["SwapTotal"] > 0 && mem["SwapTotal"] >= mem["SwapFree"] {
+			swUsed := mem["SwapTotal"] - mem["SwapFree"]
+			swapPct = float64(swUsed) / float64(mem["SwapTotal"]) * 100.0
+		}
+
+		netKBs := map[string][2]float64{}
+		for k, v := range curNet {
+			var rxK, txK float64
+			if pv, ok := pNet[k]; ok {
+				if v[0] >= pv[0] {
+					rxK = float64(v[0]-pv[0]) / 1024.0 / 2.0
+				}
+				if v[1] >= pv[1] {
+					txK = float64(v[1]-pv[1]) / 1024.0 / 2.0
+				}
+			}
+			netKBs[k] = [2]float64{rxK, txK}
+		}
+
+		diskKBs := map[string][2]float64{}
+		for k, v := range curDisk {
+			var rdK, wrK float64
+			if pv, ok := pDisk[k]; ok {
+				if v[0] >= pv[0] {
+					rdK = float64(v[0]-pv[0]) * 512.0 / 1024.0 / 2.0
+				}
+				if v[1] >= pv[1] {
+					wrK = float64(v[1]-pv[1]) * 512.0 / 1024.0 / 2.0
+				}
+			}
+			diskKBs[k] = [2]float64{rdK, wrK}
+		}
+
+		if mock {
+			phase := float64(step % 12)
+			pct = 4 + 9*float64(time.Now().Unix()%7)/7 + pct*0.1
+			ramPct = 27.5 + float64(step%5)*0.6
+			swapPct = 0.4 + float64(step%3)*0.15
+			netKBs = map[string][2]float64{
+				"all":  {420 + phase*85, 160 + float64((step*5)%9)*45},
+				"eth0": {420 + phase*85, 160 + float64((step*5)%9)*45},
+				"eth1": {0, 0},
+				"wg0":  {35 + float64((step*4)%7)*18, 22 + float64((step*3)%6)*14},
+			}
+			diskKBs = map[string][2]float64{
+				"all":   {650 + float64((step*7)%11)*110, 240 + float64((step*3)%8)*60},
+				"md127": {610 + float64((step*7)%11)*105, 220 + float64((step*3)%8)*55},
+				"sda":   {165 + phase*26, 62 + float64((step*2)%6)*15},
+				"sdb":   {160 + phase*27, 58 + float64((step*3)%6)*14},
+				"sdc":   {168 + phase*25, 61 + float64((step*4)%6)*16},
+				"sdd":   {157 + phase*28, 59 + float64((step*5)%6)*15},
+			}
+		}
+
+		pi, pt = i, t
+		pNet = curNet
+		pDisk = curDisk
+
+		cpuStat.Lock()
+		cpuStat.pct = pct
+		cpuStat.hist = appendRing(cpuStat.hist, pct, 60)
+		cpuStat.ramHist = appendRing(cpuStat.ramHist, ramPct, 30)
+		cpuStat.swapHist = appendRing(cpuStat.swapHist, swapPct, 30)
+		for k, v := range netKBs {
+			s := cpuStat.netMap[k]
+			if s == nil {
+				s = &netSeries{}
+				cpuStat.netMap[k] = s
+			}
+			s.Rx = appendRing(s.Rx, v[0], 30)
+			s.Tx = appendRing(s.Tx, v[1], 30)
+		}
+		for k := range cpuStat.netMap {
+			if _, ok := netKBs[k]; !ok {
+				delete(cpuStat.netMap, k)
+			}
+		}
+		if allN := cpuStat.netMap["all"]; allN != nil {
+			cpuStat.netRxHist = append([]float64(nil), allN.Rx...)
+			cpuStat.netTxHist = append([]float64(nil), allN.Tx...)
+		}
+		for k, v := range diskKBs {
+			s := cpuStat.diskMap[k]
+			if s == nil {
+				s = &diskSeries{}
+				cpuStat.diskMap[k] = s
+			}
+			s.Read = appendRing(s.Read, v[0], 30)
+			s.Write = appendRing(s.Write, v[1], 30)
+		}
+		for k := range cpuStat.diskMap {
+			if _, ok := diskKBs[k]; !ok {
+				delete(cpuStat.diskMap, k)
+			}
+		}
+		if allD := cpuStat.diskMap["all"]; allD != nil {
+			cpuStat.diskReadHist = append([]float64(nil), allD.Read...)
+			cpuStat.diskWriteHist = append([]float64(nil), allD.Write...)
+		}
+		cpuStat.Unlock()
+	}
+}
+
+// ---------------------------------------------------------------- memoria / uptime
+
+func memInfo() map[string]uint64 {
+	m := map[string]uint64{}
+	b, _ := os.ReadFile("/proc/meminfo")
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) >= 2 {
+			v, _ := strconv.ParseUint(f[1], 10, 64)
+			m[strings.TrimSuffix(f[0], ":")] = v * 1024
+		}
+	}
+	if mock { // RN104: 512 MB
+		m["MemTotal"] = 512 << 20
+		m["MemAvailable"] = 371 << 20
+		m["SwapTotal"] = 511 << 20
+		m["SwapFree"] = 509 << 20
+		m["Buffers"], m["Cached"] = 18<<20, 142<<20
+	}
+	return m
+}
+
+func uptimeSec() float64 {
+	f := strings.Fields(readFileTrim("/proc/uptime"))
+	if len(f) == 0 {
+		return 0
+	}
+	v, _ := strconv.ParseFloat(f[0], 64)
+	return v
+}
+
+// ---------------------------------------------------------------- temperaturas
+
+type Temp struct {
+	Name string  `json:"name"`
+	C    float64 `json:"c"`
+	Src  string  `json:"src"`
+}
+
+func temps() []Temp {
+	if mock {
+		return mockTemps()
+	}
+	var out []Temp
+	hw, _ := filepath.Glob("/sys/class/hwmon/hwmon*")
+	for _, d := range hw {
+		name := readFileTrim(d + "/name")
+		if name == "drivetemp" {
+			if blks, _ := filepath.Glob(d + "/device/block/*"); len(blks) > 0 {
+				name = "SATA (" + filepath.Base(blks[0]) + ")"
+			}
+		}
+		ins, _ := filepath.Glob(d + "/temp*_input")
+		for _, in := range ins {
+			v, err := strconv.ParseFloat(readFileTrim(in), 64)
+			if err != nil {
+				continue
+			}
+			label := readFileTrim(strings.TrimSuffix(in, "_input") + "_label")
+			n := name
+			if label != "" {
+				n += " " + label
+			}
+			out = append(out, Temp{Name: n, C: v / 1000, Src: filepath.Base(d)})
+		}
+	}
+	tz, _ := filepath.Glob("/sys/class/thermal/thermal_zone*")
+	for _, d := range tz {
+		v, err := strconv.ParseFloat(readFileTrim(d+"/temp"), 64)
+		if err != nil {
+			continue
+		}
+		t := readFileTrim(d + "/type")
+		dup := false
+		for _, o := range out {
+			if strings.HasPrefix(o.Name, t) {
+				dup = true
+			}
+		}
+		if !dup {
+			out = append(out, Temp{Name: t, C: v / 1000, Src: filepath.Base(d)})
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- IPs
+
+type IfAddr struct {
+	Iface string   `json:"iface"`
+	MAC   string   `json:"mac"`
+	Up    bool     `json:"up"`
+	Addrs []string `json:"addrs"`
+}
+
+func ifAddrs() []IfAddr {
+	if mock {
+		return mockIfAddrs()
+	}
+	var out []IfAddr
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagLoopback != 0 || strings.HasPrefix(i.Name, "sit") || strings.HasPrefix(i.Name, "ip6tnl") || strings.HasPrefix(i.Name, "gre") || strings.HasPrefix(i.Name, "erspan") {
+			continue
+		}
+		a := IfAddr{Iface: i.Name, MAC: i.HardwareAddr.String(), Up: i.Flags&net.FlagUp != 0}
+		addrs, _ := i.Addrs()
+		for _, ad := range addrs {
+			a.Addrs = append(a.Addrs, ad.String())
+		}
+		out = append(out, a)
+	}
+	sort.Slice(out, func(x, y int) bool { return out[x].Iface < out[y].Iface })
+	return out
+}
+
+func fullVersion() string {
+	return Version + "+" + nativeAppArch()
+}
+
+func platformName() string {
+	if mock || runtime.GOARCH == "arm" {
+		return "rn104"
+	}
+	if _, err := os.Stat("/dev/lcd"); err == nil {
+		return "rn104"
+	}
+	return "pc"
+}
+
+func model() string {
+	if mock {
+		return "NETGEAR ReadyNAS 104 (simulado)"
+	}
+	if m := strings.Trim(readFileTrim("/proc/device-tree/model"), "\x00"); m != "" {
+		return m
+	}
+	vendor := strings.TrimSpace(readFileTrim("/sys/class/dmi/id/sys_vendor"))
+	prod := strings.TrimSpace(readFileTrim("/sys/class/dmi/id/product_name"))
+	if prod == "" || strings.EqualFold(prod, "System Product Name") || strings.EqualFold(prod, "To Be Filled By O.E.M.") {
+		prod = strings.TrimSpace(readFileTrim("/sys/class/dmi/id/board_name"))
+	}
+	if vendor != "" && prod != "" && !strings.EqualFold(vendor, "To Be Filled By O.E.M.") {
+		return vendor + " " + prod
+	}
+	if prod != "" {
+		return prod
+	}
+	return "PC x86-64 (" + runtime.GOARCH + ")"
+}
+
+func homeAppsSummary() []H {
+	airSt := readAirDCPPStatus()
+	smbSt := getServiceStatus("smbd", 445)
+	pppoeCfg := loadPPPoEConfig()
+	wgMu.Lock()
+	wgLoad()
+	wgTotal := len(wg.Interfaces)
+	wgActive := 0
+	for _, w := range wg.Interfaces {
+		if !w.Disabled {
+			wgActive++
+		}
+	}
+	wgMu.Unlock()
+	bkpCnt := backupJobsCount()
+
+	airLbl := "Detenido"
+	if airSt.Running {
+		airLbl = "Activo"
+	} else if !airSt.Installed {
+		airLbl = "No instalado"
+	}
+	smbLbl := "Detenido"
+	if smbSt.Running {
+		smbLbl = "Activo (:445)"
+	}
+	wgLbl := "Sin túneles"
+	if wgTotal > 0 {
+		wgLbl = strconv.Itoa(wgActive) + "/" + strconv.Itoa(wgTotal) + " activos"
+	}
+	pppLbl := "Desactivado"
+	if pppoeCfg.Enabled {
+		pppLbl = "Habilitado (" + pppoeCfg.Iface + ")"
+	}
+	bkpLbl := "Sin tareas"
+	if bkpCnt > 0 {
+		bkpLbl = strconv.Itoa(bkpCnt) + " programada(s)"
+	}
+
+	brCfg := loadBridgeConf()
+	rtCfg := loadRouterConf()
+	topoLbl := "Estándar"
+	topoOn := false
+	if rtCfg.Enabled {
+		topoLbl = "Router (" + rtCfg.WanIface + " → " + rtCfg.LanIface + ")"
+		topoOn = true
+	} else if brCfg.Enabled {
+		topoLbl = "Bridge L2 (br0)"
+		topoOn = true
+	}
+	rdSt := readRustDeskStatus()
+	rdLbl := "No instalado"
+	rdRun := rdSt.HBBSRunning && rdSt.HBBRRunning
+	if rdSt.Installed {
+		if rdRun {
+			rdLbl = "Activo (hbbs+hbbr)"
+		} else if rdSt.HBBSRunning || rdSt.HBBRRunning {
+			rdLbl = "Parcial"
+		} else {
+			rdLbl = "Detenido"
+		}
+	}
+	rdSubtab := "pkg"
+	if rdSt.Installed {
+		rdSubtab = "rustdesk"
+	}
+	airSubtab := "pkg"
+	if airSt.Installed {
+		airSubtab = "airdcpp"
+	}
+	topoSubtab := "link"
+	if rtCfg.Enabled {
+		topoSubtab = "router"
+	}
+	out := []H{
+		{"id": "rustdesk", "name": "RustDesk Server", "status": rdLbl, "running": rdRun, "tab": "apps", "subtab": rdSubtab},
+		{"id": "airdcpp", "name": "AirDC++ 2.14.0", "status": airLbl, "running": airSt.Running, "tab": "apps", "subtab": airSubtab},
+		{"id": "smb", "name": "Samba (SMB)", "status": smbLbl, "running": smbSt.Running, "tab": "compartido", "subtab": "shares"},
+		{"id": "wg", "name": "WireGuard VPN", "status": wgLbl, "running": wgActive > 0, "tab": "red", "subtab": "wg"},
+		{"id": "pppoe", "name": "Cliente PPPoE", "status": pppLbl, "running": pppoeCfg.Enabled, "tab": "red", "subtab": "pppoe"},
+	}
+	if len(physEthIfaces()) >= 2 {
+		out = append(out, H{"id": "router", "name": "Modo Router / Bridge", "status": topoLbl, "running": topoOn, "tab": "red", "subtab": topoSubtab})
+	}
+	out = append(out, H{"id": "backups", "name": "Copias Seguridad", "status": bkpLbl, "running": bkpCnt > 0, "tab": "almacenamiento", "subtab": "backups"})
+	return out
+}
+
+func getHome(r *http.Request) (any, error) {
+	host := getHostname()
+	vols := lcdMountedVolumes()
+	bays := baySummary()
+	bayLabel := map[string]string{}
+	for _, b := range bays {
+		if present, _ := b["present"].(bool); present {
+			nm, _ := b["name"].(string)
+			num, _ := b["bay"].(int)
+			if nm != "" {
+				bayLabel[nm] = "Bahía " + strconv.Itoa(num) + " (" + nm + ")"
+			}
+		}
+	}
+	mdLabel := map[string]string{}
+	for _, v := range vols {
+		if v.Mounted && v.Dev != "" && v.Mount != "" {
+			mdLabel[v.Dev] = "Volumen " + v.Mount + " (" + v.Dev + ")"
+		}
+	}
+
+	cpuStat.Lock()
+	pct, hist := cpuStat.pct, append([]float64(nil), cpuStat.hist...)
+	ramHist := append([]float64(nil), cpuStat.ramHist...)
+	swapHist := append([]float64(nil), cpuStat.swapHist...)
+	netRx := append([]float64(nil), cpuStat.netRxHist...)
+	netTx := append([]float64(nil), cpuStat.netTxHist...)
+	diskRd := append([]float64(nil), cpuStat.diskReadHist...)
+	diskWr := append([]float64(nil), cpuStat.diskWriteHist...)
+
+	netSeriesOut := make(map[string]H, len(cpuStat.netMap))
+	var netKeys []string
+	for k, s := range cpuStat.netMap {
+		netSeriesOut[k] = H{
+			"rx": append([]float64(nil), s.Rx...),
+			"tx": append([]float64(nil), s.Tx...),
+		}
+		if k != "all" {
+			netKeys = append(netKeys, k)
+		}
+	}
+	sort.Strings(netKeys)
+	netChoices := []H{{"id": "all", "label": "Total LAN"}}
+	for _, k := range netKeys {
+		lbl := k
+		switch {
+		case strings.HasPrefix(k, "wg"):
+			lbl = k + " (WireGuard)"
+		case strings.HasPrefix(k, "bond"):
+			lbl = k + " (Bonding)"
+		case strings.HasPrefix(k, "br"):
+			lbl = k + " (Bridge)"
+		case strings.HasPrefix(k, "ppp"):
+			lbl = k + " (PPPoE)"
+		}
+		netChoices = append(netChoices, H{"id": k, "label": lbl})
+	}
+
+	diskSeriesOut := make(map[string]H, len(cpuStat.diskMap))
+	var mdKeys, physKeys []string
+	for k, s := range cpuStat.diskMap {
+		diskSeriesOut[k] = H{
+			"read":  append([]float64(nil), s.Read...),
+			"write": append([]float64(nil), s.Write...),
+		}
+		if k == "all" {
+			continue
+		}
+		if reMdDisk.MatchString(k) {
+			mdKeys = append(mdKeys, k)
+		} else {
+			physKeys = append(physKeys, k)
+		}
+	}
+	sort.Strings(mdKeys)
+	sort.Strings(physKeys)
+	diskChoices := []H{{"id": "all", "label": "Total Discos SATA"}}
+	for _, k := range mdKeys {
+		lbl := mdLabel[k]
+		if lbl == "" {
+			lbl = "RAID " + k
+		}
+		diskChoices = append(diskChoices, H{"id": k, "label": lbl})
+	}
+	for _, k := range physKeys {
+		lbl := bayLabel[k]
+		if lbl == "" {
+			lbl = k
+		}
+		diskChoices = append(diskChoices, H{"id": k, "label": lbl})
+	}
+	cpuStat.Unlock()
+	load := strings.Fields(readFileTrim("/proc/loadavg"))
+	if len(load) > 3 {
+		load = load[:3]
+	}
+	kernel := readFileTrim("/proc/sys/kernel/osrelease")
+	if mock {
+		kernel = "6.18.y-jeconas (simulado)"
+	}
+	cpuModel := "Marvell Armada 370 (ARMv7 PJ4B) @ 1.2 GHz"
+	if runtime.GOARCH == "amd64" {
+		cpuModel = "x86-64"
+	}
+	if !mock {
+		for _, l := range strings.Split(readSys("/proc/cpuinfo"), "\n") {
+			if strings.HasPrefix(l, "model name") || strings.HasPrefix(l, "Hardware") {
+				if p := strings.SplitN(l, ":", 2); len(p) == 2 {
+					cpuModel = strings.TrimSpace(p[1])
+				}
+			}
+		}
+	}
+	updTot, updSec := aptCounts()
+	return H{
+		"product": "JecoNAS", "version": Version, "fullVersion": fullVersion(), "arch": runtime.GOARCH, "platform": platformName(),
+		"hostname": host, "model": model(), "kernel": kernel,
+		"cpuModel": cpuModel, "cpu": pct, "cpuHist": hist, "ramHist": ramHist, "swapHist": swapHist, "load": load,
+		"netRxHist": netRx, "netTxHist": netTx, "diskReadHist": diskRd, "diskWriteHist": diskWr,
+		"netSeries": netSeriesOut, "netChoices": netChoices, "diskSeries": diskSeriesOut, "diskChoices": diskChoices,
+		"mem": memInfo(), "uptime": uptimeSec(), "time": time.Now().Format("2006-01-02 15:04:05 MST"),
+		"temps": temps(), "bays": bays, "volumes": vols,
+		"appsSummary": homeAppsSummary(), "ifaces": ifAddrs(), "lcd": lcdState(),
+		"pendingUpdates": updTot, "securityUpdates": updSec,
+	}, nil
+}
+
+// ---------------------------------------------------------------- LCD frontal
+
+var lcd = struct {
+	sync.Mutex
+	L1, L2    string
+	When      string
+	Backlight bool
+}{Backlight: true}
+
+func lcdState() H {
+	lcd.Lock()
+	defer lcd.Unlock()
+	dev := "/dev/lcd"
+	_, err := os.Stat(dev)
+	return H{"line1": lcd.L1, "line2": lcd.L2, "when": lcd.When, "backlight": lcd.Backlight, "present": err == nil || mock, "device": dev}
+}
+
+func getLCD(r *http.Request) (any, error) { return lcdState(), nil }
+
+func lcdClean(s string) string {
+	b := make([]rune, 0, 16)
+	for _, c := range s {
+		if c >= 32 && c < 127 && len(b) < 16 {
+			b = append(b, c)
+		}
+	}
+	return string(b)
+}
+
+// Escribe en el LCD HD44780 a traves de charlcd (/dev/lcd) serializando el acceso
+// porque charlcd_open() impone apertura exclusiva (-EBUSY si dos goroutines abren a la vez).
+// ESC[L+ = retroiluminacion ON, ESC[L- = OFF, \f = borrar, \n = linea 2.
+func lcdWriteWithBacklight(l1, l2 string, backlight bool) error {
+	l1, l2 = lcdClean(l1), lcdClean(l2)
+	lcd.Lock()
+	defer lcd.Unlock()
+	lcd.L1, lcd.L2, lcd.When, lcd.Backlight = l1, l2, time.Now().Format("15:04:05"), backlight
+	if mock {
+		return nil
+	}
+	f, err := os.OpenFile("/dev/lcd", os.O_WRONLY, 0)
+	if err != nil {
+		return bad("LCD no disponible (/dev/lcd): %v", err)
+	}
+	defer f.Close()
+	bl := "\x1b[L+"
+	if !backlight {
+		bl = "\x1b[L-"
+	}
+	_, err = f.WriteString(bl + "\f" + l1 + "\n" + l2)
+	return err
+}
+
+func lcdWrite(l1, l2 string) error {
+	if mock {
+		logCmd("lcd <- " + lcdClean(l1) + " | " + lcdClean(l2))
+	}
+	return lcdWriteWithBacklight(l1, l2, true)
+}
+
+func postLCD(r *http.Request) (any, error) {
+	var req struct{ Line1, Line2 string }
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	lcdCfgMu.Lock()
+	lcdPinUntil = time.Now().Add(30 * time.Second)
+	lcdWakeUntil = time.Now().Add(30 * time.Second)
+	lcdCfgMu.Unlock()
+	err := lcdWrite(req.Line1, req.Line2)
+	return lcdState(), err
+}
+
+
+// getTopbar devuelve solo métricas ligeras para la barra superior (0 subprocesos).
+func getTopbar(r *http.Request) (any, error) {
+	cpuStat.Lock()
+	pct := cpuStat.pct
+	cpuStat.Unlock()
+	return H{
+		"hostname": getHostname(),
+		"cpu":      pct,
+		"mem":      memInfo(),
+		"uptime":   uptimeSec(),
+	}, nil
+}

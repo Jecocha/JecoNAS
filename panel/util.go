@@ -1,0 +1,861 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"runtime"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type H map[string]any
+
+// ---------------------------------------------------------------- HTTP / JSON
+
+type apiErr struct {
+	code int
+	msg  string
+}
+
+func (e apiErr) Error() string { return e.msg }
+
+func bad(format string, a ...any) error { return apiErr{400, fmt.Sprintf(format, a...)} }
+
+func api(fn func(r *http.Request) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(15 * time.Second))
+		v, err := fn(r)
+		if err != nil {
+			code := 500
+			var ae apiErr
+			if errors.As(err, &ae) {
+				code = ae.code
+			}
+			writeJSON(w, code, H{"error": err.Error()})
+			return
+		}
+		if v == nil {
+			v = H{"ok": true}
+		}
+		writeJSON(w, 200, v)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func readJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	if err := dec.Decode(v); err != nil {
+		return bad("JSON invalido: %v", err)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- comandos
+
+var cmdLog = struct {
+	sync.Mutex
+	lines []string
+}{}
+
+func logCmd(s string) {
+	cmdLog.Lock()
+	cmdLog.lines = append(cmdLog.lines, time.Now().Format("15:04:05 ")+s)
+	if len(cmdLog.lines) > 200 {
+		cmdLog.lines = cmdLog.lines[len(cmdLog.lines)-200:]
+	}
+	cmdLog.Unlock()
+}
+
+// run ejecuta un comando del sistema (o su simulacion en modo mock).
+func run(name string, args ...string) (string, error) { return runIn("", name, args...) }
+
+func runIn(stdin string, name string, args ...string) (string, error) {
+	return runCtx(30*time.Second, stdin, name, args...)
+}
+
+func runCtx(timeout time.Duration, stdin string, name string, args ...string) (string, error) {
+	if mock {
+		out, err := mockExec(stdin, name, args...)
+		return out, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err := cmd.Run()
+	if isMutating(name, args) {
+		logCmd(name + " " + strings.Join(args, " "))
+	}
+	if err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = strings.TrimSpace(out.String())
+		}
+		return out.String(), fmt.Errorf("%s: %v %s", name, err, msg)
+	}
+	return out.String(), nil
+}
+
+func isMutating(name string, args []string) bool {
+	switch name {
+	case "smartctl", "lsblk", "findmnt", "ip", "ethtool", "wg", "journalctl", "pdbedit", "mdadm", "btrfs", "blkid":
+		if len(args) > 0 && (args[0] == "set" || args[0] == "-t" || args[0] == "--create" || args[0] == "scrub" || args[0] == "link" || args[0] == "addr" || args[0] == "route" || args[0] == "-s") {
+			return true
+		}
+		return false
+	}
+	return true
+}
+
+// ---------------------------------------------------------------- ficheros
+
+func sysPath(p string) string {
+	if fsRoot == "/" {
+		return p
+	}
+	return filepath.Join(fsRoot, p)
+}
+
+func readSys(p string) string {
+	b, err := os.ReadFile(sysPath(p))
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// writeSys escribe de forma atomica (temp unico + rename) un fichero de sistema.
+func writeSys(p string, data string, mode os.FileMode) error {
+	full := sysPath(p)
+	dir := filepath.Dir(full)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".jn-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.WriteString(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	logCmd("write " + p)
+	if err := os.Rename(tmp, full); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func readFileTrim(p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func loadJSON(name string, v any) error {
+	b, err := os.ReadFile(filepath.Join(dataDir, name))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+func saveJSON(name string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(dataDir, name)
+	f, err := os.CreateTemp(dataDir, ".jn-json-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- autenticacion
+
+type authConf struct {
+	User           string `json:"user"`
+	Salt           string `json:"salt"`
+	Hash           string `json:"hash"`
+	Iter           int    `json:"iter"`
+	MustChange     bool   `json:"mustChange"`
+	IdleTimeoutMin *int   `json:"idleTimeoutMin,omitempty"`
+}
+
+type sessionRec struct {
+	created time.Time
+	exp     time.Time
+}
+
+var (
+	authMu   sync.Mutex
+	auth     authConf
+	sessions = map[string]sessionRec{}
+)
+
+const (
+	defaultIdleTimeoutMin = 5             // Cierre automático por inactividad por defecto (5 min)
+	sessionMaxAge         = 8 * time.Hour // Vida máxima absoluta de sesión (salvo si se desactiva)
+	maxSessions           = 64
+)
+
+func getIdleTimeoutMinLocked() int {
+	if auth.IdleTimeoutMin == nil {
+		return defaultIdleTimeoutMin
+	}
+	m := *auth.IdleTimeoutMin
+	if m < 0 {
+		return 0
+	}
+	if m > 1440 {
+		return 1440
+	}
+	return m
+}
+
+func sessionTTLDurationLocked() time.Duration {
+	m := getIdleTimeoutMinLocked()
+	if m <= 0 {
+		return 0
+	}
+	return time.Duration(m) * time.Minute
+}
+
+func isSessionExpiredLocked(s sessionRec, now time.Time) bool {
+	ttl := sessionTTLDurationLocked()
+	if ttl <= 0 {
+		return false
+	}
+	maxAge := sessionMaxAge
+	if ttl > maxAge {
+		maxAge = ttl
+	}
+	return (!s.exp.IsZero() && now.After(s.exp)) || now.Sub(s.created) > maxAge
+}
+
+func pbkdf2SHA256(pass, salt []byte, iter, keyLen int) []byte {
+	prf := hmac.New(sha256.New, pass)
+	var out []byte
+	for block := uint32(1); len(out) < keyLen; block++ {
+		prf.Reset()
+		prf.Write(salt)
+		prf.Write([]byte{byte(block >> 24), byte(block >> 16), byte(block >> 8), byte(block)})
+		u := prf.Sum(nil)
+		t := append([]byte(nil), u...)
+		for i := 1; i < iter; i++ {
+			prf.Reset()
+			prf.Write(u)
+			u = prf.Sum(u[:0])
+			for j := range t {
+				t[j] ^= u[j]
+			}
+		}
+		out = append(out, t...)
+	}
+	return out[:keyLen]
+}
+
+func setAdminPassword(pass string, mustChange bool) error {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	next := auth
+	if next.User == "" {
+		next.User = "admin"
+	}
+	next.Salt = hex.EncodeToString(salt)
+	next.Iter = 60000
+	next.Hash = hex.EncodeToString(pbkdf2SHA256([]byte(pass), salt, next.Iter, 32))
+	next.MustChange = mustChange
+	if err := saveJSON("auth.json", next); err != nil {
+		return err
+	}
+	auth = next
+	// Invalidar todas las sesiones existentes solo tras persistir la nueva clave
+	clear(sessions)
+	return nil
+}
+
+func authInit() {
+	if err := loadJSON("auth.json", &auth); err != nil || auth.Hash == "" {
+		auth = authConf{User: "admin"}
+		if err := setAdminPassword("password", true); err != nil {
+			log.Printf("no se pudo guardar auth.json: %v", err)
+		}
+		log.Printf("panel inicializado: cambia la contraseña por defecto en el primer acceso")
+	}
+}
+
+func checkPassword(user, pass string) bool {
+	if len(user) > 64 || len(pass) > 256 {
+		return false
+	}
+	// Copiar credenciales bajo authMu y soltar el lock ANTES de PBKDF2 para evitar DoS
+	authMu.Lock()
+	u, saltHex, hashHex, iter := auth.User, auth.Salt, auth.Hash, auth.Iter
+	authMu.Unlock()
+
+	salt, _ := hex.DecodeString(saltHex)
+	want, _ := hex.DecodeString(hashHex)
+	got := pbkdf2SHA256([]byte(pass), salt, iter, 32)
+	return subtle.ConstantTimeCompare([]byte(user), []byte(u)) == 1 && subtle.ConstantTimeCompare(got, want) == 1
+}
+
+var loginFails = struct {
+	sync.Mutex
+	m map[string][]time.Time
+}{m: map[string][]time.Time{}}
+
+func issueSessionLocked(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	for k, s := range sessions {
+		if isSessionExpiredLocked(s, now) {
+			delete(sessions, k)
+		}
+	}
+	if len(sessions) >= maxSessions {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, s := range sessions {
+			if oldestKey == "" || s.created.Before(oldestTime) {
+				oldestKey, oldestTime = k, s.created
+			}
+		}
+		if oldestKey != "" {
+			delete(sessions, oldestKey)
+		}
+	}
+	tok := make([]byte, 32)
+	rand.Read(tok)
+	id := hex.EncodeToString(tok)
+	var exp time.Time
+	if ttl := sessionTTLDurationLocked(); ttl > 0 {
+		exp = now.Add(ttl)
+	}
+	sessions[id] = sessionRec{created: now, exp: exp}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "jnsid",
+		Value:    id,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   r.TLS != nil,
+		MaxAge:   0,
+	})
+}
+
+func handleLogin(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(15 * time.Second))
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	now := time.Now()
+	// Reservar el intento ANTES de PBKDF2 para cerrar la condición de carrera TOCTOU
+	loginFails.Lock()
+	if len(loginFails.m) > 1024 {
+		for k, list := range loginFails.m {
+			var keep []time.Time
+			for _, t := range list {
+				if now.Sub(t) < 5*time.Minute {
+					keep = append(keep, t)
+				}
+			}
+			if len(keep) == 0 {
+				delete(loginFails.m, k)
+			} else {
+				loginFails.m[k] = keep
+			}
+		}
+	}
+	var recent []time.Time
+	for _, t := range loginFails.m[ip] {
+		if now.Sub(t) < 5*time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= 8 {
+		loginFails.m[ip] = recent
+		loginFails.Unlock()
+		go notifyAlert("login-bf-"+ip, "Intentos fallidos de acceso al panel", "IP bloqueada por múltiples contraseñas incorrectas: "+ip)
+		writeJSON(w, 429, H{"error": "Demasiados intentos. Espera 5 minutos."})
+		return
+	}
+	recent = append(recent, now)
+	loginFails.m[ip] = recent
+	loginFails.Unlock()
+
+	var req struct{ User, Password string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSON(w, 400, H{"error": err.Error()})
+		return
+	}
+	if !checkPassword(req.User, req.Password) {
+		time.Sleep(700 * time.Millisecond)
+		writeJSON(w, 401, H{"error": "Usuario o clave incorrectos"})
+		return
+	}
+	// Login correcto: limpiar fallos registrados para esta IP
+	loginFails.Lock()
+	delete(loginFails.m, ip)
+	loginFails.Unlock()
+
+	authMu.Lock()
+	issueSessionLocked(w, r)
+	authMu.Unlock()
+	writeJSON(w, 200, H{"ok": true})
+}
+
+func handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie("jnsid"); err == nil {
+		authMu.Lock()
+		delete(sessions, c.Value)
+		authMu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "jnsid",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   r.TLS != nil,
+		MaxAge:   -1,
+	})
+	writeJSON(w, 200, H{"ok": true})
+}
+
+func isBackgroundPollPath(p string) bool {
+	switch p {
+	case "/api/topbar", "/api/home", "/api/session", "/api/logs/stream",
+		"/api/updates/status", "/api/wg/live", "/api/sessions/active",
+		"/api/tasks/progress":
+		return true
+	}
+	return false
+}
+
+func validSession(r *http.Request) bool {
+	c, err := r.Cookie("jnsid")
+	if err != nil {
+		return false
+	}
+	now := time.Now()
+	authMu.Lock()
+	defer authMu.Unlock()
+	s, ok := sessions[c.Value]
+	if !ok || isSessionExpiredLocked(s, now) {
+		delete(sessions, c.Value)
+		return false
+	}
+	// Solo renovar inactividad ante acciones reales del usuario, nunca por polling automático
+	if ttl := sessionTTLDurationLocked(); ttl > 0 {
+		if r.Method != http.MethodGet || !isBackgroundPollPath(r.URL.Path) {
+			s.exp = now.Add(ttl)
+			sessions[c.Value] = s
+		}
+	}
+	return true
+}
+
+func authMW(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if !strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/api/drive/sync/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Bloquear peticiones cross-site (CSRF / Login-CSRF / Backup-GET)
+		if sfs := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); sfs == "cross-site" {
+			writeJSON(w, 403, H{"error": "petición cross-site rechazada"})
+			return
+		}
+		if orig := r.Header.Get("Origin"); orig != "" {
+			u, err := url.Parse(orig)
+			if err != nil || !strings.EqualFold(u.Host, r.Host) {
+				writeJSON(w, 403, H{"error": "origen no autorizado"})
+				return
+			}
+		}
+		// Comprobar cabecera CSRF X-JN en TODOS los métodos no-GET (incluido /api/login)
+		if r.Method != http.MethodGet && r.Header.Get("X-JN") != "1" {
+			writeJSON(w, 403, H{"error": "falta cabecera X-JN"})
+			return
+		}
+		if p == "/api/login" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !validSession(r) {
+			writeJSON(w, 401, H{"error": "no autenticado"})
+			return
+		}
+		// En hardware real, exigir cambio de contraseña inicial antes de operar el NAS
+		if !mock && p != "/api/session" && p != "/api/logout" && p != "/api/auth/password" && p != "/api/session/ping" && p != "/api/session/timeout" {
+			authMu.Lock()
+			must := auth.MustChange
+			authMu.Unlock()
+			if must {
+				writeJSON(w, 403, H{"error": "Debes cambiar la contraseña inicial antes de continuar", "mustChange": true})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+var mockHostname = "jeconas"
+
+func getHostname() string {
+	if mock {
+		mockMu.Lock()
+		h := mockHostname
+		mockMu.Unlock()
+		return h
+	}
+	h, _ := os.Hostname()
+	if h == "" {
+		return "jeconas"
+	}
+	return h
+}
+
+func getSession(r *http.Request) (any, error) {
+	host := getHostname()
+	authMu.Lock()
+	defer authMu.Unlock()
+	return H{
+		"user":           auth.User,
+		"mustChange":     auth.MustChange,
+		"version":        Version,
+		"fullVersion":    fullVersion(),
+		"hostname":       host,
+		"arch":           runtime.GOARCH,
+		"platform":       platformName(),
+		"mock":           mock,
+		"idleTimeoutMin": getIdleTimeoutMinLocked(),
+	}, nil
+}
+
+func postSessionTimeout(r *http.Request) (any, error) {
+	var req struct {
+		Minutes int `json:"minutes"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	if req.Minutes < 0 || req.Minutes > 1440 {
+		return nil, bad("tiempo de inactividad fuera de rango (0 = desactivado, o 1–1440 min)")
+	}
+	authMu.Lock()
+	defer authMu.Unlock()
+	next := auth
+	m := req.Minutes
+	next.IdleTimeoutMin = &m
+	if err := saveJSON("auth.json", next); err != nil {
+		return nil, err
+	}
+	auth = next
+	now := time.Now()
+	for k, s := range sessions {
+		if m == 0 {
+			s.exp = time.Time{}
+		} else {
+			s.exp = now.Add(time.Duration(m) * time.Minute)
+		}
+		sessions[k] = s
+	}
+	return H{"ok": true, "idleTimeoutMin": m}, nil
+}
+
+func postSessionPing(r *http.Request) (any, error) {
+	authMu.Lock()
+	defer authMu.Unlock()
+	return H{"ok": true, "idleTimeoutMin": getIdleTimeoutMinLocked()}, nil
+}
+
+func postAdminPassword(r *http.Request) (any, error) {
+	var req struct {
+		Old, New string
+	}
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	if strings.ContainsAny(req.New, "\r\n\x00") {
+		return nil, bad("Caracteres inválidos en la contraseña")
+	}
+	authMu.Lock()
+	uname := auth.User
+	authMu.Unlock()
+	if uname == "" {
+		uname = "admin"
+	}
+	if !checkPassword(uname, req.Old) {
+		time.Sleep(700 * time.Millisecond)
+		return nil, bad("La clave actual no es correcta")
+	}
+	if len(req.New) < 8 || len(req.New) > 256 {
+		return nil, bad("La nueva contraseña debe tener entre 8 y 256 caracteres")
+	}
+	if req.New == "password" {
+		return nil, bad("No puedes reutilizar la contraseña por defecto 'password'")
+	}
+	// Sincronizar también la contraseña Linux/SSH del usuario admin en hardware real antes de cerrar sesiones
+	if !mock {
+		if _, err := runIn(uname+":"+req.New+"\n", "chpasswd"); err != nil {
+			return nil, fmt.Errorf("no se pudo sincronizar la contraseña SSH de %s: %w", uname, err)
+		}
+		_, _ = runIn(req.New+"\n"+req.New+"\n", "smbpasswd", "-a", "-s", "--", uname)
+	}
+	authMu.Lock()
+	err := setAdminPassword(req.New, false)
+	authMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return H{"ok": true, "relogin": true}, nil
+}
+
+// ---------------------------------------------------------------- TLS autofirmado (con IP SANs locales y renovación automática)
+
+var (
+	tlsCertMu  sync.RWMutex
+	activeCert *tls.Certificate
+)
+
+func getActiveCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	tlsCertMu.RLock()
+	c := activeCert
+	tlsCertMu.RUnlock()
+	if c != nil {
+		return c, nil
+	}
+	nc, err := loadOrCreateCert()
+	if err != nil {
+		return nil, err
+	}
+	return &nc, nil
+}
+
+func loadOrCreateCA() (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	caCrt := filepath.Join(dataDir, "ca.crt")
+	caKey := filepath.Join(dataDir, "ca.key")
+	if cb, err := os.ReadFile(caCrt); err == nil {
+		if kb, err2 := os.ReadFile(caKey); err2 == nil {
+			bc, _ := pem.Decode(cb)
+			bk, _ := pem.Decode(kb)
+			if bc != nil && bk != nil {
+				cert, e1 := x509.ParseCertificate(bc.Bytes)
+				pk, e2 := x509.ParseECPrivateKey(bk.Bytes)
+				if e1 == nil && e2 == nil && cert.IsCA && time.Now().Add(30*24*time.Hour).Before(cert.NotAfter) {
+					return cert, pk, nil
+				}
+			}
+		}
+	}
+	pk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	if err != nil {
+		return nil, nil, err
+	}
+	tpl := x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: "JecoNAS Local Root CA", Organization: []string{"JecoNAS"}},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().AddDate(10, 0, 0),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLen:            0,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tpl, &tpl, &pk.PublicKey, pk)
+	if err != nil {
+		return nil, nil, err
+	}
+	kb, err := x509.MarshalECPrivateKey(pk)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := os.WriteFile(caCrt, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
+		return nil, nil, err
+	}
+	if err := os.WriteFile(caKey, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+		return nil, nil, err
+	}
+	cert, err := x509.ParseCertificate(der)
+	return cert, pk, err
+}
+
+func generateLeafCertSignedByCA(caCert *x509.Certificate, caKey *ecdsa.PrivateKey) (tls.Certificate, error) {
+	crt := filepath.Join(dataDir, "tls.crt")
+	key := filepath.Join(dataDir, "tls.key")
+	pk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	host := getHostname()
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	ips := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+	if addrs, e := net.InterfaceAddrs(); e == nil {
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
+				ips = append(ips, ipn.IP)
+			}
+		}
+	}
+	tpl := x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: host, Organization: []string{"JecoNAS"}},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(0, 0, 397),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{host, host + ".local", "localhost"},
+		IPAddresses:  ips,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tpl, caCert, &pk.PublicKey, caKey)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	kb, err := x509.MarshalECPrivateKey(pk)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := os.WriteFile(crt, leafPEM, 0o644); err != nil {
+		return tls.Certificate{}, err
+	}
+	if err := os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+		return tls.Certificate{}, err
+	}
+	c, err := tls.LoadX509KeyPair(crt, key)
+	if err == nil {
+		tlsCertMu.Lock()
+		activeCert = &c
+		tlsCertMu.Unlock()
+	}
+	return c, err
+}
+
+func loadOrCreateCert() (tls.Certificate, error) {
+	caCert, caKey, err := loadOrCreateCA()
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	crt := filepath.Join(dataDir, "tls.crt")
+	key := filepath.Join(dataDir, "tls.key")
+	if c, err := tls.LoadX509KeyPair(crt, key); err == nil && len(c.Certificate) > 0 {
+		if leaf, e := x509.ParseCertificate(c.Certificate[0]); e == nil {
+			if time.Now().Add(30*24*time.Hour).Before(leaf.NotAfter) && leaf.CheckSignatureFrom(caCert) == nil {
+				tlsCertMu.Lock()
+				activeCert = &c
+				tlsCertMu.Unlock()
+				return c, nil
+			}
+			log.Printf("certificado TLS caducado o no firmado por la CA local; regenerando...")
+		}
+	}
+	return generateLeafCertSignedByCA(caCert, caKey)
+}
+
+func handleDownloadCA(w http.ResponseWriter, r *http.Request) {
+	if _, _, err := loadOrCreateCA(); err != nil {
+		writeJSON(w, 500, H{"error": "no se pudo generar la CA local"})
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(dataDir, "ca.crt"))
+	if err != nil {
+		writeJSON(w, 404, H{"error": "certificado CA no encontrado"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-x509-ca-cert")
+	w.Header().Set("Content-Disposition", `attachment; filename="jeconas-ca.crt"`)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(b)
+}
+
+func postRegenCert(r *http.Request) (any, error) {
+	caCert, caKey, err := loadOrCreateCA()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := generateLeafCertSignedByCA(caCert, caKey); err != nil {
+		return nil, err
+	}
+	logCmd("Certificado HTTPS regenerado y firmado por la CA local con IPs actuales")
+	return H{"ok": true, "fingerprint": serverCertFingerprint()}, nil
+}
