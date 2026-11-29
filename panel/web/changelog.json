@@ -8,6 +8,22 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.11.1",
+      "type": "patch",
+      "date": "2026-11-29",
+      "title": "Modo Desarrollo v2 en Consola y Logs y optimización de Servicios, Shares y Almacenamiento en RN104",
+      "changes": [
+        "Modo Desarrollo trasladado a AVANZADO -> Consola y Logs: activación directa en 1 clic sin pedir ruta de Escritorio, registro continuo listo para descargar bajo demanda y diálogo automático para descargar el .log antes de detenerlo, reiniciar, apagar o actualizar firmware.",
+        "Optimización de velocidad en RN104 (telemetría de log real): GET /api/services unifica las 17 consultas systemd en una sola llamada (~5 s -> ~0,3 s) y GET /api/shares consulta SMB/NFS/FTP/Rsync en lote (~2,4 s -> ~0,2 s sin falsos errores en el log).",
+        "Almacenamiento y Sesiones sin lecturas duplicadas: GET /api/storage comparte una sola lectura lsblk y una sola comprobación btrfs scrub status por volumen, y GET /api/sessions/active omite smbstatus cuando Samba está detenido."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.11.0",
       "type": "minor",
       "date": "2026-11-29",

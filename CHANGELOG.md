@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.11.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Modo Desarrollo v2 en Consola y Logs y optimización de Servicios, Shares y Almacenamiento en RN104 |
 | **1.11.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Optimización CPU RN104, Cliente DDNS Nativo, Diagnóstico Internet RustDesk, Selector Visual de Carpetas, Historial de Avisos y Unificación de Marca JecoNAS |
 | **1.10.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Asistente de Configuración Inicial, Modo Desarrollo, Auto-Configurador RustDesk + QR, App JecoBackUp Drive nativa y corrección Factory Reset RN104 |
 | **1.9.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Correcciones de arranque SMB/Almacenamiento, puertos externos, gráficas con ejes e IOPS, iconos Windows y Ping en Finder |
@@ -31,6 +32,12 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.11.1 — Modo Desarrollo v2 en Consola y Logs y optimización de Servicios, Shares y Almacenamiento en RN104 (2026-11-29)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Modo Desarrollo trasladado a AVANZADO -> Consola y Logs: activación directa en 1 clic sin pedir ruta de Escritorio, registro continuo listo para descargar bajo demanda y diálogo automático para descargar el .log antes de detenerlo, reiniciar, apagar o actualizar firmware.
+- Optimización de velocidad en RN104 (telemetría de log real): GET /api/services unifica las 17 consultas systemd en una sola llamada (~5 s -> ~0,3 s) y GET /api/shares consulta SMB/NFS/FTP/Rsync en lote (~2,4 s -> ~0,2 s sin falsos errores en el log).
+- Almacenamiento y Sesiones sin lecturas duplicadas: GET /api/storage comparte una sola lectura lsblk y una sola comprobación btrfs scrub status por volumen, y GET /api/sessions/active omite smbstatus cuando Samba está detenido.
 
 ## v1.11.0 — Optimización CPU RN104, Cliente DDNS Nativo, Diagnóstico Internet RustDesk, Selector Visual de Carpetas, Historial de Avisos y Unificación de Marca JecoNAS (2026-11-29)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.11.0 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.11.0">
-  <link rel="stylesheet" href="style.css?v=1.11.0">
+  <title>JecoNAS OS 1.11.1 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.11.1">
+  <link rel="stylesheet" href="style.css?v=1.11.1">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.11.0</span>
+      <span class="badge" id="top-version">1.11.1</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -1895,23 +1895,6 @@
             </div>
           </div>
 
-          <div class="wb-card">
-            <div class="wb-card-header">
-              <span>MODO DESARROLLO (LOG EN ESCRITORIO)</span>
-              <span class="status-tag" id="devmode-status-tag">INACTIVO</span>
-            </div>
-            <div class="wb-card-body">
-              <p style="color:var(--text-dim); margin-bottom:10px;">Registra en vivo tus clics, errores JS/consola, peticiones API y comandos/errores del NAS (ocultando contraseñas y tokens). En Edge/Chrome sobre HTTPS escribe directamente en un archivo <code>.log</code> de tu Escritorio y permite descargarlo en cualquier momento.</p>
-              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-                <button type="button" class="wb-btn primary" id="btn-devmode-toggle" onclick="toggleDevMode()">🛠 Activar Modo Desarrollo</button>
-                <button type="button" class="wb-btn" id="btn-devmode-pick" onclick="devPickDesktopFile(true)">📂 Elegir archivo en Escritorio...</button>
-                <button type="button" class="wb-btn" id="btn-devmode-download" onclick="downloadDevLog()">⬇ Descargar log (.log)</button>
-                <button type="button" class="wb-btn" id="btn-devmode-clear" onclick="clearDevLog()">🗑 Limpiar</button>
-              </div>
-              <div id="devmode-file-status" style="font-size:11px; color:var(--text-dim); margin-bottom:6px; font-family:var(--font-mono);">Modo desarrollo desactivado.</div>
-              <pre id="devmode-preview" class="devlog-pre">Modo desarrollo desactivado.</pre>
-            </div>
-          </div>
         </div>
       </div> <!-- /adv-panel-sys -->
 
@@ -2086,6 +2069,22 @@
               <input type="text" id="term-input" class="form-control" placeholder="Escribe un comando Linux (ej: df -h, free -m, cat /proc/mdstat)..." autocomplete="off" onkeydown="handleTermKey(event)">
               <button type="submit" class="wb-btn primary">Ejecutar</button>
             </form>
+          </div>
+        </div>
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">
+            <span>MODO DESARROLLO (REGISTRO DE DIAGNÓSTICO)</span>
+            <span class="status-tag" id="devmode-status-tag">INACTIVO</span>
+          </div>
+          <div class="wb-card-body">
+            <p style="color:var(--text-dim); margin-bottom:10px;">Registra en vivo tus clics, errores JS/consola, peticiones API y comandos/errores del NAS (ocultando contraseñas y tokens) sin pedir carpeta al activar. Descarga el archivo <code>.log</code> cuando quieras; al detenerlo, reiniciar o apagar te preguntará si deseas descargarlo primero.</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+              <button type="button" class="wb-btn primary" id="btn-devmode-toggle" onclick="toggleDevMode()">🛠 Activar Modo Desarrollo</button>
+              <button type="button" class="wb-btn" id="btn-devmode-download" onclick="downloadDevLog()">⬇ Descargar log (.log)</button>
+              <button type="button" class="wb-btn" id="btn-devmode-clear" onclick="clearDevLog()">🗑 Limpiar</button>
+            </div>
+            <div id="devmode-file-status" style="font-size:11px; color:var(--text-dim); margin-bottom:6px; font-family:var(--font-mono);">Modo desarrollo desactivado.</div>
+            <pre id="devmode-preview" class="devlog-pre">Modo desarrollo desactivado.</pre>
           </div>
         </div>
       </div> <!-- /adv-panel-console -->
@@ -3267,12 +3266,8 @@
         <button type="button" class="modal-close" onclick="closeModal('modal-devlog')">&times;</button>
       </div>
       <div class="modal-body">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-          <div id="devmodal-file-status" style="font-size:11px; color:var(--text-dim); font-family:var(--font-mono);">Sin archivo de Escritorio enlazado</div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="wb-btn" id="btn-devmodal-resume" onclick="devResumeDesktopFile()" style="display:none; border-color:var(--warn); color:var(--warn);">▶ Reanudar escritura en Escritorio</button>
-            <button type="button" class="wb-btn" id="btn-devmodal-pick" onclick="devPickDesktopFile(true)">📂 Cambiar archivo Escritorio</button>
-          </div>
+        <div style="margin-bottom:8px;">
+          <div id="devmodal-file-status" style="font-size:11px; color:var(--text-dim); font-family:var(--font-mono);">Modo desarrollo desactivado.</div>
         </div>
         <div style="display:flex; gap:6px; margin-bottom:8px;">
           <input type="text" id="devmodal-note-input" class="form-control" placeholder="Escribe una nota o paso que estás probando para marcarlo en el log..." onkeydown="if(event.key==='Enter'){event.preventDefault();devAddManualNote();}">
@@ -3293,6 +3288,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.11.0"></script>
+  <script src="app.js?v=1.11.1"></script>
 </body>
 </html>

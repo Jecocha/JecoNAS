@@ -92,3 +92,18 @@ func TestSmartCacheStaleWhileRevalidate(t *testing.T) {
 		t.Fatalf("esperaba 1 probe asíncrono, got %d", probes)
 	}
 }
+
+func TestParseServicesShowOutput(t *testing.T) {
+	sample := "Id=smbd.service\nLoadState=loaded\nActiveState=active\nSubState=running\nDescription=Samba SMB Daemon\nUnitFileState=enabled\n\n" +
+		"Id=nfs-server.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nDescription=NFS server\nUnitFileState=disabled\n"
+
+	got := parseServicesShowOutput(sample)
+	smb, ok := got["smbd"]
+	if !ok || smb.ActiveState != "active" || !smb.Enabled || smb.Description != "Samba SMB Daemon" {
+		t.Fatalf("smbd parseado inesperado: %+v", smb)
+	}
+	nfs, ok := got["nfs-server.service"]
+	if !ok || nfs.ActiveState != "inactive" || nfs.Enabled {
+		t.Fatalf("nfs parseado inesperado: %+v", nfs)
+	}
+}

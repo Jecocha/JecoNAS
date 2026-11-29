@@ -52,35 +52,66 @@ var keyServices = []string{
 	"transmission-daemon",
 }
 
+func parseServicesShowOutput(out string) map[string]SystemdUnit {
+	res := map[string]SystemdUnit{}
+	norm := strings.ReplaceAll(out, "\r\n", "\n")
+	for _, block := range strings.Split(norm, "\n\n") {
+		block = strings.TrimSpace(block)
+		if block == "" {
+			continue
+		}
+		var u SystemdUnit
+		id := ""
+		for _, line := range strings.Split(block, "\n") {
+			parts := strings.SplitN(strings.TrimSpace(line), "=", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			switch parts[0] {
+			case "Id":
+				id = strings.TrimSpace(parts[1])
+			case "LoadState":
+				u.LoadState = strings.TrimSpace(parts[1])
+			case "ActiveState":
+				u.ActiveState = strings.TrimSpace(parts[1])
+			case "SubState":
+				u.SubState = strings.TrimSpace(parts[1])
+			case "Description":
+				u.Description = strings.TrimSpace(parts[1])
+			case "UnitFileState":
+				u.Enabled = strings.TrimSpace(parts[1]) == "enabled"
+			}
+		}
+		if id != "" {
+			res[id] = u
+			res[strings.TrimSuffix(id, ".service")] = u
+		}
+	}
+	return res
+}
+
 func getServices(r *http.Request) (any, error) {
 	if mock {
 		return H{"services": mockServices()}, nil
 	}
-	var units []SystemdUnit
+	unitArgs := make([]string, 0, 3+len(keyServices))
+	unitArgs = append(unitArgs, "show", "--no-pager", "--property=Id,LoadState,ActiveState,SubState,Description,UnitFileState")
 	for _, svc := range keyServices {
 		unitName := svc
 		if !strings.Contains(svc, ".") {
 			unitName += ".service"
 		}
-		out, _ := run("systemctl", "show", unitName, "--property=LoadState,ActiveState,SubState,Description,UnitFileState")
-		u := SystemdUnit{Name: svc}
-		for _, line := range strings.Split(out, "\n") {
-			parts := strings.SplitN(strings.TrimSpace(line), "=", 2)
-			if len(parts) == 2 {
-				switch parts[0] {
-				case "LoadState":
-					u.LoadState = parts[1]
-				case "ActiveState":
-					u.ActiveState = parts[1]
-				case "SubState":
-					u.SubState = parts[1]
-				case "Description":
-					u.Description = parts[1]
-				case "UnitFileState":
-					u.Enabled = parts[1] == "enabled"
-				}
-			}
+		unitArgs = append(unitArgs, unitName)
+	}
+	out, _ := run("systemctl", unitArgs...)
+	parsed := parseServicesShowOutput(out)
+	units := make([]SystemdUnit, 0, len(keyServices))
+	for _, svc := range keyServices {
+		u, ok := parsed[svc]
+		if !ok {
+			u = parsed[svc+".service"]
 		}
+		u.Name = svc
 		units = append(units, u)
 	}
 	return H{"services": units}, nil

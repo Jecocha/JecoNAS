@@ -232,7 +232,9 @@ func getActiveSessions(r *http.Request) (any, error) {
 		return H{"sessions": list}, nil
 	}
 
-	// 1. Sesiones SMB activas (smbstatus -b)
+	// 1. Sesiones SMB activas (smbstatus -b, solo si smbd está activo)
+	smbActive := batchSystemdUnits([]string{"smbd.service"})["smbd.service"].ActiveState == "active"
+	if smbActive {
 	if out, err := run("smbstatus", "-b"); err == nil {
 		inTable := false
 		for _, line := range strings.Split(out, "\n") {
@@ -259,6 +261,7 @@ func getActiveSessions(r *http.Request) (any, error) {
 				})
 			}
 		}
+	}
 	}
 
 	// 2. Sesiones SSH activas (who)

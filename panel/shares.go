@@ -88,11 +88,21 @@ func getShares(r *http.Request) (any, error) {
 	defer sharesMu.Unlock()
 	loadShares()
 
+	uMap := batchSystemdUnits([]string{"smbd.service", "nfs-server.service", "vsftpd.service", "rsync.service"})
+	svcInfo := func(name string, port int) ShareServiceStatus {
+		u := uMap[name+".service"]
+		return ShareServiceStatus{
+			Name:    name,
+			Port:    port,
+			Running: u.ActiveState == "active",
+			Enabled: u.UnitFileState == "enabled",
+		}
+	}
 	services := []ShareServiceStatus{
-		getServiceStatus("smbd", 445),
-		getServiceStatus("nfs-server", 2049),
-		getServiceStatus("vsftpd", 21),
-		getServiceStatus("rsync", 873),
+		svcInfo("smbd", 445),
+		svcInfo("nfs-server", 2049),
+		svcInfo("vsftpd", 21),
+		svcInfo("rsync", 873),
 	}
 
 	return H{

@@ -10,8 +10,8 @@
 
 | Plataforma | Versión | Base Linux | Artefacto | Características clave |
 |---|---|---|---|---|
-| **NETGEAR ReadyNAS 104** (`armhf`) | `1.11.0+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780, LEDs SATA, asistente web en `initrd` para discos nuevos y botón de copia USB. |
-| **PC / Servidor `x86-64`** (`amd64`) | `1.11.0+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
+| **NETGEAR ReadyNAS 104** (`armhf`) | `1.11.1+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780, LEDs SATA, asistente web en `initrd` para discos nuevos y botón de copia USB. |
+| **PC / Servidor `x86-64`** (`amd64`) | `1.11.1+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
 
 ---
 
@@ -40,7 +40,7 @@
 
 ### Seguridad, Hardware y Administración
 - **HTTPS con CA local (`jeconas-ca.crt`):** elimina avisos de certificado autofirmado en navegadores al instalar la raíz local.
-- **Asistente Inicial, Sesión Segura y Modo Desarrollo:** asistente guiado de 5 pasos en el primer arranque (RN104 + x86-64), Factory Reset nativo en `initrd`, hashing PBKDF2-SHA256, protección CSRF (`X-JN` + `Sec-Fetch-Site`), cierre por inactividad configurable (**5 min**) y **Modo Desarrollo** con escritura de `.log` en vivo en el Escritorio + redacción automática de secretos.
+- **Asistente Inicial, Sesión Segura y Modo Desarrollo:** asistente guiado de 5 pasos en el primer arranque (RN104 + x86-64), Factory Reset nativo en `initrd`, hashing PBKDF2-SHA256, protección CSRF (`X-JN` + `Sec-Fetch-Site`), cierre por inactividad configurable (**5 min**) y **Modo Desarrollo** (`AVANZADO → Consola y Logs`) con activación directa en 1 clic, descarga de `.log` bajo demanda, aviso antes de detener/reiniciar/apagar y redacción automática de secretos.
 - **Centro de Tareas, Historial de Avisos (`🔔 Avisos`) y Selector Visual (`📂 Examinar`):** barra de progreso por etapas, historial persistente de notificaciones con agrupación automática de toasts repetidos (`×N`), explorador de carpetas del NAS en formularios y changelog SemVer integrado.
 - **Monitorización, Procesos, Alertas y Hardware:** gráficas en vivo con ejes X/Y, auto-escala `KB/s → MB/s → GB/s` e **IOPS** de lectura/escritura, subpestaña **Procesos (CPU/RAM)** en vivo desde `/proc`, estado compacto de bahías SATA + **puertos externos** (`eSATA`, `USB 2.0`, `USB 3.0`), alertas (Email, Telegram, Discord, `ntfy`), SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal RN104.
 
@@ -78,7 +78,7 @@ cd panel && go vet ./... && go test -race -v -count=1 ./...
 ### Compilar firmware ReadyNAS RN104 (`armhf`)
 ```bash
 cd panel && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-  go build -trimpath -ldflags "-s -w -X main.Version=1.11.0" -o jeconas-panel-arm .
+  go build -trimpath -ldflags "-s -w -X main.Version=1.11.1" -o jeconas-panel-arm .
 cd .. && bash scripts/03-rootfs-assemble.sh && bash scripts/04-package-img.sh
 ```
 

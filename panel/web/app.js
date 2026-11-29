@@ -11,7 +11,7 @@ let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
-let currentVersion = '1.11.0';
+let currentVersion = '1.11.1';
 let currentHostname = 'jeconas';
 function updatePageTitle(ver, host) {
   if (ver) currentVersion = ver;
@@ -4444,6 +4444,7 @@ async function applyFirmware() {
   const msg = isPC ? '¿Instalar este paquete de actualización JecoNAS y reiniciar el panel web ahora (~5 s)?' : '¿Instalar este firmware y reiniciar el ReadyNAS RN104 ahora?';
   const ok = await uiConfirm(title, msg, true);
   if (!ok) return;
+  await maybeDownloadDevLogBeforeAction(isPC ? 'reiniciar el panel por actualización' : 'flashear y reiniciar el NAS');
   try {
     const res = await req('/api/firmware/apply', { method: 'POST', body: '{}' });
     toast(res.msg, 'ok');
@@ -4998,6 +4999,7 @@ async function confirmPower(act) {
   const msg = act === 'reboot' ? `¿Deseas reiniciar ${devName} ahora?` : `¿Deseas apagar completamente ${devName}?`;
   const ok = await uiConfirm(act === 'reboot' ? 'Reiniciar NAS' : 'Apagar NAS', msg, true);
   if (!ok) return;
+  await maybeDownloadDevLogBeforeAction(act === 'reboot' ? 'reiniciar el NAS' : 'apagar el NAS');
   try {
     const r = await req('/api/power/action', { method: 'POST', body: JSON.stringify({ action: act }) });
     toast(r.msg || 'Orden enviada', 'ok');
@@ -6895,10 +6897,8 @@ function refreshDevModeUI() {
   const pill = document.getElementById('btn-devmode');
   if (pill) {
     pill.style.display = devModeActive ? 'inline-block' : 'none';
-    pill.classList.toggle('needs-resume', !!(devModeActive && devFileNeedsResume));
-    pill.title = devFileNeedsResume
-      ? 'Modo Desarrollo activo — pulsa para reanudar escritura directa en el Escritorio'
-      : 'Modo Desarrollo activo — ver o guardar log';
+    pill.classList.remove('needs-resume');
+    pill.title = 'Modo Desarrollo activo — ver o descargar log';
   }
   const tag = document.getElementById('devmode-status-tag');
   if (tag) {
@@ -6916,43 +6916,23 @@ function refreshDevModeUI() {
     disBtn.className = 'wb-btn ' + (devModeActive ? 'danger' : 'primary');
   }
 
-  let fileTxt = 'Modo desarrollo desactivado.';
-  if (devModeActive) {
-    if (devFileHandle && !devFileNeedsResume) {
-      fileTxt = `✍ Escribiendo en vivo en Escritorio: ${devFileName}`;
-    } else if (devFileHandle && devFileNeedsResume) {
-      fileTxt = `⏸ Archivo "${devFileName}" pendiente de reanudar permiso tras recarga (usa ▶ Reanudar o Descargar).`;
-    } else if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
-      fileTxt = 'ℹ Grabando en memoria y en el NAS. Pulsa "Elegir archivo en Escritorio" para escritura en vivo o "Descargar log (.log)".';
-    } else {
-      fileTxt = 'ℹ Grabando en memoria y en el NAS (navegador/HTTP sin guardado directo). Usa "Descargar log (.log)" para guardarlo en tu PC.';
-    }
-  }
+  const fileTxt = devModeActive
+    ? '● Grabando en memoria del NAS. Pulsa "Descargar log (.log)" cuando quieras.'
+    : 'Modo desarrollo desactivado.';
   const st1 = document.getElementById('devmode-file-status');
   if (st1) st1.innerText = fileTxt;
   const st2 = document.getElementById('devmodal-file-status');
   if (st2) st2.innerText = fileTxt;
-  const resBtn = document.getElementById('btn-devmodal-resume');
-  if (resBtn) resBtn.style.display = (devModeActive && devFileNeedsResume) ? 'inline-flex' : 'none';
 
   devRenderPreviews();
 }
 
 async function initDevModeFromSession(active) {
   devModeActive = !!active;
+  devFileHandle = null;
+  devFileNeedsResume = false;
   devInstallGlobalHooks();
   if (devModeActive) {
-    const savedHandle = await devIdbLoadHandle();
-    if (savedHandle) {
-      devFileHandle = savedHandle;
-      devFileName = savedHandle.name || 'jeconas-dev.log';
-      try {
-        const perm = await savedHandle.queryPermission({ mode: 'readwrite' });
-        devFileNeedsResume = (perm !== 'granted');
-      } catch (_) {
-        devFileNeedsResume = true;
-      }
-    }
     devStartTimer();
     await devSyncTick(true);
   } else {
@@ -6961,12 +6941,21 @@ async function initDevModeFromSession(active) {
   refreshDevModeUI();
 }
 
+async function maybeDownloadDevLogBeforeAction(actionLabel) {
+  if (!devModeActive) return;
+  const dl = await uiConfirm(
+    'Descargar log de desarrollo',
+    `El Modo Desarrollo está activo. ¿Deseas descargar el archivo .log antes de ${actionLabel}?`,
+    false
+  );
+  if (dl) {
+    await downloadDevLog();
+    await new Promise(r => setTimeout(r, 350));
+  }
+}
+
 async function toggleDevMode() {
   if (!devModeActive) {
-    // Pedir archivo de Escritorio ANTES del await fetch para conservar el gesto de usuario
-    if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
-      await devPickDesktopFile(false);
-    }
     try {
       const res = await req('/api/devlog/toggle', { method: 'POST', body: JSON.stringify({ enabled: true }) });
       devModeActive = !!res.enabled;
@@ -6975,20 +6964,15 @@ async function toggleDevMode() {
       devStartTimer();
       await devSyncTick(true);
       refreshDevModeUI();
-      toast(devFileHandle ? `Modo Desarrollo activado (log en vivo: ${devFileName})` : 'Modo Desarrollo activado', 'ok');
+      toast('Modo Desarrollo activado', 'ok');
     } catch (err) {
       toast('Error activando Modo Desarrollo: ' + err.message, 'err');
     }
   } else {
+    await maybeDownloadDevLogBeforeAction('desactivar el Modo Desarrollo');
     try {
       await devFlushClient();
       const res = await req('/api/devlog/toggle', { method: 'POST', body: JSON.stringify({ enabled: false }) });
-      if (devFileHandle && !devFileNeedsResume) {
-        const tail = devPendingFile.splice(0, devPendingFile.length);
-        const endLine = `${devTimestamp()} [SRV/SYSTEM] [INFO] === MODO DESARROLLO DESACTIVADO ===`;
-        devPushLine(endLine, false);
-        await devAppendToFile((tail.length ? tail.join('\n') + '\n' : '') + endLine + '\n');
-      }
       devModeActive = !!res.enabled;
       devStopTimer();
       refreshDevModeUI();

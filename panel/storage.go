@@ -415,6 +415,13 @@ func volumes() []Volume {
 	if mock {
 		return mockVolumesList()
 	}
+	return volumesFrom(lsblk())
+}
+
+func volumesFrom(allDevs []lsblkDev) []Volume {
+	if mock {
+		return mockVolumesList()
+	}
 	var vs []Volume
 	idxByUUID := map[string]int{}
 	populateMounted := func(v *Volume) {
@@ -456,7 +463,7 @@ func volumes() []Volume {
 			walk(d.Children)
 		}
 	}
-	walk(lsblk())
+	walk(allDevs)
 	return vs
 }
 
@@ -481,8 +488,12 @@ func nextFreePartNum(d lsblkDev) int {
 }
 
 func unallocatedSystemDisks() []H {
+	return unallocatedSystemDisksFrom(lsblk())
+}
+
+func unallocatedSystemDisksFrom(allDevs []lsblkDev) []H {
 	var out []H
-	for _, d := range lsblk() {
+	for _, d := range allDevs {
 		if d.Type != "disk" || !isBlockDiskName(d.Name) || d.Tran == "usb" || !deviceHasSystemMount(d) {
 			continue
 		}
@@ -570,6 +581,10 @@ func prepareDataPartition(diskName string) (string, error) {
 }
 
 func freeDevices() []H {
+	return freeDevicesFrom(lsblk())
+}
+
+func freeDevicesFrom(allDevs []lsblkDev) []H {
 	var out []H
 	md := parseMdstat()
 	inMd := map[string]bool{}
@@ -591,8 +606,8 @@ func freeDevices() []H {
 			walk(d.Children)
 		}
 	}
-	walk(lsblk())
-	out = append(out, unallocatedSystemDisks()...)
+	walk(allDevs)
+	out = append(out, unallocatedSystemDisksFrom(allDevs)...)
 	return out
 }
 
@@ -759,7 +774,20 @@ func getStorage(r *http.Request) (any, error) {
 		arrs[i].Detail = mdDetail(arrs[i].Name)
 		arrs[i].System = isSystemArray(arrs[i].Name)
 	}
-	return H{"disks": disks(), "arrays": arrs, "volumes": volumes(), "free": freeDevices(), "snapshots": listAllSnapshots(), "snapSchedule": loadSnapSchedule()}, nil
+	if mock {
+		vols := volumesFrom(nil)
+		return H{"disks": disks(), "arrays": arrs, "volumes": vols, "free": freeDevices(), "snapshots": listAllSnapshotsFor(vols), "snapSchedule": loadSnapSchedule()}, nil
+	}
+	allDevs := lsblk()
+	vols := volumesFrom(allDevs)
+	return H{
+		"disks":        disksFrom(allDevs),
+		"arrays":       arrs,
+		"volumes":      vols,
+		"free":         freeDevicesFrom(allDevs),
+		"snapshots":    listAllSnapshotsFor(vols),
+		"snapSchedule": loadSnapSchedule(),
+	}, nil
 }
 
 var (
@@ -1563,8 +1591,15 @@ func listAllSnapshots() []Snapshot {
 	if mock {
 		return mockSnapshotsList()
 	}
+	return listAllSnapshotsFor(volumes())
+}
+
+func listAllSnapshotsFor(vols []Volume) []Snapshot {
+	if mock {
+		return mockSnapshotsList()
+	}
 	var out []Snapshot
-	for _, v := range volumes() {
+	for _, v := range vols {
 		if !v.Mounted || v.Mount == "/" {
 			continue
 		}
