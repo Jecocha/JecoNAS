@@ -142,6 +142,9 @@ function toast(msg, type = 'info') {
   el.innerText = msg;
   c.appendChild(el);
   setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 200); }, 3600);
+  if (typeof devModeActive !== 'undefined' && devModeActive) {
+    devRecord(type === 'err' ? 'ERROR' : (type === 'warn' ? 'WARN' : 'INFO'), 'TOAST', String(msg), '', type === 'err');
+  }
 }
 
 function uiConfirm(title, message, danger = false) {
@@ -202,6 +205,8 @@ function clearSessionState() {
   updateTasksBadge();
   isAuthenticated = false;
   mustChangePassword = false;
+  if (typeof devStopTimer === 'function') devStopTimer();
+  if (typeof stopProcPolling === 'function') stopProcPolling();
   if (aptPollTimer) {
     clearInterval(aptPollTimer);
     aptPollTimer = null;
@@ -237,6 +242,9 @@ async function req(url, options = {}) {
   options.headers = options.headers || {};
   const method = (options.method || 'GET').toUpperCase();
   const trackId = (method !== 'GET') ? taskStart(method, url) : null;
+  const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  const skipDev = typeof devIsNoisyUrl === 'function' ? devIsNoisyUrl(url) : false;
+  let devLoggedErr = false;
   if (method !== 'GET') {
     options.headers['X-JN'] = '1';
     if (!options.headers['Content-Type'] && !(options.body instanceof FormData)) {
@@ -245,20 +253,37 @@ async function req(url, options = {}) {
   }
   try {
     const r = await fetch(url, options);
+    const ms = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0);
     if (r.status === 401) {
       if (trackId) taskEnd(trackId, 'err', 'Sesión expirada / No autenticado');
+      if (typeof devModeActive !== 'undefined' && devModeActive && !skipDev) {
+        devLoggedErr = true;
+        devRecord('WARN', 'HTTP', `${method} ${url} -> 401 (${ms} ms)`, 'Sesión expirada / No autenticado', true);
+      }
       clearSessionState();
       showModal('modal-login');
       throw new Error('No autenticado');
     }
     const data = await r.json();
     if (r.status === 403 && data && data.mustChange) {
-      openAdminPassModal(true);
+      const wm = document.getElementById('modal-setup-wizard');
+      if (!wm || !wm.classList.contains('open')) openSetupWizard(true);
     }
     if (!r.ok) {
       const msg = (data && data.error) ? data.error : 'Error en la petición';
       if (trackId) taskEnd(trackId, 'err', msg);
+      if (typeof devModeActive !== 'undefined' && devModeActive && !skipDev) {
+        devLoggedErr = true;
+        devRecord(r.status >= 500 ? 'ERROR' : 'WARN', 'HTTP', `${method} ${url} -> ${r.status} (${ms} ms)`, msg, true);
+      }
       throw new Error(msg);
+    }
+    if (typeof devModeActive !== 'undefined' && devModeActive && !skipDev) {
+      let detail = '';
+      if (method !== 'GET' && typeof options.body === 'string' && options.body) {
+        detail = 'body=' + devRedactJsonBody(options.body);
+      }
+      devRecord('INFO', 'HTTP', `${method} ${url} -> ${r.status} (${ms} ms)`, detail);
     }
     if (trackId) {
       const okDetail = (data && typeof data === 'object' && (data.message || data.mount || data.status))
@@ -268,6 +293,10 @@ async function req(url, options = {}) {
     }
     return data;
   } catch (err) {
+    const ms = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0);
+    if (typeof devModeActive !== 'undefined' && devModeActive && !devLoggedErr && !skipDev) {
+      devRecord('ERROR', 'HTTP', `${method} ${url} -> ERR (${ms} ms)`, err && err.message ? err.message : 'Error de red', true);
+    }
     if (trackId) taskEnd(trackId, 'err', err && err.message ? err.message : 'Error de red');
     throw err;
   }
@@ -311,6 +340,10 @@ function initNav() {
 
 function switchTab(tab) {
   currentTab = tab;
+  if (tab !== 'inicio' && typeof stopProcPolling === 'function') stopProcPolling();
+  if (typeof devModeActive !== 'undefined' && devModeActive) {
+    devRecord('INFO', 'NAV', 'Pestaña -> ' + tab, '');
+  }
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + tab));
   loadTabData(tab);
@@ -318,9 +351,13 @@ function switchTab(tab) {
 
 function loadTabData(tab) {
   switch (tab) {
-    case 'inicio': loadHome(); break;
+    case 'inicio':
+      if (activeHomeSubtab === 'procs') { loadProcesses(); startProcPolling(); }
+      else loadHome();
+      break;
     case 'almacenamiento':
       if (activeStorSubtab === 'backups') loadBackups();
+      else if (activeStorSubtab === 'files') loadFiles(currentFilesDir);
       else loadStorage();
       break;
     case 'red':
@@ -332,14 +369,14 @@ function loadTabData(tab) {
       else loadUsers();
       break;
     case 'compartido':
-      if (activeShrSubtab === 'files') loadFiles(currentFilesDir);
+      if (activeShrSubtab === 'sessions') loadActiveSessions();
       else loadShares();
       break;
     case 'apps': loadApps(); break;
     case 'avanzado':
       if (activeAdvSubtab === 'updates') { loadUpdates(); loadFWStatus(); loadChangelog(); }
       else if (activeAdvSubtab === 'console') initLogs();
-      else if (activeAdvSubtab === 'sys') { loadTimezone(); loadAlerts(); syncSessionTimeoutUI(); }
+      else if (activeAdvSubtab === 'sys') { loadTimezone(); loadAlerts(); syncSessionTimeoutUI(); if (typeof refreshDevModeUI === 'function') refreshDevModeUI(); }
       else loadServices();
       break;
     case 'energia': loadPower(); break;
@@ -356,7 +393,7 @@ function switchAdvSubtab(sub) {
   });
   if (sub === 'updates') { loadUpdates(); loadFWStatus(); loadChangelog(); }
   else if (sub === 'console') initLogs();
-  else if (sub === 'sys') { loadTimezone(); loadAlerts(); syncSessionTimeoutUI(); }
+  else if (sub === 'sys') { loadTimezone(); loadAlerts(); syncSessionTimeoutUI(); if (typeof refreshDevModeUI === 'function') refreshDevModeUI(); }
   else loadServices();
 }
 
@@ -383,6 +420,7 @@ async function checkSession() {
       updatePageTitle(s.version, s.hostname || 'jeconas');
     }
     applyPlatformBranding(s.platform, s.arch, s.version, s.hostname, '', s.fullVersion);
+    if (typeof initDevModeFromSession === 'function') initDevModeFromSession(!!s.devMode);
     const keyBtn = document.getElementById('btn-admin-pass');
     if (s.mustChange) {
       keyBtn.classList.add('btn-warn-pulse');
@@ -392,6 +430,10 @@ async function checkSession() {
     }
     closeModal('modal-login');
     mustChangePassword = !!(s.mustChange && !s.mock);
+    if (s.needsWizard && !s.mock) {
+      openSetupWizard(true);
+      return;
+    }
     if (mustChangePassword) {
       openAdminPassModal(true);
       return;
@@ -780,7 +822,7 @@ async function loadHome() {
         updBadge.style.display = 'none';
       }
     }
-  } catch (e) {}
+  } catch (e) { console.error('loadHome error:', e); }
 }
 
 function onHomeNetChange() {
@@ -805,6 +847,7 @@ function formatRateAxisKB(kbs) {
 }
 
 function niceRateCeiling(rawMax) {
+  if (!isFinite(rawMax) || rawMax < 0) rawMax = 0;
   const ceiling = Math.max(10, rawMax * 1.18);
   const unit = ceiling >= 1048576 ? 1048576 : (ceiling >= 1024 ? 1024 : 1);
   const val = ceiling / unit;
@@ -847,7 +890,7 @@ function drawHomeNetChart() {
   drawMultiChart('net-chart', [
     { data: rxH, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.16)' },
     { data: txH, color: '#22c55e', fill: 'rgba(34, 197, 94, 0.12)' }
-  ], { windowSec, niceFn: niceRateCeiling, formatY: formatRateAxisKB });
+  ], { windowSec: winSec, niceFn: niceRateCeiling, formatY: formatRateAxisKB });
   const netLbl = document.getElementById('net-chart-lbl');
   if (netLbl) {
     const rxNow = rxH.length ? rxH[rxH.length - 1] : 0;
@@ -870,7 +913,7 @@ function drawHomeDiskChart() {
   drawMultiChart('disk-chart', [
     { data: rdH, color: '#a855f7', fill: 'rgba(168, 85, 247, 0.16)' },
     { data: wrH, color: '#f59e0b', fill: 'rgba(245, 158, 11, 0.12)' }
-  ], { windowSec, niceFn: niceRateCeiling, formatY: formatRateAxisKB });
+  ], { windowSec: winSec, niceFn: niceRateCeiling, formatY: formatRateAxisKB });
   const dskLbl = document.getElementById('disk-chart-lbl');
   if (dskLbl) {
     const rdNow = rdH.length ? rdH[rdH.length - 1] : 0;
@@ -1031,12 +1074,109 @@ async function submitLCD(e) {
   } catch (err) { toast(err.message, 'err'); }
 }
 
+let activeHomeSubtab = 'overview';
+let procPollTimer = null;
+let procCache = null;
+
+function stopProcPolling() {
+  if (procPollTimer) {
+    clearInterval(procPollTimer);
+    procPollTimer = null;
+  }
+}
+
+function startProcPolling() {
+  stopProcPolling();
+  const autoEl = document.getElementById('proc-auto');
+  if (!autoEl || autoEl.checked) {
+    procPollTimer = setInterval(() => {
+      if (currentTab === 'inicio' && activeHomeSubtab === 'procs' && isAuthenticated) {
+        loadProcesses();
+      } else {
+        stopProcPolling();
+      }
+    }, 3000);
+  }
+}
+
+function toggleProcAuto() {
+  const autoEl = document.getElementById('proc-auto');
+  if (autoEl && autoEl.checked) startProcPolling();
+  else stopProcPolling();
+}
+
 function switchHomeSubtab(sub) {
-  document.getElementById('home-subtab-overview').classList.toggle('active', sub === 'overview');
-  document.getElementById('home-subtab-lcdbtn').classList.toggle('active', sub === 'lcdbtn');
-  document.getElementById('home-panel-overview').style.display = sub === 'overview' ? 'block' : 'none';
-  document.getElementById('home-panel-lcdbtn').style.display = sub === 'lcdbtn' ? 'block' : 'none';
-  if (sub === 'lcdbtn') loadLCDButtonConfig();
+  if (!['overview', 'procs', 'lcdbtn'].includes(sub)) sub = 'overview';
+  activeHomeSubtab = sub;
+  ['overview', 'procs', 'lcdbtn'].forEach(s => {
+    document.getElementById('home-subtab-' + s)?.classList.toggle('active', sub === s);
+    const p = document.getElementById('home-panel-' + s);
+    if (p) p.style.display = sub === s ? 'block' : 'none';
+  });
+  if (sub === 'procs') {
+    loadProcesses();
+    startProcPolling();
+  } else {
+    stopProcPolling();
+    if (sub === 'lcdbtn') loadLCDButtonConfig();
+  }
+}
+
+async function loadProcesses() {
+  const sort = document.getElementById('proc-sort')?.value || 'cpu';
+  try {
+    procCache = await req(`/api/processes?sort=${encodeURIComponent(sort)}&limit=60`);
+    renderProcesses();
+  } catch (e) {
+    const tb = document.querySelector('#table-procs tbody');
+    if (tb && !procCache) tb.innerHTML = `<tr><td colspan="6" style="color:var(--danger);">${esc(e.message)}</td></tr>`;
+  }
+}
+
+function renderProcesses() {
+  const d = procCache;
+  if (!d) return;
+  const sCpu = document.getElementById('proc-summary-cpu');
+  const sLoad = document.getElementById('proc-summary-load');
+  const sRam = document.getElementById('proc-summary-ram');
+  const sTot = document.getElementById('proc-summary-total');
+  if (sCpu) sCpu.innerText = `${Number(d.cpuPct || 0).toFixed(1)}%`;
+  if (sLoad) sLoad.innerText = d.loadAvg || '-';
+  if (sRam) sRam.innerText = `${Number(d.memUsedMB || 0)} / ${Number(d.memTotalMB || 0)} MB`;
+  if (sTot) sTot.innerText = `${Number(d.total || 0)} (${Number(d.running || 0)} en CPU)`;
+
+  const q = (document.getElementById('proc-filter')?.value || '').trim().toLowerCase();
+  const hideIdle = !!document.getElementById('proc-hide-idle')?.checked;
+  const items = (d.items || []).filter(p => {
+    if (hideIdle && Number(p.cpuPct || 0) <= 0) return false;
+    if (q) {
+      const hay = `${p.pid} ${p.user} ${p.comm} ${p.cmd}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const tb = document.querySelector('#table-procs tbody');
+  if (!tb) return;
+  tb.innerHTML = items.map(p => {
+    const cpu = Number(p.cpuPct || 0);
+    const barCol = cpu >= 60 ? 'red' : (cpu >= 25 ? 'amber' : '');
+    const stCol = p.state === 'R' ? 'status-green' : (p.state === 'D' ? 'status-yellow' : '');
+    const stLbl = p.state === 'R' ? 'Ejecutando (R)' : (p.state === 'D' ? 'E/S Disco (D)' : (p.state || 'S'));
+    return `<tr>
+      <td style="font-family:var(--font-mono);">${Number(p.pid)}</td>
+      <td>${esc(p.user || '-')}</td>
+      <td>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span style="min-width:44px; font-family:var(--font-mono); font-weight:${cpu >= 25 ? '700' : '400'}; color:${cpu >= 60 ? 'var(--danger)' : (cpu >= 25 ? '#f59e0b' : 'inherit')};">${cpu.toFixed(1)}%</span>
+          <div class="prog-bar" style="flex:1; min-width:55px; height:6px;"><div class="prog-fill ${barCol}" style="width:${Math.min(100, cpu).toFixed(1)}%;"></div></div>
+        </div>
+      </td>
+      <td style="font-family:var(--font-mono);">${Number(p.rssMB || 0).toFixed(1)} MB <span style="color:var(--text-dim);">(${Number(p.memPct || 0).toFixed(1)}%)</span></td>
+      <td><span class="status-tag ${stCol}">${esc(stLbl)}</span></td>
+      <td style="font-family:var(--font-mono); font-size:11px; max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(p.cmd || p.comm)}">${p.kernel ? '<span class="badge-flag" style="margin-right:4px;">KERNEL</span>' : ''}${esc(p.cmd || p.comm)}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="6" style="color:var(--text-dim);">No hay procesos que coincidan con el filtro actual</td></tr>';
 }
 
 async function loadLCDButtonConfig() {
@@ -1210,12 +1350,13 @@ async function loadStorage() {
       </tr>`;
     }).join('') || '<tr><td colspan="12">No se detectaron discos</td></tr>';
 
-    // Arrays RAID
-    document.querySelector('#table-arrays tbody').innerHTML = (s.arrays || []).map(a => {
+    // Arrays RAID (separar volúmenes de datos vs particiones internas del sistema md0/md1)
+    const isSysArr = a => !!(a.system || a.name === 'md0' || a.name === 'md1');
+    const renderArrRow = (a, isSys) => {
       const an = esc(a.name);
-      const isSys = !!(a.system || a.name === 'md0' || a.name === 'md1');
+      const sysRole = a.name === 'md0' ? 'SO (raíz)' : (a.name === 'md1' ? 'Swap' : 'SISTEMA');
       return `<tr>
-        <td><b>/dev/${an}</b>${isSys ? ' <span class="badge-flag" style="margin-left:6px;">SISTEMA</span>' : ''}</td>
+        <td><b>/dev/${an}</b>${isSys ? ` <span class="badge-flag" style="margin-left:6px;">${sysRole}</span>` : ''}</td>
         <td><span class="badge-flag flag-r">${esc((a.level || '').toUpperCase())}</span></td>
         <td>${esc(a.state)}</td>
         <td>${(a.devices || []).map(x => `${esc(x.name)}[${esc(x.role)}]${x.faulty ? '<span style="color:var(--danger);">(F)</span>' : ''}`).join(', ')}</td>
@@ -1229,7 +1370,40 @@ async function loadStorage() {
           </div>
         </td>
       </tr>`;
-    }).join('') || '<tr><td colspan="7">No hay arrays RAID activos — usa "+ Crear Array / Volumen"</td></tr>';
+    };
+    const allArrays = s.arrays || [];
+    const dataArrays = allArrays.filter(a => !isSysArr(a));
+    const sysArrays = allArrays.filter(isSysArr);
+
+    document.querySelector('#table-arrays tbody').innerHTML = dataArrays.map(a => renderArrRow(a, false)).join('') ||
+      '<tr><td colspan="7" style="color:var(--text-dim);">No hay arrays RAID de datos creados — usa "+ Crear Array / Volumen" para configurar tus discos en Single, JBOD o RAID.</td></tr>';
+
+    const sysDetails = document.getElementById('sys-arrays-details');
+    const sysTbody = document.querySelector('#table-sys-arrays tbody');
+    const sysBadge = document.getElementById('sys-arrays-badge');
+    if (sysDetails && sysTbody) {
+      if (sysArrays.length > 0) {
+        sysDetails.style.display = '';
+        sysTbody.innerHTML = sysArrays.map(a => renderArrRow(a, true)).join('');
+        const degraded = sysArrays.some(a =>
+          (a.status || '').includes('_') ||
+          (a.devices || []).some(d => d.faulty) ||
+          (a.progress && !/ok|sincronizado/i.test(a.progress))
+        );
+        if (degraded) sysDetails.open = true;
+        if (sysBadge) {
+          sysBadge.className = 'status-tag ' + (degraded ? 'status-yellow' : 'status-green');
+          const hasMd0 = sysArrays.some(a => a.name === 'md0');
+          const hasMd1 = sysArrays.some(a => a.name === 'md1');
+          sysBadge.innerText = degraded
+            ? `${sysArrays.length} particiones · Degradado / Sincronizando`
+            : (hasMd0 && hasMd1 ? `${sysArrays.length} particiones · SO + Swap OK` : `${sysArrays.length} particiones · OK`);
+        }
+      } else {
+        sysDetails.style.display = 'none';
+        sysTbody.innerHTML = '';
+      }
+    }
 
     // Volúmenes Btrfs
     document.querySelector('#table-volumes tbody').innerHTML = (s.volumes || []).map(v => {
@@ -1535,14 +1709,15 @@ async function saveSnapSchedule(e) {
 }
 
 function switchStorageSubtab(sub) {
-  if (!['disks', 'vols', 'snaps', 'maint', 'backups'].includes(sub)) sub = 'disks';
+  if (!['disks', 'vols', 'files', 'snaps', 'maint', 'backups'].includes(sub)) sub = 'disks';
   activeStorSubtab = sub;
-  ['disks', 'vols', 'snaps', 'maint', 'backups'].forEach(s => {
+  ['disks', 'vols', 'files', 'snaps', 'maint', 'backups'].forEach(s => {
     document.getElementById('stor-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('stor-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
   });
   if (sub === 'backups') loadBackups();
+  else if (sub === 'files') loadFiles(currentFilesDir);
   else loadStorage();
 }
 
@@ -2721,15 +2896,14 @@ async function deleteGroup(name) {
 
 // ---------------------------------------------------------------- 5. COMPARTIDO
 function switchSharesSubtab(sub) {
-  if (!['shares', 'ftprsync', 'sessions', 'files'].includes(sub)) sub = 'shares';
+  if (!['shares', 'ftprsync', 'sessions'].includes(sub)) sub = 'shares';
   activeShrSubtab = sub;
-  ['shares', 'ftprsync', 'sessions', 'files'].forEach(s => {
+  ['shares', 'ftprsync', 'sessions'].forEach(s => {
     document.getElementById('shr-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('shr-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
   });
-  if (sub === 'files') loadFiles(currentFilesDir);
-  else if (sub === 'sessions') loadActiveSessions();
+  if (sub === 'sessions') loadActiveSessions();
   else loadShares();
 }
 
@@ -3155,6 +3329,10 @@ function renderRustDesk(c, st) {
     document.getElementById('rd-require-key').checked = c.requireKey !== false;
     document.getElementById('rd-datadir').value = c.dataDir || '/data/rustdesk';
     document.getElementById('rd-relay-host').value = c.relayHost || '';
+    const chEl = document.getElementById('rd-client-host');
+    if (chEl && !chEl.value) {
+      chEl.value = c.relayHost || (typeof location !== 'undefined' ? location.hostname : '');
+    }
   }
   if (st) {
     const installed = !!st.installed;
@@ -3242,6 +3420,51 @@ async function regenRustDeskKey() {
     loadRustDesk();
   } catch (e) { toast(e.message, 'err'); }
 }
+function rustDeskClientHostParam() {
+  const el = document.getElementById('rd-client-host');
+  const h = el ? el.value.trim() : '';
+  return h ? ('?host=' + encodeURIComponent(h)) : '';
+}
+
+function downloadRustDeskSetup() {
+  const pk = (document.getElementById('rd-pubkey')?.value || '').trim();
+  const reqK = document.getElementById('rd-require-key')?.checked !== false;
+  if (reqK && !pk) {
+    toast('Inicia RustDesk Server una vez para generar la clave pública primero', 'warn');
+    return;
+  }
+  window.location.href = '/api/apps/rustdesk/client-setup.exe' + rustDeskClientHostParam();
+  toast('Descargando JecoNAS-RustDesk-Setup.exe personalizado...', 'info');
+}
+
+async function copyRustDeskConfigString() {
+  try {
+    const r = await req('/api/apps/rustdesk/client-config' + rustDeskClientHostParam());
+    if (!r.configString) return toast('No se pudo generar la cadena de configuración', 'err');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(r.configString);
+    }
+    toast(`Cadena RustDesk copiada (${r.idServer})`, 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function toggleRustDeskQR() {
+  const box = document.getElementById('rd-qr-box');
+  const img = document.getElementById('rd-qr-img');
+  if (!box || !img) return;
+  if (box.style.display === 'flex' && box.dataset.lastHost === (document.getElementById('rd-client-host')?.value.trim() || '')) {
+    box.style.display = 'none';
+    return;
+  }
+  try {
+    const r = await req('/api/apps/rustdesk/client-config' + rustDeskClientHostParam());
+    if (!r.qr) return toast('No se pudo generar el código QR', 'err');
+    img.src = r.qr;
+    box.dataset.lastHost = document.getElementById('rd-client-host')?.value.trim() || '';
+    box.style.display = 'flex';
+  } catch (e) { toast(e.message, 'err'); }
+}
+
 
 function renderAirDCPP(c, st, hasPass) {
   if (c) {
@@ -5562,4 +5785,1057 @@ async function loadChangelog() {
   } catch (e) {
     if (box) box.innerHTML = `<div style="color:var(--danger); font-size:11px;">Error cargando changelog: ${esc(e.message)}</div>`;
   }
+}
+
+
+// ---------------------------------------------------------------- ASISTENTE DE CONFIGURACIÓN INICIAL
+let wizStateData = null;
+let wizCurrentStep = 1;
+let wizFirstBootMode = false;
+let wizCompletedRedirectUrl = '';
+
+async function openSetupWizard(firstBoot = false) {
+  wizFirstBootMode = !!firstBoot;
+  wizCompletedRedirectUrl = '';
+  try {
+    wizStateData = await req('/api/wizard/state');
+  } catch (err) {
+    toast('No se pudo cargar el asistente: ' + err.message, 'err');
+    if (firstBoot) openAdminPassModal(true);
+    return;
+  }
+  const s = wizStateData || {};
+  const sys = s.system || {};
+  const net = s.network || {};
+  const stor = s.storage || {};
+  const al = (s.alerts && s.alerts.config) ? s.alerts.config : {};
+
+  // Estado inicial Paso 1
+  const fbBanner = document.getElementById('wiz-firstboot-banner');
+  if (fbBanner) fbBanner.style.display = wizFirstBootMode ? 'block' : 'none';
+  const passReq = !!(s.mustChange && !s.mock);
+  const passHdr = document.getElementById('wiz-pass-hdr');
+  const passHint = document.getElementById('wiz-pass-hint');
+  if (passHdr) passHdr.innerText = passReq ? 'SEGURIDAD — CAMBIO OBLIGATORIO DE CONTRASEÑA (admin)' : 'SEGURIDAD — CONTRASEÑA DE ADMINISTRADOR (opcional si la mantienes)';
+  if (passHint) passHint.innerHTML = passReq
+    ? 'La clave por defecto es <code>password</code>. Debes definir una contraseña nueva (mín. 8 caracteres; también aplica a SSH/Samba).'
+    : 'Deja los campos de contraseña vacíos si deseas conservar tu clave actual de administrador.';
+  ['wiz-old-pass', 'wiz-new-pass', 'wiz-new-pass2'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const showChk = document.getElementById('wiz-show-pass');
+  if (showChk) showChk.checked = false;
+  wizTogglePass(false);
+
+  const hostEl = document.getElementById('wiz-hostname');
+  if (hostEl) hostEl.value = s.hostname || 'jeconas';
+
+  const tzSel = document.getElementById('wiz-timezone');
+  if (tzSel) {
+    const tzs = Array.isArray(sys.timezones) && sys.timezones.length ? sys.timezones : ['UTC', 'Europe/Madrid'];
+    tzSel.innerHTML = tzs.map(z => `<option value="${esc(z)}">${esc(z)}</option>`).join('');
+    let chosenTZ = sys.timezone || 'Europe/Madrid';
+    if (wizFirstBootMode) {
+      try {
+        const brTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (brTZ && tzs.includes(brTZ)) chosenTZ = brTZ;
+      } catch (_) {}
+    }
+    tzSel.value = tzs.includes(chosenTZ) ? chosenTZ : tzs[0];
+  }
+  const ntpEl = document.getElementById('wiz-ntp');
+  if (ntpEl) ntpEl.checked = sys.ntp !== false;
+  const ntpSrv = document.getElementById('wiz-ntp-servers');
+  if (ntpSrv) ntpSrv.value = sys.ntpServers || '0.es.pool.ntp.org 1.es.pool.ntp.org';
+  const ntpWrap = document.getElementById('wiz-ntp-servers-wrap');
+  if (ntpWrap) ntpWrap.style.display = (ntpEl && ntpEl.checked) ? 'block' : 'none';
+
+  // Estado inicial Paso 2 (Red)
+  const lockedBanner = document.getElementById('wiz-net-locked-banner');
+  if (lockedBanner) lockedBanner.style.display = net.lockedByAdvancedNet ? 'block' : 'none';
+  const netInfo = document.getElementById('wiz-net-info');
+  if (netInfo) {
+    netInfo.innerText = `Interfaz detectada: ${net.defaultIface || '-'}  ·  IP actual: ${net.currentIP || 'sin IPv4'}  ·  Gateway: ${net.currentGateway || '-'}`;
+  }
+  const ifSel = document.getElementById('wiz-net-iface');
+  if (ifSel) {
+    const phys = Array.isArray(net.physIfaces) && net.physIfaces.length ? net.physIfaces : (net.defaultIface ? [net.defaultIface] : ['eth0']);
+    ifSel.innerHTML = phys.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    if (net.defaultIface) ifSel.value = net.defaultIface;
+  }
+  document.getElementById('wiz-net-ip').value = net.currentIP || '';
+  document.getElementById('wiz-net-mask').value = net.currentNetmask || '255.255.255.0';
+  document.getElementById('wiz-net-gw').value = net.currentGateway || '';
+  const dnsList = Array.isArray(net.dns) ? net.dns : [];
+  document.getElementById('wiz-net-dns1').value = dnsList[0] || net.currentGateway || '1.1.1.1';
+  document.getElementById('wiz-net-dns2').value = dnsList[1] || '8.8.8.8';
+  wizSelectNetMode('keep');
+
+  // Estado inicial Paso 3 (Almacenamiento)
+  const vols = Array.isArray(stor.volumes) ? stor.volumes : [];
+  const free = Array.isArray(stor.free) ? stor.free : [];
+  const unmounted = vols.filter(v => !v.mounted);
+  const exBanner = document.getElementById('wiz-stor-existing-banner');
+  if (exBanner) {
+    if (vols.length > 0) {
+      const desc = vols.map(v => `${v.mount || v.label || v.dev} (${formatBytes(v.size)})${v.mounted ? ' [montado]' : ' [sin montar]'}`).join(' · ');
+      exBanner.innerHTML = `✅ Detectado almacenamiento previo: <b>${esc(desc)}</b>. No se borrará ningún dato.`;
+      exBanner.style.display = 'block';
+    } else {
+      exBanner.style.display = 'none';
+    }
+  }
+  const mountCard = document.getElementById('wiz-stor-card-mount');
+  const mountSel = document.getElementById('wiz-stor-mount-sel');
+  if (mountCard && mountSel) {
+    if (unmounted.length > 0) {
+      mountCard.style.display = 'flex';
+      mountSel.innerHTML = unmounted.map(v => `<option value="${esc(v.uuid || v.dev)}">${esc(v.label || v.dev)} (${formatBytes(v.size)})</option>`).join('');
+    } else {
+      mountCard.style.display = 'none';
+      mountSel.innerHTML = '';
+    }
+  }
+  const diskBox = document.getElementById('wiz-stor-disks');
+  if (diskBox) {
+    if (free.length === 0) {
+      diskBox.innerHTML = '<div style="color:var(--warning); font-size:11px;">No hay discos ni espacio libre disponible en este momento. Conserva la opción superior y añádelos luego desde Almacenamiento.</div>';
+    } else {
+      diskBox.innerHTML = free.map(f => {
+        const lbl = f.prep
+          ? `<b>/dev/${esc(f.disk)} → partición /dev/${esc(f.part)}</b> — ${esc(f.model || 'SATA')} (${formatBytes(f.size)} libres en disco de sistema)`
+          : `<b>/dev/${esc(f.name)}</b> — ${esc(f.model || 'SATA')} (${formatBytes(f.size)})`;
+        return `<label class="form-check" style="margin:4px 0;"><input type="checkbox" class="wiz-disk-chk" value="${esc(f.name)}" checked onchange="wizUpdateRaidOptions()"> ${lbl}</label>`;
+      }).join('');
+    }
+  }
+  document.getElementById('wiz-stor-name').value = 'data';
+  document.getElementById('wiz-stor-confirm').value = '';
+  document.getElementById('wiz-stor-mount-name').value = 'data';
+  wizSelectStorMode('skip');
+  wizUpdateRaidOptions();
+
+  // Estado inicial Paso 4 (Alertas)
+  document.getElementById('wiz-alerts-skip').checked = false;
+  document.getElementById('wiz-al-smart').checked = al.onSmart !== false;
+  document.getElementById('wiz-al-raid').checked = al.onRaid !== false;
+  document.getElementById('wiz-al-ups').checked = al.onUps !== false;
+  document.getElementById('wiz-al-temp').value = al.maxTempC || 55;
+  document.getElementById('wiz-al-smtp-en').checked = !!al.enabled;
+  document.getElementById('wiz-al-host').value = al.host || '';
+  document.getElementById('wiz-al-port').value = al.port || 587;
+  document.getElementById('wiz-al-sec').value = al.security || 'starttls';
+  document.getElementById('wiz-al-user').value = al.user || '';
+  document.getElementById('wiz-al-pass').value = '';
+  document.getElementById('wiz-al-from').value = al.from || '';
+  document.getElementById('wiz-al-to').value = al.to || '';
+  document.getElementById('wiz-al-tg-en').checked = !!al.tgEnabled;
+  document.getElementById('wiz-al-tg-token').value = '';
+  document.getElementById('wiz-al-tg-chat').value = al.tgChatId || '';
+  document.getElementById('wiz-al-disc-en').checked = !!al.discordEnabled;
+  document.getElementById('wiz-al-disc-url').value = '';
+  document.getElementById('wiz-al-ntfy-en').checked = !!al.ntfyEnabled;
+  document.getElementById('wiz-al-ntfy-url').value = al.ntfyUrl || '';
+  wizRenderAlerts();
+
+  // Botones cierre / resultado limpio
+  const closeBtn = document.getElementById('wiz-close-btn');
+  const cancelBtn = document.getElementById('wiz-btn-cancel');
+  if (closeBtn) closeBtn.style.display = wizFirstBootMode ? 'none' : '';
+  if (cancelBtn) cancelBtn.style.display = wizFirstBootMode ? 'none' : 'inline-flex';
+  const errBox = document.getElementById('wiz-error-box');
+  const resBox = document.getElementById('wiz-result-box');
+  if (errBox) errBox.style.display = 'none';
+  if (resBox) { resBox.style.display = 'none'; resBox.innerHTML = ''; }
+  document.getElementById('wiz-btn-finish').style.display = 'none';
+
+  wizGoStep(1);
+  showModal('modal-setup-wizard');
+}
+
+function closeSetupWizard() {
+  if (wizFirstBootMode && wizStateData && wizStateData.mustChange && !wizStateData.mock) return;
+  closeModal('modal-setup-wizard');
+}
+
+function wizTogglePass(show) {
+  const t = show ? 'text' : 'password';
+  ['wiz-old-pass', 'wiz-new-pass', 'wiz-new-pass2'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.type = t;
+  });
+  const w2 = document.getElementById('wiz-new-pass2-wrap');
+  if (w2) w2.style.display = show ? 'none' : 'block';
+  wizCheckPassMatch();
+}
+
+function wizCheckPassMatch() {
+  const show = !!document.getElementById('wiz-show-pass')?.checked;
+  const mm = document.getElementById('wiz-pass-mismatch');
+  if (show) { if (mm) mm.style.display = 'none'; return true; }
+  const p1 = document.getElementById('wiz-new-pass')?.value || '';
+  const p2 = document.getElementById('wiz-new-pass2')?.value || '';
+  const bad = p2.length > 0 && p1 !== p2;
+  if (mm) mm.style.display = bad ? 'block' : 'none';
+  return p1 === p2;
+}
+
+function wizSelectNetMode(mode) {
+  document.querySelectorAll('input[name="wiz-net-mode"]').forEach(r => { r.checked = (r.value === mode); });
+  wizRenderNetwork();
+}
+
+function wizRenderNetwork() {
+  const mode = document.querySelector('input[name="wiz-net-mode"]:checked')?.value || 'keep';
+  ['keep', 'dhcp', 'static'].forEach(m => {
+    document.getElementById('wiz-net-card-' + m)?.classList.toggle('selected', m === mode);
+  });
+  document.getElementById('wiz-net-iface-wrap').style.display = mode === 'keep' ? 'none' : 'block';
+  document.getElementById('wiz-net-static-fields').style.display = mode === 'static' ? 'block' : 'none';
+}
+
+function wizSelectStorMode(mode) {
+  document.querySelectorAll('input[name="wiz-stor-mode"]').forEach(r => { r.checked = (r.value === mode); });
+  wizRenderStorage();
+}
+
+function wizRenderStorage() {
+  const mode = document.querySelector('input[name="wiz-stor-mode"]:checked')?.value || 'skip';
+  ['skip', 'mount', 'create'].forEach(m => {
+    document.getElementById('wiz-stor-card-' + m)?.classList.toggle('selected', m === mode);
+  });
+  document.getElementById('wiz-stor-mount-wrap').style.display = mode === 'mount' ? 'block' : 'none';
+  document.getElementById('wiz-stor-create-wrap').style.display = mode === 'create' ? 'block' : 'none';
+}
+
+function wizUpdateRaidOptions() {
+  const n = document.querySelectorAll('.wiz-disk-chk:checked').length;
+  const sel = document.getElementById('wiz-stor-level');
+  if (!sel) return;
+  const prev = sel.value;
+  const opts = [];
+  if (n <= 1) {
+    opts.push({ v: 'single', l: 'Single (1 disco, Btrfs directo sin RAID)' });
+    opts.push({ v: 'jbod', l: 'JBOD (suma capacidad, Btrfs)' });
+  } else {
+    opts.push({ v: 'jbod', l: 'JBOD (suma capacidad total de los ' + n + ' discos)' });
+    if (n >= 2) {
+      opts.push({ v: 'raid1', l: 'RAID 1 (espejo tolerante a 1 fallo)' });
+      opts.push({ v: 'raid0', l: 'RAID 0 (máximo rendimiento y suma, sin tolerancia)' });
+    }
+    if (n >= 3) opts.push({ v: 'raid5', l: 'RAID 5 (paridad distribuida, tolera 1 fallo)' });
+    if (n >= 4) {
+      opts.push({ v: 'raid6', l: 'RAID 6 (doble paridad, tolera 2 fallos)' });
+      opts.push({ v: 'raid10', l: 'RAID 10 (espejos + striping, alta velocidad)' });
+    }
+  }
+  sel.innerHTML = opts.map(o => `<option value="${esc(o.v)}">${esc(o.l)}</option>`).join('');
+  if (opts.some(o => o.v === prev)) sel.value = prev;
+  else if (n >= 2) sel.value = 'raid1';
+
+  const helpMap = {
+    single: 'Usa exactamente 1 disco o partición libre en Btrfs sin redundancia.',
+    jbod: 'Suma toda la capacidad de todos los discos elegidos, aunque sean de distinto tamaño (sin tolerancia a fallos de disco).',
+    raid1: 'Duplica los datos entre discos: si falla 1 disco, tus archivos siguen a salvo.',
+    raid0: 'Combina velocidad y capacidad total; si falla 1 disco se pierde el volumen.',
+    raid5: 'Equilibrio entre capacidad y seguridad (n-1 discos útiles, tolera 1 fallo).',
+    raid6: 'Máxima seguridad con 4+ discos (n-2 discos útiles, tolera 2 fallos simultáneos).',
+    raid10: 'Alto rendimiento y seguridad combinados con 4+ discos.'
+  };
+  const hEl = document.getElementById('wiz-stor-level-help');
+  if (hEl) hEl.innerText = helpMap[sel.value] || '';
+}
+
+function wizRenderAlerts() {
+  const skip = !!document.getElementById('wiz-alerts-skip')?.checked;
+  const wrap = document.getElementById('wiz-alerts-cfg-wrap');
+  if (wrap) wrap.style.display = skip ? 'none' : 'block';
+  document.getElementById('wiz-al-smtp-wrap').style.display = document.getElementById('wiz-al-smtp-en')?.checked ? 'block' : 'none';
+  document.getElementById('wiz-al-tg-wrap').style.display = document.getElementById('wiz-al-tg-en')?.checked ? 'flex' : 'none';
+  document.getElementById('wiz-al-disc-wrap').style.display = document.getElementById('wiz-al-disc-en')?.checked ? 'block' : 'none';
+  document.getElementById('wiz-al-ntfy-wrap').style.display = document.getElementById('wiz-al-ntfy-en')?.checked ? 'block' : 'none';
+}
+
+function wizSkipAlerts() {
+  const chk = document.getElementById('wiz-alerts-skip');
+  if (chk) chk.checked = true;
+  wizRenderAlerts();
+  wizGoStep(5);
+}
+
+function wizGoStep(step) {
+  wizCurrentStep = step;
+  for (let i = 1; i <= 5; i++) {
+    const pan = document.getElementById('wiz-step-' + i);
+    const pill = document.getElementById('wiz-pill-' + i);
+    if (pan) pan.style.display = i === step ? 'block' : 'none';
+    if (pill) {
+      pill.classList.remove('active', 'done');
+      if (i < step) pill.classList.add('done');
+      else if (i === step) pill.classList.add('active');
+    }
+  }
+  const doneMode = document.getElementById('wiz-btn-finish')?.style.display !== 'none';
+  document.getElementById('wiz-btn-prev').style.display = (!doneMode && step > 1) ? 'inline-flex' : 'none';
+  document.getElementById('wiz-btn-skip-alerts').style.display = (!doneMode && step === 4) ? 'inline-flex' : 'none';
+  document.getElementById('wiz-btn-next').style.display = (!doneMode && step < 5) ? 'inline-flex' : 'none';
+  document.getElementById('wiz-btn-apply').style.display = (!doneMode && step === 5) ? 'inline-flex' : 'none';
+  if (step === 5) wizRenderSummary();
+}
+
+function wizValidateStep(step) {
+  if (step === 1) {
+    const passReq = !!(wizStateData && wizStateData.mustChange && !wizStateData.mock);
+    const oldP = document.getElementById('wiz-old-pass').value;
+    const newP = document.getElementById('wiz-new-pass').value;
+    const newP2 = document.getElementById('wiz-new-pass2').value;
+    const show = !!document.getElementById('wiz-show-pass')?.checked;
+    if (passReq && !newP) { toast('Debes introducir una nueva contraseña (mínimo 8 caracteres)', 'warn'); return false; }
+    if (newP) {
+      if (!oldP) { toast('Introduce la contraseña actual para autorizar el cambio', 'warn'); return false; }
+      if (newP.length < 8) { toast('La nueva contraseña debe tener al menos 8 caracteres', 'warn'); return false; }
+      if (newP === 'password') { toast('No puedes reutilizar la contraseña por defecto "password"', 'warn'); return false; }
+      if (!show && newP !== newP2) { document.getElementById('wiz-pass-mismatch').style.display = 'block'; toast('Las contraseñas nuevas no coinciden', 'err'); return false; }
+    }
+    const hn = document.getElementById('wiz-hostname').value.trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,31}$/.test(hn)) {
+      toast('Hostname inválido (solo letras, números y guiones)', 'warn');
+      return false;
+    }
+  } else if (step === 2) {
+    const mode = document.querySelector('input[name="wiz-net-mode"]:checked')?.value || 'keep';
+    if (mode === 'static') {
+      const ip = document.getElementById('wiz-net-ip').value.trim();
+      const mask = document.getElementById('wiz-net-mask').value.trim();
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) || !/^\d{1,3}(\.\d{1,3}){3}$/.test(mask)) {
+        toast('Indica una IPv4 y máscara válidas (ej. 192.168.1.50 / 255.255.255.0)', 'warn');
+        return false;
+      }
+    }
+  } else if (step === 3) {
+    const mode = document.querySelector('input[name="wiz-stor-mode"]:checked')?.value || 'skip';
+    if (mode === 'create') {
+      const devs = Array.from(document.querySelectorAll('.wiz-disk-chk:checked'));
+      if (devs.length === 0) { toast('Selecciona al menos un disco libre o elige "Conservar / Configurar más tarde"', 'warn'); return false; }
+      const vname = document.getElementById('wiz-stor-name').value.trim();
+      const vconf = document.getElementById('wiz-stor-confirm').value.trim();
+      if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,23}$/.test(vname)) { toast('Nombre de volumen inválido (usa letras/números, ej: data)', 'warn'); return false; }
+      if (vconf !== vname) { toast('Escribe "' + vname + '" en Confirmación para autorizar el formateo', 'warn'); return false; }
+    } else if (mode === 'mount') {
+      const mn = document.getElementById('wiz-stor-mount-name').value.trim();
+      if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,23}$/.test(mn)) { toast('Nombre de punto de montaje inválido', 'warn'); return false; }
+    }
+  }
+  return true;
+}
+
+function wizNextStep() {
+  if (!wizValidateStep(wizCurrentStep)) return;
+  if (wizCurrentStep < 5) wizGoStep(wizCurrentStep + 1);
+}
+
+function wizPrevStep() {
+  if (wizCurrentStep > 1) wizGoStep(wizCurrentStep - 1);
+}
+
+function wizCollectPayload() {
+  const newP = document.getElementById('wiz-new-pass').value;
+  const oldP = document.getElementById('wiz-old-pass').value;
+  const netMode = document.querySelector('input[name="wiz-net-mode"]:checked')?.value || 'keep';
+  const dns = [document.getElementById('wiz-net-dns1').value.trim(), document.getElementById('wiz-net-dns2').value.trim()].filter(Boolean);
+  const storMode = document.querySelector('input[name="wiz-stor-mode"]:checked')?.value || 'skip';
+  const devs = Array.from(document.querySelectorAll('.wiz-disk-chk:checked')).map(c => c.value);
+  const alSkip = !!document.getElementById('wiz-alerts-skip').checked;
+
+  const payload = {
+    system: {
+      hostname: document.getElementById('wiz-hostname').value.trim(),
+      timezone: document.getElementById('wiz-timezone').value,
+      ntp: !!document.getElementById('wiz-ntp').checked,
+      ntpServers: document.getElementById('wiz-ntp-servers').value.trim()
+    },
+    network: {
+      mode: netMode,
+      iface: document.getElementById('wiz-net-iface').value,
+      address: document.getElementById('wiz-net-ip').value.trim(),
+      netmask: document.getElementById('wiz-net-mask').value.trim(),
+      gateway: document.getElementById('wiz-net-gw').value.trim(),
+      dns
+    },
+    storage: {
+      mode: storMode,
+      name: storMode === 'mount' ? document.getElementById('wiz-stor-mount-name').value.trim() : document.getElementById('wiz-stor-name').value.trim(),
+      level: document.getElementById('wiz-stor-level').value,
+      devices: devs,
+      confirm: document.getElementById('wiz-stor-confirm').value.trim(),
+      existingDev: document.getElementById('wiz-stor-mount-sel').value
+    },
+    alerts: {
+      skip: alSkip,
+      config: {
+        enabled: !!document.getElementById('wiz-al-smtp-en').checked,
+        host: document.getElementById('wiz-al-host').value.trim(),
+        port: Number(document.getElementById('wiz-al-port').value || 587),
+        security: document.getElementById('wiz-al-sec').value,
+        user: document.getElementById('wiz-al-user').value.trim(),
+        password: document.getElementById('wiz-al-pass').value,
+        from: document.getElementById('wiz-al-from').value.trim(),
+        to: document.getElementById('wiz-al-to').value.trim(),
+        onSmart: !!document.getElementById('wiz-al-smart').checked,
+        onRaid: !!document.getElementById('wiz-al-raid').checked,
+        onUps: !!document.getElementById('wiz-al-ups').checked,
+        maxTempC: Number(document.getElementById('wiz-al-temp').value || 55),
+        tgEnabled: !!document.getElementById('wiz-al-tg-en').checked,
+        tgBotToken: document.getElementById('wiz-al-tg-token').value.trim(),
+        tgChatId: document.getElementById('wiz-al-tg-chat').value.trim(),
+        discordEnabled: !!document.getElementById('wiz-al-disc-en').checked,
+        discordWebhook: document.getElementById('wiz-al-disc-url').value.trim(),
+        ntfyEnabled: !!document.getElementById('wiz-al-ntfy-en').checked,
+        ntfyUrl: document.getElementById('wiz-al-ntfy-url').value.trim()
+      }
+    }
+  };
+  if (newP) {
+    payload.password = { old: oldP, new: newP };
+  }
+  return payload;
+}
+
+function wizRenderSummary() {
+  const p = wizCollectPayload();
+  const netTxt = p.network.mode === 'keep'
+    ? 'Conservar configuración de red actual'
+    : (p.network.mode === 'dhcp' ? `DHCP automático en ${p.network.iface}` : `IP fija ${p.network.address}/${p.network.netmask} (${p.network.iface})`);
+  const storTxt = p.storage.mode === 'skip'
+    ? 'Conservar estado actual sin formatear discos'
+    : (p.storage.mode === 'mount' ? `Montar volumen existente en /${p.storage.name}` : `Crear volumen /${p.storage.name} (${p.storage.level.toUpperCase()}) en: ${p.storage.devices.join(', ')}`);
+  const alChannels = [];
+  if (!p.alerts.skip) {
+    if (p.alerts.config.enabled) alChannels.push('SMTP');
+    if (p.alerts.config.tgEnabled) alChannels.push('Telegram');
+    if (p.alerts.config.discordEnabled) alChannels.push('Discord');
+    if (p.alerts.config.ntfyEnabled) alChannels.push('ntfy');
+  }
+  const alTxt = p.alerts.skip ? 'Omitidas (configurable más tarde)' : (alChannels.length ? 'Activas: ' + alChannels.join(', ') : 'Solo umbrales SMART/RAID/SAI guardados');
+
+  document.getElementById('wiz-summary-box').innerHTML = `
+    <div class="wizard-summary-item"><h4>1. Seguridad y Sistema</h4><div>Clave admin: <b>${p.password ? 'Se actualizará ahora' : 'Sin cambios'}</b><br>Hostname: <code>${esc(p.system.hostname)}</code> · Zona: <code>${esc(p.system.timezone)}</code></div></div>
+    <div class="wizard-summary-item"><h4>2. Red</h4><div>${esc(netTxt)}</div></div>
+    <div class="wizard-summary-item"><h4>3. Almacenamiento</h4><div>${esc(storTxt)}</div></div>
+    <div class="wizard-summary-item"><h4>4. Alertas</h4><div>${esc(alTxt)}</div></div>
+  `;
+}
+
+async function wizApply() {
+  const btn = document.getElementById('wiz-btn-apply');
+  const errBox = document.getElementById('wiz-error-box');
+  const resBox = document.getElementById('wiz-result-box');
+  errBox.style.display = 'none';
+  btn.disabled = true;
+  btn.innerText = 'Aplicando...';
+  try {
+    const payload = wizCollectPayload();
+    const res = await req('/api/wizard/apply', { method: 'POST', body: JSON.stringify(payload) });
+    wizCompletedRedirectUrl = res.newUrl || '';
+    const items = (res.steps || []).map(s => `<li>${esc(s)}</li>`).join('');
+    let redirHTML = '';
+    if (wizCompletedRedirectUrl) {
+      redirHTML = `<div style="margin-top:8px; padding:8px; background:rgba(56,189,248,0.12); border:1px solid var(--accent); border-radius:4px;">🌐 La dirección IP está cambiando a <a href="${esc(wizCompletedRedirectUrl)}" style="color:var(--accent-text); font-weight:700;">${esc(wizCompletedRedirectUrl)}</a>. Pulsa <b>Entrar al panel</b> para abrir la nueva dirección.</div>`;
+    }
+    resBox.innerHTML = `<b style="color:var(--success);">✅ Configuración inicial aplicada correctamente</b><ul>${items}</ul>${redirHTML}`;
+    resBox.style.display = 'block';
+    document.getElementById('wiz-btn-prev').style.display = 'none';
+    document.getElementById('wiz-btn-cancel').style.display = 'none';
+    btn.style.display = 'none';
+    const fin = document.getElementById('wiz-btn-finish');
+    fin.style.display = 'inline-flex';
+    const closeBtn = document.getElementById('wiz-close-btn');
+    if (closeBtn) closeBtn.style.display = '';
+    wizFirstBootMode = false;
+    mustChangePassword = false;
+  } catch (err) {
+    errBox.innerText = '❌ ' + (err.message || 'Error aplicando configuración');
+    errBox.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    btn.innerText = 'Aplicar configuración';
+  }
+}
+
+function wizFinishEnterPanel() {
+  if (wizCompletedRedirectUrl) {
+    location.href = wizCompletedRedirectUrl;
+    return;
+  }
+  closeModal('modal-setup-wizard');
+  checkSession();
+}
+// ---------------------------------------------------------------- MODO DESARROLLO (LOG EN ESCRITORIO)
+let devModeActive = false;
+let devFileHandle = null;
+let devFileName = '';
+let devFileNeedsResume = false;
+let devLastServerSeq = 0;
+let devLines = [];
+let devPendingClient = [];
+let devPendingFile = [];
+let devSyncTimer = null;
+let devFlushInFlight = false;
+let devWriteChain = Promise.resolve();
+let devInConsoleHook = false;
+let devHooksInstalled = false;
+
+const DEV_MAX_LINES = 800;
+const DEV_SECRET_KEY_RE = /pass|pwd|secret|token|key|psk|webhook|old|new|auth|cookie|jnsid/i;
+
+function devIsNoisyUrl(url) {
+  if (!url) return false;
+  return url.startsWith('/api/home') || url.startsWith('/api/topbar') ||
+    url.startsWith('/api/processes') || url.startsWith('/api/tasks/progress') || url.startsWith('/api/devlog/');
+}
+
+function devRedactStr(s) {
+  let out = String(s == null ? '' : s).replace(/[\r\n\t]+/g, ' ');
+  out = out.replace(/("(?:password|passwd|pass|pwd|token|secret|webhook|priv|privatekey|psk|cookie|authorization|jnsid|smbpass|old|new|clientsecret|apikey)"\s*:\s*")([^"\\]|\\.)*"/gi, '$1[REDACTED]"');
+  out = out.replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]');
+  out = out.replace(/\b(password|passwd|pass|pwd|token|secret|webhook|psk|cookie|authorization|jnsid|smbpass)(\s*[=:]\s*)([^\s,&;"]+)/gi, '$1$2[REDACTED]');
+  out = out.trim();
+  if (out.length > 500) out = out.slice(0, 497) + '...';
+  return out;
+}
+
+function devRedactObj(val, depth = 0) {
+  if (depth > 5 || val == null) return val;
+  if (typeof val === 'string') return devRedactStr(val);
+  if (Array.isArray(val)) return val.slice(0, 40).map(v => devRedactObj(v, depth + 1));
+  if (typeof val === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = DEV_SECRET_KEY_RE.test(k) ? '[REDACTED]' : devRedactObj(v, depth + 1);
+    }
+    return out;
+  }
+  return val;
+}
+
+function devRedactJsonBody(bodyStr) {
+  if (!bodyStr) return '';
+  try {
+    const parsed = JSON.parse(bodyStr);
+    return devRedactStr(JSON.stringify(devRedactObj(parsed)));
+  } catch (_) {
+    return devRedactStr(bodyStr);
+  }
+}
+
+function devTimestamp() {
+  const d = new Date();
+  const p2 = n => String(n).padStart(2, '0');
+  const p3 = n => String(n).padStart(3, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${p3(d.getMilliseconds())}`;
+}
+
+function devFileStamp() {
+  const d = new Date();
+  const p2 = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+}
+
+function devFormatLine(src, cat, level, ts, msg, detail) {
+  const base = `${ts} [${src}/${cat}] [${level}] ${msg}`;
+  return detail ? `${base} | ${detail}` : base;
+}
+
+function devPushLine(line, toFile = true) {
+  devLines.push(line);
+  if (devLines.length > DEV_MAX_LINES) devLines = devLines.slice(devLines.length - DEV_MAX_LINES);
+  if (toFile && devFileHandle && !devFileNeedsResume) {
+    devPendingFile.push(line);
+    if (devPendingFile.length > DEV_MAX_LINES) devPendingFile = devPendingFile.slice(devPendingFile.length - DEV_MAX_LINES);
+  }
+}
+
+function devRecord(level, cat, msg, detail = '', immediate = false) {
+  if (!devModeActive) return;
+  const ts = devTimestamp();
+  const lvl = (level === 'ERROR' || level === 'WARN') ? level : 'INFO';
+  const c = String(cat || 'APP').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16) || 'APP';
+  const m = devRedactStr(msg);
+  const d = devRedactStr(detail);
+  if (!m) return;
+  devPendingClient.push({ ts, level: lvl, cat: c, msg: m, detail: d });
+  if (devPendingClient.length > 200) devPendingClient = devPendingClient.slice(devPendingClient.length - 200);
+  devPushLine(devFormatLine('CLI', c, lvl, ts, m, d), true);
+  devRenderPreviews();
+  if (immediate) devSyncTick(true);
+}
+
+// --- Persistencia de FileSystemFileHandle en IndexedDB ---
+function devIdbOpen() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') { reject(new Error('no indexedDB')); return; }
+    const reqDB = indexedDB.open('jeconas-devlog', 1);
+    reqDB.onupgradeneeded = () => {
+      try { reqDB.result.createObjectStore('handles'); } catch (_) {}
+    };
+    reqDB.onsuccess = () => resolve(reqDB.result);
+    reqDB.onerror = () => reject(reqDB.error || new Error('idb error'));
+  });
+}
+
+async function devIdbSaveHandle(handle) {
+  try {
+    const db = await devIdbOpen();
+    await new Promise((res, rej) => {
+      const tx = db.transaction('handles', 'readwrite');
+      tx.objectStore('handles').put(handle, 'desktopLog');
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  } catch (_) {}
+}
+
+async function devIdbLoadHandle() {
+  try {
+    const db = await devIdbOpen();
+    const h = await new Promise((res, rej) => {
+      const tx = db.transaction('handles', 'readonly');
+      const r = tx.objectStore('handles').get('desktopLog');
+      r.onsuccess = () => res(r.result || null);
+      r.onerror = () => rej(r.error);
+    });
+    db.close();
+    return h;
+  } catch (_) { return null; }
+}
+
+async function devIdbClearHandle() {
+  try {
+    const db = await devIdbOpen();
+    await new Promise((res) => {
+      const tx = db.transaction('handles', 'readwrite');
+      tx.objectStore('handles').delete('desktopLog');
+      tx.oncomplete = () => res();
+      tx.onerror = () => res();
+    });
+    db.close();
+  } catch (_) {}
+}
+
+function devBuildHeaderBanner() {
+  const host = (document.getElementById('top-host')?.innerText || 'jeconas').trim();
+  const ver = (document.getElementById('top-version')?.innerText || '').trim();
+  const plat = (typeof currentPlatform !== 'undefined' ? currentPlatform : '') || '';
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+  const url = (typeof location !== 'undefined' && location.href) ? location.href : '';
+  const vp = (typeof window !== 'undefined' && window.innerWidth) ? `${window.innerWidth}x${window.innerHeight}` : '';
+  return [
+    '================================================================================',
+    `JecoNAS OS - Log en Vivo de Modo Desarrollo (${devTimestamp()})`,
+    `Host: ${host} | Panel: ${ver} | Plataforma: ${plat} | URL: ${url}`,
+    `Navegador: ${ua} | Viewport: ${vp}`,
+    '================================================================================'
+  ].join('\n') + '\n';
+}
+
+function devAppendToFile(text) {
+  if (!devFileHandle || !text) return Promise.resolve();
+  const handle = devFileHandle;
+  devWriteChain = devWriteChain.then(async () => {
+    try {
+      const file = await handle.getFile();
+      const writable = await handle.createWritable({ keepExistingData: true });
+      await writable.write({ type: 'write', position: file.size, data: text });
+      await writable.close();
+    } catch (err) {
+      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
+        devFileNeedsResume = true;
+        refreshDevModeUI();
+      }
+    }
+  });
+  return devWriteChain;
+}
+
+async function devPickDesktopFile(fromManualBtn = false) {
+  if (typeof window === 'undefined' || typeof window.showSaveFilePicker !== 'function') {
+    if (fromManualBtn) {
+      toast("Tu navegador o conexión HTTP no soporta escritura directa al Escritorio. Usa 'Descargar log (.log)' o accede por HTTPS.", 'warn');
+    }
+    return false;
+  }
+  const hostRaw = (document.getElementById('top-host')?.innerText || 'jeconas').trim();
+  const host = hostRaw.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'jeconas';
+  const suggestedName = `jeconas-dev-${host}-${devFileStamp()}.log`;
+  try {
+    const handle = await window.showSaveFilePicker({
+      suggestedName,
+      startIn: 'desktop',
+      types: [{ description: 'Archivo de log JecoNAS', accept: { 'text/plain': ['.log', '.txt'] } }]
+    });
+    devFileHandle = handle;
+    devFileName = handle.name || suggestedName;
+    devFileNeedsResume = false;
+    await devIdbSaveHandle(handle);
+
+    const existing = devLines.length ? (devLines.join('\n') + '\n') : '';
+    devPendingFile = [];
+    await devAppendToFile(devBuildHeaderBanner() + existing);
+    if (devModeActive) {
+      devRecord('INFO', 'DEV', `Archivo en Escritorio enlazado: ${devFileName}`, '');
+    }
+    refreshDevModeUI();
+    if (fromManualBtn) toast(`Guardando log en vivo en ${devFileName}`, 'ok');
+    return true;
+  } catch (err) {
+    if (err && err.name === 'AbortError') return false;
+    if (fromManualBtn) toast('No se pudo enlazar archivo en Escritorio: ' + (err?.message || err), 'warn');
+    return false;
+  }
+}
+
+async function devResumeDesktopFile() {
+  if (!devFileHandle) {
+    return devPickDesktopFile(true);
+  }
+  try {
+    const perm = await devFileHandle.requestPermission({ mode: 'readwrite' });
+    if (perm === 'granted') {
+      devFileNeedsResume = false;
+      const pending = devPendingFile.splice(0, devPendingFile.length);
+      const header = `${devTimestamp()} [CLI/DEV] [INFO] Escritura en Escritorio reanudada (${devFileName})\n`;
+      await devAppendToFile(header + (pending.length ? pending.join('\n') + '\n' : ''));
+      refreshDevModeUI();
+      toast('Escritura directa en Escritorio reanudada', 'ok');
+    } else {
+      toast('Permiso denegado para escribir en el archivo', 'warn');
+    }
+  } catch (err) {
+    toast('No se pudo reanudar el archivo: ' + (err?.message || err), 'err');
+  }
+}
+
+function devInstallGlobalHooks() {
+  if (devHooksInstalled || typeof window === 'undefined') return;
+  devHooksInstalled = true;
+
+  window.addEventListener('error', (ev) => {
+    if (!devModeActive) return;
+    const loc = ev.filename ? `${ev.filename}:${ev.lineno || 0}:${ev.colno || 0}` : '';
+    const stack = ev.error && ev.error.stack ? ev.error.stack : loc;
+    devRecord('ERROR', 'JS', ev.message || 'Error JavaScript', stack, true);
+  });
+
+  window.addEventListener('unhandledrejection', (ev) => {
+    if (!devModeActive) return;
+    const reason = ev.reason;
+    const msg = reason instanceof Error ? reason.message : String(reason || 'Promesa rechazada');
+    const stack = reason instanceof Error && reason.stack ? reason.stack : '';
+    devRecord('ERROR', 'PROMISE', msg, stack, true);
+  });
+
+  if (typeof console !== 'undefined') {
+    const origErr = console.error ? console.error.bind(console) : null;
+    const origWarn = console.warn ? console.warn.bind(console) : null;
+    if (origErr) {
+      console.error = function(...args) {
+        if (devModeActive && !devInConsoleHook) {
+          devInConsoleHook = true;
+          try {
+            const txt = args.map(a => a instanceof Error ? `${a.message} ${a.stack || ''}` : (typeof a === 'object' ? JSON.stringify(devRedactObj(a)) : String(a))).join(' ');
+            devRecord('ERROR', 'CONSOLE', txt, '', true);
+          } catch (_) {}
+          devInConsoleHook = false;
+        }
+        return origErr(...args);
+      };
+    }
+    if (origWarn) {
+      console.warn = function(...args) {
+        if (devModeActive && !devInConsoleHook) {
+          devInConsoleHook = true;
+          try {
+            const txt = args.map(a => typeof a === 'object' ? JSON.stringify(devRedactObj(a)) : String(a)).join(' ');
+            devRecord('WARN', 'CONSOLE', txt, '', false);
+          } catch (_) {}
+          devInConsoleHook = false;
+        }
+        return origWarn(...args);
+      };
+    }
+  }
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', (ev) => {
+      if (!devModeActive || !ev.target || !ev.target.closest) return;
+      const el = ev.target.closest('button, a, [data-act], .tab-btn, .subtab-btn');
+      if (!el) return;
+      if (el.id === 'btn-devmode' || el.id === 'btn-devmodal-resume' || el.id === 'btn-devmodal-pick') return;
+      const tag = (el.tagName || '').toLowerCase();
+      const id = el.id ? '#' + el.id : '';
+      const act = el.dataset && el.dataset.act ? ` [${el.dataset.act}]` : '';
+      const txt = (el.innerText || el.title || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+      devRecord('INFO', 'UI', `Click ${tag}${id}${act}`, txt ? `"${txt}"` : '');
+    }, true);
+
+    document.addEventListener('change', (ev) => {
+      if (!devModeActive || !ev.target) return;
+      const el = ev.target;
+      const type = (el.type || '').toLowerCase();
+      if (type === 'password' || DEV_SECRET_KEY_RE.test(el.id || '') || DEV_SECRET_KEY_RE.test(el.name || '')) return;
+      const tag = (el.tagName || '').toLowerCase();
+      if (tag !== 'select' && type !== 'checkbox' && type !== 'radio') return;
+      const id = el.id || el.name || tag;
+      const val = (type === 'checkbox' || type === 'radio') ? String(!!el.checked) : String(el.value || '').slice(0, 80);
+      devRecord('INFO', 'UI', `Cambio ${id} -> ${val}`, '');
+    }, true);
+  }
+}
+
+function devStopTimer() {
+  if (devSyncTimer) {
+    clearInterval(devSyncTimer);
+    devSyncTimer = null;
+  }
+}
+
+function devStartTimer() {
+  devStopTimer();
+  devSyncTimer = setInterval(() => { devSyncTick(false); }, 2500);
+}
+
+async function devFlushClient() {
+  if (!devPendingClient.length) return;
+  const batch = devPendingClient.splice(0, 100);
+  try {
+    const r = await fetch('/api/devlog/client', {
+      method: 'POST',
+      headers: { 'X-JN': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events: batch })
+    });
+    if (!r.ok && r.status !== 401) {
+      devPendingClient = batch.concat(devPendingClient).slice(-200);
+    }
+  } catch (_) {
+    devPendingClient = batch.concat(devPendingClient).slice(-200);
+  }
+}
+
+async function devSyncTick(force = false) {
+  if (!devModeActive) return;
+  if (devFlushInFlight && !force) return;
+  devFlushInFlight = true;
+  try {
+    await devFlushClient();
+    const r = await fetch(`/api/devlog/pull?since=${devLastServerSeq}&src=SRV`);
+    if (r.ok) {
+      const data = await r.json();
+      if (typeof data.enabled === 'boolean' && !data.enabled) {
+        devModeActive = false;
+        devStopTimer();
+        refreshDevModeUI();
+        return;
+      }
+      const entries = Array.isArray(data.entries) ? data.entries : [];
+      for (const e of entries) {
+        if (e.seq && e.seq > devLastServerSeq) devLastServerSeq = e.seq;
+        devPushLine(devFormatServerLine(e), true);
+      }
+      if (typeof data.seq === 'number' && data.seq > devLastServerSeq) {
+        devLastServerSeq = data.seq;
+      }
+    }
+    if (devFileHandle && !devFileNeedsResume && devPendingFile.length) {
+      const chunk = devPendingFile.splice(0, devPendingFile.length).join('\n') + '\n';
+      await devAppendToFile(chunk);
+    }
+    devRenderPreviews();
+  } catch (_) {
+  } finally {
+    devFlushInFlight = false;
+  }
+}
+
+function devRenderPreviews() {
+  const txt = devLines.length ? devLines.slice(-120).join('\n') : (devModeActive ? 'Esperando eventos...' : 'Modo desarrollo desactivado.');
+  ['devmode-preview', 'devmodal-preview'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const atBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < 32;
+    el.textContent = txt;
+    if (atBottom) el.scrollTop = el.scrollHeight;
+  });
+}
+
+function refreshDevModeUI() {
+  const pill = document.getElementById('btn-devmode');
+  if (pill) {
+    pill.style.display = devModeActive ? 'inline-block' : 'none';
+    pill.classList.toggle('needs-resume', !!(devModeActive && devFileNeedsResume));
+    pill.title = devFileNeedsResume
+      ? 'Modo Desarrollo activo — pulsa para reanudar escritura directa en el Escritorio'
+      : 'Modo Desarrollo activo — ver o guardar log';
+  }
+  const tag = document.getElementById('devmode-status-tag');
+  if (tag) {
+    tag.innerText = devModeActive ? 'ACTIVO' : 'INACTIVO';
+    tag.className = 'status-tag ' + (devModeActive ? 'status-yellow' : '');
+  }
+  const toggleBtn = document.getElementById('btn-devmode-toggle');
+  if (toggleBtn) {
+    toggleBtn.innerText = devModeActive ? '⏹ Desactivar Modo Desarrollo' : '🛠 Activar Modo Desarrollo';
+    toggleBtn.className = 'wb-btn ' + (devModeActive ? 'danger' : 'primary');
+  }
+  const disBtn = document.getElementById('btn-devmodal-disable');
+  if (disBtn) {
+    disBtn.innerText = devModeActive ? '⏹ Desactivar Modo Desarrollo' : '🛠 Activar Modo Desarrollo';
+    disBtn.className = 'wb-btn ' + (devModeActive ? 'danger' : 'primary');
+  }
+
+  let fileTxt = 'Modo desarrollo desactivado.';
+  if (devModeActive) {
+    if (devFileHandle && !devFileNeedsResume) {
+      fileTxt = `✍ Escribiendo en vivo en Escritorio: ${devFileName}`;
+    } else if (devFileHandle && devFileNeedsResume) {
+      fileTxt = `⏸ Archivo "${devFileName}" pendiente de reanudar permiso tras recarga (usa ▶ Reanudar o Descargar).`;
+    } else if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
+      fileTxt = 'ℹ Grabando en memoria y en el NAS. Pulsa "Elegir archivo en Escritorio" para escritura en vivo o "Descargar log (.log)".';
+    } else {
+      fileTxt = 'ℹ Grabando en memoria y en el NAS (navegador/HTTP sin guardado directo). Usa "Descargar log (.log)" para guardarlo en tu PC.';
+    }
+  }
+  const st1 = document.getElementById('devmode-file-status');
+  if (st1) st1.innerText = fileTxt;
+  const st2 = document.getElementById('devmodal-file-status');
+  if (st2) st2.innerText = fileTxt;
+  const resBtn = document.getElementById('btn-devmodal-resume');
+  if (resBtn) resBtn.style.display = (devModeActive && devFileNeedsResume) ? 'inline-flex' : 'none';
+
+  devRenderPreviews();
+}
+
+async function initDevModeFromSession(active) {
+  devModeActive = !!active;
+  devInstallGlobalHooks();
+  if (devModeActive) {
+    const savedHandle = await devIdbLoadHandle();
+    if (savedHandle) {
+      devFileHandle = savedHandle;
+      devFileName = savedHandle.name || 'jeconas-dev.log';
+      try {
+        const perm = await savedHandle.queryPermission({ mode: 'readwrite' });
+        devFileNeedsResume = (perm !== 'granted');
+      } catch (_) {
+        devFileNeedsResume = true;
+      }
+    }
+    devStartTimer();
+    await devSyncTick(true);
+  } else {
+    devStopTimer();
+  }
+  refreshDevModeUI();
+}
+
+async function toggleDevMode() {
+  if (!devModeActive) {
+    // Pedir archivo de Escritorio ANTES del await fetch para conservar el gesto de usuario
+    if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
+      await devPickDesktopFile(false);
+    }
+    try {
+      const res = await req('/api/devlog/toggle', { method: 'POST', body: JSON.stringify({ enabled: true }) });
+      devModeActive = !!res.enabled;
+      devInstallGlobalHooks();
+      devLastServerSeq = 0;
+      devStartTimer();
+      await devSyncTick(true);
+      refreshDevModeUI();
+      toast(devFileHandle ? `Modo Desarrollo activado (log en vivo: ${devFileName})` : 'Modo Desarrollo activado', 'ok');
+    } catch (err) {
+      toast('Error activando Modo Desarrollo: ' + err.message, 'err');
+    }
+  } else {
+    try {
+      await devFlushClient();
+      const res = await req('/api/devlog/toggle', { method: 'POST', body: JSON.stringify({ enabled: false }) });
+      if (devFileHandle && !devFileNeedsResume) {
+        const tail = devPendingFile.splice(0, devPendingFile.length);
+        const endLine = `${devTimestamp()} [SRV/SYSTEM] [INFO] === MODO DESARROLLO DESACTIVADO ===`;
+        devPushLine(endLine, false);
+        await devAppendToFile((tail.length ? tail.join('\n') + '\n' : '') + endLine + '\n');
+      }
+      devModeActive = !!res.enabled;
+      devStopTimer();
+      refreshDevModeUI();
+      toast('Modo Desarrollo desactivado', 'info');
+    } catch (err) {
+      toast('Error desactivando Modo Desarrollo: ' + err.message, 'err');
+    }
+  }
+}
+
+function openDevLogModal() {
+  refreshDevModeUI();
+  showModal('modal-devlog');
+  if (devModeActive) devSyncTick(true);
+}
+
+function devAddManualNote() {
+  const inp = document.getElementById('devmodal-note-input');
+  if (!inp) return;
+  const txt = inp.value.trim();
+  if (!txt) return;
+  if (!devModeActive) {
+    toast('Activa primero el Modo Desarrollo para añadir notas al log', 'warn');
+    return;
+  }
+  devRecord('INFO', 'NOTE', txt, '', true);
+  inp.value = '';
+  toast('Nota registrada en el log', 'ok');
+}
+
+async function clearDevLog() {
+  try {
+    await req('/api/devlog/clear', { method: 'POST', body: '{}' });
+    devLines = [];
+    devPendingClient = [];
+    devPendingFile = [];
+    devLastServerSeq = 0;
+    refreshDevModeUI();
+    toast('Log de desarrollo limpiado', 'info');
+  } catch (err) {
+    toast('Error limpiando log: ' + err.message, 'err');
+  }
+}
+
+async function downloadDevLog() {
+  try {
+    await devFlushClient();
+  } catch (_) {}
+  const hostRaw = (document.getElementById('top-host')?.innerText || 'jeconas').trim();
+  const host = hostRaw.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'jeconas';
+  let fname = `jeconas-dev-${host}-${devFileStamp()}.log`;
+  let blobText = '';
+  try {
+    const r = await fetch('/api/devlog/download');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const cd = r.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename="([^"]+)"/);
+    if (m && m[1]) fname = m[1];
+    blobText = await r.text();
+  } catch (_) {
+    blobText = devBuildHeaderBanner() + devLines.join('\n') + '\n';
+  }
+  const blob = new Blob([blobText], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fname;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1000);
+  toast(`Log descargado: ${fname}`, 'ok');
 }

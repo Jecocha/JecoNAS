@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 // ================================================================ RUSTDESK SERVER 1.1.16 (hbbs + hbbr)
@@ -499,4 +503,240 @@ func postRustDeskAction(r *http.Request) (any, error) {
 		return nil, bad("acción de RustDesk inválida")
 	}
 	return H{"ok": true, "config": c, "status": readRustDeskStatus()}, nil
+}
+
+// ---------------------------------------------------------------- AUTO-CONFIGURADOR CLIENTE RUSTDESK
+
+const rustDeskWinSetupPath = "/usr/share/jeconas/JecoNAS-RustDesk-Setup.exe"
+
+var reRustDeskSafeFile = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+func rustDeskExtractReqHost(rHost string) string {
+	h := strings.TrimSpace(rHost)
+	if h == "" {
+		return ""
+	}
+	if parsed, _, err := net.SplitHostPort(h); err == nil {
+		h = parsed
+	}
+	return strings.Trim(h, "[]")
+}
+
+func rustDeskPrimaryLANIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	fallback := ""
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			v4 := ipNet.IP.To4()
+			if v4 == nil || v4.IsLoopback() || v4.IsLinkLocalUnicast() {
+				continue
+			}
+			s := v4.String()
+			if ifc.Name == "eth0" || ifc.Name == "bond0" || ifc.Name == "br0" {
+				return s
+			}
+			if fallback == "" {
+				fallback = s
+			}
+		}
+	}
+	return fallback
+}
+
+func validRustDeskHost(h string) bool {
+	h = strings.TrimSpace(strings.Trim(h, "[]"))
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	return reRelayHost.MatchString(h)
+}
+
+func encodeRustDeskClientConfig(idServer, relayServer, pubKey string) string {
+	payload := struct {
+		Host  string `json:"host"`
+		Relay string `json:"relay"`
+		Key   string `json:"key"`
+	}{
+		Host:  idServer,
+		Relay: relayServer,
+		Key:   pubKey,
+	}
+	raw, _ := json.Marshal(payload)
+	b64 := strings.TrimRight(base64.StdEncoding.EncodeToString(raw), "=")
+	b := []byte(b64)
+	for i, j := 0, len(b)-1; i < j; i, j = i+1, j-1 {
+		b[i], b[j] = b[j], b[i]
+	}
+	return string(b)
+}
+
+func rustDeskWinSetupAvailable() bool {
+	if mock {
+		return true
+	}
+	info, err := os.Lstat(rustDeskWinSetupPath)
+	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
+}
+
+type rustDeskResolvedClient struct {
+	Host            string
+	IDServer        string
+	RelayServer     string
+	PublicKey       string
+	ConfigString    string
+	WinSetupReady   bool
+	QRDataURI       string
+}
+
+func resolveRustDeskClient(rawHost, reqHost string) (*rustDeskResolvedClient, error) {
+	cfg := loadRustDeskConfig()
+	pubKey := readRustDeskPublicKey(cfg.DataDir)
+	if mock && pubKey == "" && rustDeskBinDir() != "" {
+		pubKey = "mock-rustdesk-ed25519-key=="
+	}
+	if boolOrTrue(cfg.RequireKey) && pubKey == "" {
+		return nil, bad("aún no se ha generado la clave pública id_ed25519.pub; inicia RustDesk Server una vez")
+	}
+
+	host := strings.TrimSpace(rawHost)
+	if host != "" {
+		host = strings.Trim(host, "[]")
+		if !validRustDeskHost(host) {
+			return nil, bad("dirección IP o dominio de servidor inválido (sin http:// ni puerto)")
+		}
+	} else if cfg.RelayHost != "" && validRustDeskHost(cfg.RelayHost) {
+		host = cfg.RelayHost
+	} else if rh := rustDeskExtractReqHost(reqHost); validRustDeskHost(rh) {
+		host = rh
+	} else if lan := rustDeskPrimaryLANIP(); lan != "" {
+		host = lan
+	} else {
+		host = "127.0.0.1"
+	}
+
+	idServer := host
+	if strings.Contains(host, ":") {
+		idServer = "[" + host + "]"
+	}
+	if cfg.IDPort != 0 && cfg.IDPort != 21116 {
+		idServer = net.JoinHostPort(host, strconv.Itoa(cfg.IDPort))
+	}
+
+	relayServer := host
+	if strings.Contains(host, ":") {
+		relayServer = "[" + host + "]"
+	}
+	if cfg.RelayPort != 0 && cfg.RelayPort != 21117 {
+		relayServer = net.JoinHostPort(host, strconv.Itoa(cfg.RelayPort))
+	}
+
+	cfgStr := encodeRustDeskClientConfig(idServer, relayServer, pubKey)
+	qrData := ""
+	if png, err := qrcode.Encode("config="+cfgStr, qrcode.Medium, 256); err == nil {
+		qrData = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+	}
+
+	return &rustDeskResolvedClient{
+		Host:          host,
+		IDServer:      idServer,
+		RelayServer:   relayServer,
+		PublicKey:     pubKey,
+		ConfigString:  cfgStr,
+		WinSetupReady: rustDeskWinSetupAvailable(),
+		QRDataURI:     qrData,
+	}, nil
+}
+
+func getRustDeskClientConfig(r *http.Request) (any, error) {
+	rc, err := resolveRustDeskClient(r.URL.Query().Get("host"), r.Host)
+	if err != nil {
+		return nil, err
+	}
+	return H{
+		"host":          rc.Host,
+		"idServer":      rc.IDServer,
+		"relayServer":   rc.RelayServer,
+		"publicKey":     rc.PublicKey,
+		"configString":  rc.ConfigString,
+		"qr":            rc.QRDataURI,
+		"winSetupReady": rc.WinSetupReady,
+	}, nil
+}
+
+func buildRustDeskSetupTrailer(rc *rustDeskResolvedClient) []byte {
+	obj := struct {
+		Host         string `json:"host"`
+		Relay        string `json:"relay"`
+		Key          string `json:"key"`
+		ConfigString string `json:"configString"`
+	}{
+		Host:         rc.IDServer,
+		Relay:        rc.RelayServer,
+		Key:          rc.PublicKey,
+		ConfigString: rc.ConfigString,
+	}
+	jb, _ := json.Marshal(obj)
+	return []byte(fmt.Sprintf("\nJNRD_CFG_BEGIN\n%s\nJNRD_CFG_END:%08x\n", string(jb), len(jb)))
+}
+
+func handleRustDeskWinSetupDownload(w http.ResponseWriter, r *http.Request) {
+	rc, err := resolveRustDeskClient(r.URL.Query().Get("host"), r.Host)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, H{"error": err.Error()})
+		return
+	}
+	trailer := buildRustDeskSetupTrailer(rc)
+	safeHost := reRustDeskSafeFile.ReplaceAllString(rc.Host, "_")
+	safeHost = strings.Trim(safeHost, "_")
+	if safeHost == "" {
+		safeHost = "nas"
+	}
+	fname := fmt.Sprintf("JecoNAS-RustDesk-Setup-%s.exe", safeHost)
+
+	if mock {
+		w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte("MZ-mock-JecoNAS-RustDesk-Setup"))
+		_, _ = w.Write(trailer)
+		return
+	}
+
+	f, err := os.OpenFile(rustDeskWinSetupPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, H{"error": "ejecutable JecoNAS-RustDesk-Setup.exe no incluido en esta imagen"})
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		writeJSON(w, http.StatusNotFound, H{"error": "ejecutable JecoNAS-RustDesk-Setup.exe no válido"})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size()+int64(len(trailer)), 10))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.Copy(w, f)
+	_, _ = w.Write(trailer)
 }

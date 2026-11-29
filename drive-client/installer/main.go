@@ -114,7 +114,7 @@ func doInstall() {
 	runHidden(regExe, "add", uninstKey, "/v", "NoRepair", "/t", "REG_DWORD", "/d", "1", "/f")
 
 	_ = exec.Command(appExe, "--open").Start()
-	msgBox(appName+" instalado", appName+" se ha instalado correctamente y ya esta ejecutandose en la bandeja del sistema.\n\nSe abrira la configuracion en tu navegador para vincular tu JecoNAS.", mbOK|mbIconInfo)
+	msgBox(appName+" instalado", appName+" se ha instalado correctamente y ya esta ejecutandose en la bandeja del sistema.\n\nSe abrira la ventana de JecoBackUp Drive para vincular tu JecoNAS.", mbOK|mbIconInfo)
 }
 
 func doUninstall() {

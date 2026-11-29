@@ -12,9 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -202,11 +200,8 @@ func startLocalUI() {
 		if !checkCSRF(w, r) {
 			return
 		}
-		ps := `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Selecciona la carpeta local para JecoBackUp Drive'; $f.ShowNewFolderButton = $true; $top = New-Object System.Windows.Forms.Form; $top.TopMost = $true; if ($f.ShowDialog($top) -eq 'OK') { [Console]::Out.Write($f.SelectedPath) }`
-		cmd := exec.Command(sys32Exe(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", ps)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		out, _ := cmd.Output()
-		writeJSON(w, 200, map[string]string{"path": strings.TrimSpace(string(out))})
+		p := pickFolderNative("Selecciona la carpeta local para JecoBackUp Drive")
+		writeJSON(w, 200, map[string]string{"path": p})
 	})
 	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, r *http.Request) {
 		if !checkCSRF(w, r) {

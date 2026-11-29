@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>JecoNAS OS 1.9.1 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.9.1">
-  <link rel="stylesheet" href="style.css?v=1.9.1">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.10.0">
+  <link rel="stylesheet" href="style.css?v=1.10.0">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.9.1</span>
+      <span class="badge" id="top-version">1.10.0</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -28,6 +28,7 @@
       <div class="stat-pill"><span class="lbl">RAM:</span><span class="val" id="top-ram">0 / 512 MB</span></div>
       <div class="stat-pill"><span class="lbl">UPTIME:</span><span class="val" id="top-uptime">0h 00m</span></div>
       <button class="btn-logout" id="btn-tasks" onclick="openTasksModal()" title="Ver tareas en curso e historial">📋 Tareas<span id="tasks-badge" class="badge" style="display:none; margin-left:5px; font-size:10px; padding:1px 5px;">0</span></button>
+      <button class="btn-logout btn-dev-pill" id="btn-devmode" onclick="openDevLogModal()" style="display:none;" title="Modo Desarrollo activo — ver o guardar log">🛠 DEV</button>
       <button class="btn-logout" id="btn-admin-pass" onclick="openAdminPassModal()" title="Cambiar clave de acceso al panel">🔑 Clave</button>
       <button class="btn-logout" onclick="logout()">Salir</button>
     </div>
@@ -42,7 +43,7 @@
       <div class="sidebar-section">Sistema NAS</div>
       <button class="tab-btn" data-tab="red"><span class="tab-ico">🌐</span><span class="tab-lbl">RED</span></button>
       <button class="tab-btn" data-tab="almacenamiento"><span class="tab-ico">💾</span><span class="tab-lbl">ALMACENAMIENTO</span></button>
-      <button class="tab-btn" data-tab="compartido"><span class="tab-ico">📂</span><span class="tab-lbl">COMPARTIDO</span></button>
+      <button class="tab-btn" data-tab="compartido"><span class="tab-ico">📂</span><span class="tab-lbl">SHARES</span></button>
       <button class="tab-btn" data-tab="usuarios"><span class="tab-ico">👥</span><span class="tab-lbl">USUARIOS</span></button>
       <div class="sidebar-section">Hardware</div>
       <button class="tab-btn" data-tab="energia"><span class="tab-ico">⚡</span><span class="tab-lbl">ENERGIA</span></button>
@@ -56,6 +57,7 @@
     <section id="view-inicio" class="view active">
       <div class="subtab-bar">
         <button class="subtab-btn active" id="home-subtab-overview" onclick="switchHomeSubtab('overview')">Resumen del Sistema</button>
+        <button class="subtab-btn" id="home-subtab-procs" onclick="switchHomeSubtab('procs')">Procesos (CPU / RAM)</button>
         <button class="subtab-btn" id="home-subtab-lcdbtn" onclick="switchHomeSubtab('lcdbtn')">LCD &amp; Botón Backup</button>
       </div>
 
@@ -143,7 +145,10 @@
         <div class="wb-card">
           <div class="wb-card-header">
             <span>ACTIVIDAD CPU (%)</span>
-            <span id="cpu-chart-lbl" style="font-size:10px; color:var(--accent-text); font-family:var(--font-mono);">-</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span id="cpu-chart-lbl" style="font-size:10px; color:var(--accent-text); font-family:var(--font-mono);">-</span>
+              <button type="button" class="wb-btn" style="padding:1px 6px; font-size:10px;" onclick="switchHomeSubtab('procs')" title="Ver qué procesos están consumiendo CPU o RAM">Procesos</button>
+            </div>
           </div>
           <div class="wb-card-body">
             <canvas id="cpu-chart" width="460" height="115" style="width: 100%; height: 115px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
@@ -190,6 +195,46 @@
         </div>
       </div>
       </div> <!-- /home-panel-overview -->
+
+      <!-- Apartado: Procesos del Sistema (CPU / RAM en vivo) -->
+      <div id="home-panel-procs" style="display:none;">
+        <div class="grid-4" style="margin-bottom:10px;">
+          <div class="wb-card"><div class="wb-card-body"><div class="kv-row"><span class="k">CPU Sistema:</span><span class="v" id="proc-summary-cpu">-</span></div></div></div>
+          <div class="wb-card"><div class="wb-card-body"><div class="kv-row"><span class="k">Load Avg (1/5/15m):</span><span class="v" id="proc-summary-load">-</span></div></div></div>
+          <div class="wb-card"><div class="wb-card-body"><div class="kv-row"><span class="k">RAM Usada:</span><span class="v" id="proc-summary-ram">-</span></div></div></div>
+          <div class="wb-card"><div class="wb-card-body"><div class="kv-row"><span class="k">Procesos (Activos):</span><span class="v" id="proc-summary-total">-</span></div></div></div>
+        </div>
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>PROCESOS EN EJECUCIÓN (MONITOR CPU / RAM EN VIVO)</span>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <select id="proc-sort" class="form-control" style="width:auto; padding:2px 6px; font-size:11px;" onchange="loadProcesses()">
+                <option value="cpu">Ordenar por CPU %</option>
+                <option value="mem">Ordenar por RAM</option>
+              </select>
+              <input type="text" id="proc-filter" class="form-control" placeholder="Filtrar proceso..." style="width:150px; padding:2px 6px; font-size:11px;" oninput="renderProcesses()">
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--text-dim); cursor:pointer;"><input type="checkbox" id="proc-hide-idle" onchange="renderProcesses()"> Ocultar 0% CPU</label>
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--text-dim); cursor:pointer;"><input type="checkbox" id="proc-auto" checked onchange="toggleProcAuto()"> Auto 3s</label>
+              <button type="button" class="wb-btn" onclick="loadProcesses()">Refrescar</button>
+            </div>
+          </div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="wb-table" id="table-procs">
+              <thead>
+                <tr>
+                  <th>PID</th>
+                  <th>Usuario</th>
+                  <th style="min-width:130px;">CPU %</th>
+                  <th>RAM</th>
+                  <th>Estado</th>
+                  <th>Proceso / Comando</th>
+                </tr>
+              </thead>
+              <tbody><tr><td colspan="6" style="color:var(--text-dim);">Cargando procesos...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div> <!-- /home-panel-procs -->
 
       <!-- Apartado dedicado: PANTALLA LCD (CARRUSEL 2x16) & BOTÓN FRONTAL BACKUP -->
       <div id="home-panel-lcdbtn" style="display:none;">
@@ -352,6 +397,7 @@
       <div class="subtab-bar">
         <button class="subtab-btn active" id="stor-subtab-disks" onclick="switchStorageSubtab('disks')">Discos y RAID</button>
         <button class="subtab-btn" id="stor-subtab-vols" onclick="switchStorageSubtab('vols')">Volúmenes BTRFS</button>
+        <button class="subtab-btn" id="stor-subtab-files" onclick="switchStorageSubtab('files')">Explorador de Archivos</button>
         <button class="subtab-btn" id="stor-subtab-snaps" onclick="switchStorageSubtab('snaps')">Snapshots <span class="subtab-dot" id="dot-stor-snaps"></span></button>
         <button class="subtab-btn" id="stor-subtab-maint" onclick="switchStorageSubtab('maint')">SMART y Scrub <span class="subtab-dot" id="dot-stor-maint"></span></button>
         <button class="subtab-btn" id="stor-subtab-backups" onclick="switchStorageSubtab('backups')">Copias de Seguridad</button>
@@ -387,10 +433,10 @@
         </div>
       </div>
 
-      <!-- Arrays RAID mdadm -->
+      <!-- Arrays RAID mdadm (Datos) -->
       <div class="wb-card">
         <div class="wb-card-header">
-          <span>ARRAYS RAID (MDADM)</span>
+          <span>ARRAYS RAID DE DATOS (MDADM)</span>
           <div style="display:flex; gap:6px; align-items:center;">
             <button class="wb-btn" onclick="loadStorage()">Refrescar</button>
             <button class="wb-btn primary" onclick="openCreateVolModal()">+ Crear Array / Volumen</button>
@@ -413,6 +459,33 @@
           </table>
         </div>
       </div>
+
+      <!-- Particiones internas del sistema (SO / Swap) -->
+      <details class="wb-card sys-arrays-details" id="sys-arrays-details" style="display:none;">
+        <summary class="wb-card-header sys-arrays-summary">
+          <span class="sys-arrays-title">PARTICIONES DEL SISTEMA (SO / SWAP)</span>
+          <span class="status-tag status-green" id="sys-arrays-badge">SO OK</span>
+        </summary>
+        <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+          <div style="padding:8px 12px; font-size:11px; color:var(--text-dim); border-bottom:1px solid var(--border);">
+            Particiones internas del sistema operativo Debian/JecoNAS (4 GB raíz en <code>/dev/md0</code> y 512 MB swap en <code>/dev/md1</code>) en espejo automático RAID1 para permitir añadir discos o cambiar bahías sin reinstalar. El resto de la capacidad de cada disco queda libre para tus volúmenes de datos.
+          </div>
+          <table class="wb-table" id="table-sys-arrays">
+            <thead>
+              <tr>
+                <th>Partición</th>
+                <th>Nivel</th>
+                <th>Estado</th>
+                <th>Dispositivos Miembro</th>
+                <th>Capacidad</th>
+                <th>Sincronización / Rebuild</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </details>
 
       </div> <!-- /stor-panel-disks -->
 
@@ -560,6 +633,39 @@
                   <th>Programación</th>
                   <th>Última Ejecución</th>
                   <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="stor-panel-files" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>EXPLORADOR DE ARCHIVOS WEB (VOLÚMENES MONTADOS)</span>
+            <div class="btn-group">
+              <button class="wb-btn" onclick="createFolderPrompt()">+ Nueva Carpeta</button>
+              <label class="wb-btn primary" style="cursor:pointer;">↑ Subir Archivos<input type="file" id="files-upload-input" multiple style="display:none;" onchange="uploadSelectedFiles(this.files)"></label>
+              <button class="wb-btn" onclick="loadFiles(currentFilesDir)">Refrescar</button>
+            </div>
+          </div>
+          <div class="wb-card-body" style="border-bottom:1px solid var(--border); padding:8px 10px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <select id="files-vol-sel" class="form-control" style="max-width:170px;" onchange="loadFiles(this.value)"></select>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-dim); cursor:pointer; user-select:none;"><input type="checkbox" id="files-show-hidden" onchange="loadFiles(currentFilesDir)"> Mostrar ocultos</label>
+            <div id="files-breadcrumb" style="flex:1; display:flex; gap:4px; flex-wrap:wrap; align-items:center; font-family:var(--font-mono); font-size:11px;"></div>
+          </div>
+          <div id="files-upload-prog" style="display:none; padding:6px 10px; border-bottom:1px solid var(--border); background:var(--bg-subpanel); font-size:11px; font-family:var(--font-mono);"></div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="wb-table" id="table-files">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Tipo</th>
+                  <th>Tamaño</th>
+                  <th>Modificado</th>
                   <th>Acciones</th>
                 </tr>
               </thead>
@@ -1012,7 +1118,6 @@
         <button class="subtab-btn active" id="shr-subtab-shares" onclick="switchSharesSubtab('shares')">Carpetas y Servicios</button>
         <button class="subtab-btn" id="shr-subtab-ftprsync" onclick="switchSharesSubtab('ftprsync')">FTP y Rsync <span class="subtab-dot" id="dot-shr-ftprsync"></span></button>
         <button class="subtab-btn" id="shr-subtab-sessions" onclick="switchSharesSubtab('sessions')">Conexiones Activas</button>
-        <button class="subtab-btn" id="shr-subtab-files" onclick="switchSharesSubtab('files')">Explorador de Archivos</button>
       </div>
 
       <div id="shr-panel-shares">
@@ -1129,38 +1234,6 @@
         </div>
       </div> <!-- /shr-panel-sessions -->
 
-      <div id="shr-panel-files" style="display:none;">
-        <div class="wb-card">
-          <div class="wb-card-header">
-            <span>EXPLORADOR DE ARCHIVOS WEB (VOLÚMENES MONTADOS)</span>
-            <div class="btn-group">
-              <button class="wb-btn" onclick="createFolderPrompt()">+ Nueva Carpeta</button>
-              <label class="wb-btn primary" style="cursor:pointer;">↑ Subir Archivos<input type="file" id="files-upload-input" multiple style="display:none;" onchange="uploadSelectedFiles(this.files)"></label>
-              <button class="wb-btn" onclick="loadFiles(currentFilesDir)">Refrescar</button>
-            </div>
-          </div>
-          <div class="wb-card-body" style="border-bottom:1px solid var(--border); padding:8px 10px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-            <select id="files-vol-sel" class="form-control" style="max-width:170px;" onchange="loadFiles(this.value)"></select>
-            <label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-dim); cursor:pointer; user-select:none;"><input type="checkbox" id="files-show-hidden" onchange="loadFiles(currentFilesDir)"> Mostrar ocultos</label>
-            <div id="files-breadcrumb" style="flex:1; display:flex; gap:4px; flex-wrap:wrap; align-items:center; font-family:var(--font-mono); font-size:11px;"></div>
-          </div>
-          <div id="files-upload-prog" style="display:none; padding:6px 10px; border-bottom:1px solid var(--border); background:var(--bg-subpanel); font-size:11px; font-family:var(--font-mono);"></div>
-          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
-            <table class="wb-table" id="table-files">
-              <thead>
-                <tr>
-                  <th>Nombre</th>
-                  <th>Tipo</th>
-                  <th>Tamaño</th>
-                  <th>Modificado</th>
-                  <th>Acciones</th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
     </section>
 
     <!-- 6. APPS (Aplicaciones Nativas RN104 armhf) -->
@@ -1264,6 +1337,29 @@
               <button type="submit" class="wb-btn primary">Guardar Configuración RustDesk</button>
             </div>
           </form>
+
+          <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
+            <div style="font-size:11px; font-weight:700; color:var(--accent-text); text-transform:uppercase; margin-bottom:6px; font-family:var(--font-mono);">CONFIGURACIÓN RÁPIDA DE CLIENTES (WINDOWS / MÓVIL / LINUX)</div>
+            <p style="font-size:11px; color:var(--text-dim); margin-bottom:8px;">Descarga el auto-configurador para Windows (instala y configura RustDesk en 1 clic con tu NAS), copia la cadena oficial o escanea el código QR desde Android/iOS.</p>
+            <div class="form-row" style="align-items:flex-end; margin-bottom:8px;">
+              <div class="form-group" style="max-width:260px;">
+                <label>IP / Dominio para el cliente:</label>
+                <input type="text" id="rd-client-host" class="form-control" placeholder="ej. 192.168.1.50 o nas.midominio.com">
+              </div>
+              <div class="form-group" style="flex:0 0 auto; display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="wb-btn primary" onclick="downloadRustDeskSetup()">⬇ Auto-Configurador Windows (.exe)</button>
+                <button type="button" class="wb-btn" onclick="copyRustDeskConfigString()">📋 Copiar cadena config</button>
+                <button type="button" class="wb-btn" onclick="toggleRustDeskQR()">📱 Código QR móvil</button>
+              </div>
+            </div>
+            <div id="rd-qr-box" style="display:none; background:#fff; padding:10px; border-radius:6px; border:1px solid var(--border); width:max-content; align-items:center; gap:12px;">
+              <img id="rd-qr-img" alt="QR RustDesk" style="width:170px; height:170px; display:block;">
+              <div style="color:#0f172a; font-size:11px; max-width:240px;">
+                <b>RustDesk Móvil (Android / iOS)</b><br>
+                Abre <b>Ajustes → Red → Servidor ID/Relay</b> y pulsa el icono de cámara QR para aplicar servidor y clave automáticamente.
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1699,6 +1795,35 @@
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button type="button" class="wb-btn primary" onclick="downloadCACert()">⬇ Descargar CA (jeconas-ca.crt)</button>
               <button type="button" class="wb-btn" onclick="regenLocalCert()">↻ Regenerar certificado para IP actual</button>
+            </div>
+          </div>
+
+          <div class="wb-card">
+            <div class="wb-card-header">
+              <span>ASISTENTE DE CONFIGURACIÓN INICIAL</span>
+              <span class="status-tag status-green">RN104 + x86-64</span>
+            </div>
+            <div class="wb-card-body">
+              <p style="color:var(--text-dim); margin-bottom:10px;">Vuelve a abrir el asistente guiado de 5 pasos para revisar la contraseña de administrador, nombre del NAS, zona horaria/NTP, red, creación/montaje de volumen Btrfs/RAID y alertas.</p>
+              <button type="button" class="wb-btn primary" onclick="openSetupWizard(false)">🧙 Ejecutar Asistente de Configuración</button>
+            </div>
+          </div>
+
+          <div class="wb-card">
+            <div class="wb-card-header">
+              <span>MODO DESARROLLO (LOG EN ESCRITORIO)</span>
+              <span class="status-tag" id="devmode-status-tag">INACTIVO</span>
+            </div>
+            <div class="wb-card-body">
+              <p style="color:var(--text-dim); margin-bottom:10px;">Registra en vivo tus clics, errores JS/consola, peticiones API y comandos/errores del NAS (ocultando contraseñas y tokens). En Edge/Chrome sobre HTTPS escribe directamente en un archivo <code>.log</code> de tu Escritorio y permite descargarlo en cualquier momento.</p>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                <button type="button" class="wb-btn primary" id="btn-devmode-toggle" onclick="toggleDevMode()">🛠 Activar Modo Desarrollo</button>
+                <button type="button" class="wb-btn" id="btn-devmode-pick" onclick="devPickDesktopFile(true)">📂 Elegir archivo en Escritorio...</button>
+                <button type="button" class="wb-btn" id="btn-devmode-download" onclick="downloadDevLog()">⬇ Descargar log (.log)</button>
+                <button type="button" class="wb-btn" id="btn-devmode-clear" onclick="clearDevLog()">🗑 Limpiar</button>
+              </div>
+              <div id="devmode-file-status" style="font-size:11px; color:var(--text-dim); margin-bottom:6px; font-family:var(--font-mono);">Modo desarrollo desactivado.</div>
+              <pre id="devmode-preview" class="devlog-pre">Modo desarrollo desactivado.</pre>
             </div>
           </div>
         </div>
@@ -2725,6 +2850,302 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.9.1"></script>
+
+  <!-- Setup Wizard Modal (First Boot & Relaunchable) -->
+  <div class="modal-overlay" id="modal-setup-wizard">
+    <div class="modal-box wizard-box">
+      <div class="modal-header">
+        <span id="wiz-title">🧙 Asistente de Configuración Inicial — JecoNAS</span>
+        <button type="button" class="modal-close" id="wiz-close-btn" onclick="closeSetupWizard()">&times;</button>
+      </div>
+      <div class="modal-body" style="max-height:74vh; overflow-y:auto;">
+        <div class="wizard-stepper" id="wiz-stepper">
+          <div class="wizard-step-pill active" id="wiz-pill-1">1. Seguridad</div>
+          <div class="wizard-step-pill" id="wiz-pill-2">2. Red</div>
+          <div class="wizard-step-pill" id="wiz-pill-3">3. Discos/RAID</div>
+          <div class="wizard-step-pill" id="wiz-pill-4">4. Alertas</div>
+          <div class="wizard-step-pill" id="wiz-pill-5">5. Resumen</div>
+        </div>
+
+        <!-- Paso 1: Seguridad y Sistema -->
+        <div id="wiz-step-1">
+          <div id="wiz-firstboot-banner" style="background:var(--warning-bg); border:1px solid var(--warning); color:var(--warning); padding:8px 10px; border-radius:4px; margin-bottom:10px; font-size:11px; display:none;">
+            ⚠ Primer arranque detectado: configura tu nueva contraseña de administrador, el nombre del NAS y la zona horaria antes de usar el panel.
+          </div>
+          <div id="wiz-pass-section" style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:10px; margin-bottom:10px;">
+            <div style="font-weight:700; color:var(--accent-text); margin-bottom:6px; font-size:11px;" id="wiz-pass-hdr">SEGURIDAD — CONTRASEÑA DE ADMINISTRADOR (admin)</div>
+            <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;" id="wiz-pass-hint">La contraseña inicial por defecto es <code>password</code>. Debes elegir una clave nueva (mínimo 8 caracteres; también se sincroniza con SSH/Samba).</div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Contraseña actual:</label>
+                <input type="password" id="wiz-old-pass" class="form-control" placeholder="password (si no se cambió)">
+              </div>
+              <div class="form-group">
+                <label>Nueva contraseña (mín. 8 caracteres):</label>
+                <input type="password" id="wiz-new-pass" class="form-control" minlength="8" oninput="wizCheckPassMatch()">
+              </div>
+              <div class="form-group" id="wiz-new-pass2-wrap">
+                <label>Repetir nueva contraseña:</label>
+                <input type="password" id="wiz-new-pass2" class="form-control" minlength="8" oninput="wizCheckPassMatch()">
+              </div>
+            </div>
+            <div id="wiz-pass-mismatch" style="display:none; color:var(--danger); font-size:11px; margin-bottom:6px;">Las contraseñas nuevas no coinciden.</div>
+            <label class="form-check"><input type="checkbox" id="wiz-show-pass" onchange="wizTogglePass(this.checked)"> Mostrar contraseñas</label>
+          </div>
+
+          <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:10px;">
+            <div style="font-weight:700; color:var(--accent-text); margin-bottom:6px; font-size:11px;">IDENTIDAD Y HORA DEL SISTEMA</div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Nombre del NAS (Hostname):</label>
+                <input type="text" id="wiz-hostname" class="form-control" value="jeconas" placeholder="ej: jeronas">
+              </div>
+              <div class="form-group">
+                <label>Zona Horaria:</label>
+                <select id="wiz-timezone" class="form-control"></select>
+              </div>
+            </div>
+            <div class="form-row" style="align-items:center;">
+              <div class="form-group" style="margin-bottom:0;">
+                <label class="form-check"><input type="checkbox" id="wiz-ntp" checked onchange="document.getElementById('wiz-ntp-servers-wrap').style.display=this.checked?'block':'none'"> Sincronización automática de hora por NTP</label>
+              </div>
+              <div class="form-group" id="wiz-ntp-servers-wrap" style="margin-bottom:0;">
+                <input type="text" id="wiz-ntp-servers" class="form-control" placeholder="0.es.pool.ntp.org 1.es.pool.ntp.org">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Paso 2: Red -->
+        <div id="wiz-step-2" style="display:none;">
+          <div id="wiz-net-locked-banner" style="background:var(--warning-bg); border:1px solid var(--warning); color:var(--warning); padding:8px 10px; border-radius:4px; margin-bottom:10px; font-size:11px; display:none;">
+            ⚠ Hay un modo de red avanzado activo (Bonding, Bridge o Router). Se recomienda mantener la configuración actual y ajustarla desde la pestaña RED.
+          </div>
+          <div id="wiz-net-info" style="font-size:11px; color:var(--text-dim); margin-bottom:10px; font-family:var(--font-mono);"></div>
+
+          <label class="wizard-option-card selected" id="wiz-net-card-keep" onclick="wizSelectNetMode('keep')">
+            <input type="radio" name="wiz-net-mode" value="keep" checked onchange="wizRenderNetwork()">
+            <div>
+              <div class="wizard-option-title">Mantener configuración de red actual</div>
+              <div class="wizard-option-desc">Conserva tu dirección IP y puerta de enlace actuales sin reiniciar la tarjeta de red.</div>
+            </div>
+          </label>
+          <label class="wizard-option-card" id="wiz-net-card-dhcp" onclick="wizSelectNetMode('dhcp')">
+            <input type="radio" name="wiz-net-mode" value="dhcp" onchange="wizRenderNetwork()">
+            <div>
+              <div class="wizard-option-title">IP automática por DHCP</div>
+              <div class="wizard-option-desc">El router asigna la dirección IP y los servidores DNS automáticamente al arrancar.</div>
+            </div>
+          </label>
+          <label class="wizard-option-card" id="wiz-net-card-static" onclick="wizSelectNetMode('static')">
+            <input type="radio" name="wiz-net-mode" value="static" onchange="wizRenderNetwork()">
+            <div>
+              <div class="wizard-option-title">Configurar IP fija manual (recomendado en servidores NAS)</div>
+              <div class="wizard-option-desc">Fija una IP estática en la LAN para entrar siempre por la misma dirección tras cada reinicio.</div>
+            </div>
+          </label>
+
+          <div id="wiz-net-iface-wrap" style="display:none; background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:10px; margin-top:8px;">
+            <div class="form-row">
+              <div class="form-group">
+                <label>Interfaz Ethernet:</label>
+                <select id="wiz-net-iface" class="form-control"></select>
+              </div>
+              <div class="form-group" id="wiz-net-dns-single-wrap">
+                <label>Servidores DNS (opcional):</label>
+                <div style="display:flex; gap:6px;">
+                  <input type="text" id="wiz-net-dns1" class="form-control" placeholder="1.1.1.1">
+                  <input type="text" id="wiz-net-dns2" class="form-control" placeholder="8.8.8.8">
+                </div>
+              </div>
+            </div>
+            <div id="wiz-net-static-fields" style="display:none;">
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Dirección IP IPv4:</label>
+                  <input type="text" id="wiz-net-ip" class="form-control" placeholder="192.168.1.50">
+                </div>
+                <div class="form-group">
+                  <label>Máscara de red:</label>
+                  <input type="text" id="wiz-net-mask" class="form-control" value="255.255.255.0">
+                </div>
+                <div class="form-group">
+                  <label>Puerta de enlace (Gateway):</label>
+                  <input type="text" id="wiz-net-gw" class="form-control" placeholder="192.168.1.1">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Paso 3: Almacenamiento / RAID -->
+        <div id="wiz-step-3" style="display:none;">
+          <div id="wiz-stor-existing-banner" style="background:rgba(16,185,129,0.12); border:1px solid var(--success); color:var(--text-main); padding:8px 10px; border-radius:4px; margin-bottom:10px; font-size:11px; display:none;"></div>
+
+          <label class="wizard-option-card selected" id="wiz-stor-card-skip" onclick="wizSelectStorMode('skip')">
+            <input type="radio" name="wiz-stor-mode" value="skip" checked onchange="wizRenderStorage()">
+            <div>
+              <div class="wizard-option-title">Conservar volúmenes existentes / Configurar más tarde</div>
+              <div class="wizard-option-desc">No modifica discos ni particiones. Podrás crear o montar volúmenes cuando quieras en la pestaña Almacenamiento.</div>
+            </div>
+          </label>
+          <label class="wizard-option-card" id="wiz-stor-card-mount" style="display:none;" onclick="wizSelectStorMode('mount')">
+            <input type="radio" name="wiz-stor-mode" value="mount" onchange="wizRenderStorage()">
+            <div>
+              <div class="wizard-option-title">Montar volumen Btrfs existente sin borrar datos</div>
+              <div class="wizard-option-desc">Se ha detectado un volumen Btrfs previo sin montar; se añadirá a /etc/fstab conservando todos sus archivos.</div>
+            </div>
+          </label>
+          <label class="wizard-option-card" id="wiz-stor-card-create" onclick="wizSelectStorMode('create')">
+            <input type="radio" name="wiz-stor-mode" value="create" onchange="wizRenderStorage()">
+            <div>
+              <div class="wizard-option-title">Crear nuevo volumen de datos (Single / JBOD / RAID)</div>
+              <div class="wizard-option-desc">Formatea los discos o el espacio libre seleccionado en Btrfs para empezar a guardar carpetas y backups.</div>
+            </div>
+          </label>
+
+          <div id="wiz-stor-mount-wrap" style="display:none; background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:10px; margin-top:8px;">
+            <div class="form-row">
+              <div class="form-group">
+                <label>Volumen detectado:</label>
+                <select id="wiz-stor-mount-sel" class="form-control"></select>
+              </div>
+              <div class="form-group">
+                <label>Punto de montaje (/nombre):</label>
+                <input type="text" id="wiz-stor-mount-name" class="form-control" value="data">
+              </div>
+            </div>
+          </div>
+
+          <div id="wiz-stor-create-wrap" style="display:none; background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:10px; margin-top:8px;">
+            <label style="display:block; font-weight:600; margin-bottom:4px;">Discos / espacio libre disponibles:</label>
+            <div class="wizard-disk-list" id="wiz-stor-disks"></div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Nombre del volumen (/nombre):</label>
+                <input type="text" id="wiz-stor-name" class="form-control" value="data">
+              </div>
+              <div class="form-group">
+                <label>Esquema / RAID:</label>
+                <select id="wiz-stor-level" class="form-control" onchange="wizUpdateRaidOptions()"></select>
+              </div>
+            </div>
+            <div id="wiz-stor-level-help" style="font-size:11px; color:var(--accent-text); margin-bottom:8px;"></div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label style="color:var(--warning);">Confirmación (escribe el nombre del volumen para autorizar el formateo):</label>
+              <input type="text" id="wiz-stor-confirm" class="form-control" placeholder="Escribe el nombre (ej: data)">
+            </div>
+          </div>
+        </div>
+
+        <!-- Paso 4: Alertas (Opcional) -->
+        <div id="wiz-step-4" style="display:none;">
+          <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:9px 11px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <label class="form-check" style="margin:0;"><input type="checkbox" id="wiz-alerts-skip" onchange="wizRenderAlerts()"> <b>Omitir alertas por ahora</b> (puedes configurarlas después en Avanzado → Sistema)</label>
+          </div>
+          <div id="wiz-alerts-cfg-wrap">
+            <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+              <label class="form-check"><input type="checkbox" id="wiz-al-smart" checked> Fallo SMART / Temp</label>
+              <label class="form-check"><input type="checkbox" id="wiz-al-raid" checked> Degradación RAID</label>
+              <label class="form-check"><input type="checkbox" id="wiz-al-ups" checked> Corte eléctrico SAI</label>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span style="font-size:11px; color:var(--text-dim);">Máx °C:</span>
+                <input type="number" id="wiz-al-temp" class="form-control" style="width:65px;" min="30" max="95" value="55">
+              </div>
+            </div>
+            <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:9px 11px; margin-bottom:8px;">
+              <label class="form-check"><input type="checkbox" id="wiz-al-smtp-en" onchange="wizRenderAlerts()"> Activar notificaciones por Email (SMTP)</label>
+              <div id="wiz-al-smtp-wrap" style="display:none; margin-top:8px;">
+                <div class="form-row">
+                  <div class="form-group"><label>Servidor SMTP:</label><input type="text" id="wiz-al-host" class="form-control" placeholder="smtp.gmail.com"></div>
+                  <div class="form-group" style="max-width:90px;"><label>Puerto:</label><input type="number" id="wiz-al-port" class="form-control" value="587"></div>
+                  <div class="form-group" style="max-width:130px;"><label>Seguridad:</label><select id="wiz-al-sec" class="form-control"><option value="starttls">STARTTLS</option><option value="tls">SSL/TLS</option><option value="none">Sin cifrado</option></select></div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group"><label>Usuario:</label><input type="text" id="wiz-al-user" class="form-control"></div>
+                  <div class="form-group"><label>Contraseña / App Pass:</label><input type="password" id="wiz-al-pass" class="form-control" placeholder="(sin cambios si vacío)"></div>
+                  <div class="form-group"><label>Remitente (From):</label><input type="text" id="wiz-al-from" class="form-control"></div>
+                  <div class="form-group"><label>Destinatario (To):</label><input type="text" id="wiz-al-to" class="form-control"></div>
+                </div>
+              </div>
+            </div>
+            <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:9px 11px;">
+              <div style="display:flex; gap:14px; flex-wrap:wrap;">
+                <label class="form-check"><input type="checkbox" id="wiz-al-tg-en" onchange="wizRenderAlerts()"> Telegram</label>
+                <label class="form-check"><input type="checkbox" id="wiz-al-disc-en" onchange="wizRenderAlerts()"> Discord</label>
+                <label class="form-check"><input type="checkbox" id="wiz-al-ntfy-en" onchange="wizRenderAlerts()"> ntfy</label>
+              </div>
+              <div id="wiz-al-tg-wrap" class="form-row" style="display:none; margin-top:8px;">
+                <div class="form-group"><label>Bot Token:</label><input type="password" id="wiz-al-tg-token" class="form-control" placeholder="(sin cambios si vacío)"></div>
+                <div class="form-group" style="max-width:170px;"><label>Chat ID:</label><input type="text" id="wiz-al-tg-chat" class="form-control" placeholder="123456789"></div>
+              </div>
+              <div id="wiz-al-disc-wrap" class="form-group" style="display:none; margin-top:8px;">
+                <label>Discord Webhook URL:</label><input type="password" id="wiz-al-disc-url" class="form-control" placeholder="(sin cambios si vacío)">
+              </div>
+              <div id="wiz-al-ntfy-wrap" class="form-group" style="display:none; margin-top:8px;">
+                <label>URL Topic ntfy:</label><input type="text" id="wiz-al-ntfy-url" class="form-control" placeholder="https://ntfy.sh/tu-topic">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Paso 5: Resumen y Aplicar -->
+        <div id="wiz-step-5" style="display:none;">
+          <div class="wizard-summary-grid" id="wiz-summary-box"></div>
+          <div id="wiz-error-box" style="display:none; background:var(--danger-bg); border:1px solid var(--danger); color:var(--danger); padding:8px 10px; border-radius:4px; font-size:11px; margin-top:8px;"></div>
+          <div id="wiz-result-box" class="wizard-result-list" style="display:none;"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content:space-between;">
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="wb-btn" id="wiz-btn-prev" onclick="wizPrevStep()" style="display:none;">← Anterior</button>
+          <button type="button" class="wb-btn" id="wiz-btn-cancel" onclick="closeSetupWizard()">Cancelar</button>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="wb-btn" id="wiz-btn-skip-alerts" onclick="wizSkipAlerts()" style="display:none;">Omitir este paso →</button>
+          <button type="button" class="wb-btn primary" id="wiz-btn-next" onclick="wizNextStep()">Siguiente →</button>
+          <button type="button" class="wb-btn primary" id="wiz-btn-apply" onclick="wizApply()" style="display:none;">Aplicar configuración</button>
+          <button type="button" class="wb-btn primary" id="wiz-btn-finish" onclick="wizFinishEnterPanel()" style="display:none;">Entrar al panel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Modo Desarrollo (Log en Vivo) -->
+  <div class="modal-overlay" id="modal-devlog">
+    <div class="modal-box" style="max-width:780px;">
+      <div class="modal-header">
+        <span>🛠 Modo Desarrollo — Log en Vivo</span>
+        <button type="button" class="modal-close" onclick="closeModal('modal-devlog')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+          <div id="devmodal-file-status" style="font-size:11px; color:var(--text-dim); font-family:var(--font-mono);">Sin archivo de Escritorio enlazado</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="wb-btn" id="btn-devmodal-resume" onclick="devResumeDesktopFile()" style="display:none; border-color:var(--warn); color:var(--warn);">▶ Reanudar escritura en Escritorio</button>
+            <button type="button" class="wb-btn" id="btn-devmodal-pick" onclick="devPickDesktopFile(true)">📂 Cambiar archivo Escritorio</button>
+          </div>
+        </div>
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input type="text" id="devmodal-note-input" class="form-control" placeholder="Escribe una nota o paso que estás probando para marcarlo en el log..." onkeydown="if(event.key==='Enter'){event.preventDefault();devAddManualNote();}">
+          <button type="button" class="wb-btn primary" onclick="devAddManualNote()" style="white-space:nowrap;">📌 Anotar en log</button>
+        </div>
+        <pre id="devmodal-preview" class="devlog-pre" style="max-height:330px;">Sin registros todavía.</pre>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="wb-btn primary" onclick="downloadDevLog()">⬇ Descargar log (.log)</button>
+          <button type="button" class="wb-btn" onclick="clearDevLog()">🗑 Limpiar</button>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="wb-btn danger" id="btn-devmodal-disable" onclick="toggleDevMode()">⏹ Desactivar Modo Desarrollo</button>
+          <button type="button" class="wb-btn" onclick="closeModal('modal-devlog')">Cerrar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=1.10.0"></script>
 </body>
 </html>

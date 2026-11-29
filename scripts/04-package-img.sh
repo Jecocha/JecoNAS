@@ -91,6 +91,7 @@ done
 N=$(set -- $DISKS; echo $#)
 echo "[disk-init] Inicializando $N disco(s):$DISKS"
 
+mdadm --stop --scan >/dev/null 2>&1 || true
 for m in /dev/md*; do
     [ -b "$m" ] && mdadm --stop "$m" >/dev/null 2>&1 || true
 done
@@ -99,16 +100,35 @@ P1=""
 P2=""
 for d in $DISKS; do
     echo "[disk-init] Limpiando /dev/$d..."
-    wipefs -a "/dev/$d" >/dev/null 2>&1 || true
+    for p in /dev/${d}[0-9]*; do
+        [ -b "$p" ] || continue
+        mdadm --zero-superblock --force "$p" >/dev/null 2>&1 || true
+        wipefs -a -f "$p" >/dev/null 2>&1 || wipefs -a "$p" >/dev/null 2>&1 || true
+    done
+    mdadm --zero-superblock --force "/dev/$d" >/dev/null 2>&1 || true
+    wipefs -a -f "/dev/$d" >/dev/null 2>&1 || wipefs -a "/dev/$d" >/dev/null 2>&1 || true
     sgdisk -Z "/dev/$d" >/dev/null 2>&1 || true
-    dd if=/dev/zero of="/dev/$d" bs=1M count=2 status=none 2>/dev/null || true
+    dd if=/dev/zero of="/dev/$d" bs=1M count=4 >/dev/null 2>&1 || true
     echo "[disk-init] Particionando GPT /dev/$d (4 GiB root + 512 MiB swap + particion datos)..."
     sgdisk -o "/dev/$d" >/dev/null
     sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null
     sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
     sgdisk -n 3:0:0 -t 3:fd00 -c 3:data "/dev/$d" >/dev/null
+    blockdev --rereadpt "/dev/$d" >/dev/null 2>&1 || true
     partprobe "/dev/$d" >/dev/null 2>&1 || true
-    udevadm settle --timeout=5 >/dev/null 2>&1 || sleep 1
+    mdev -s >/dev/null 2>&1 || true
+    w=0
+    while [ "$w" -lt 10 ] && [ ! -b "/dev/${d}1" ]; do
+        usleep 500000 2>/dev/null || sleep 1
+        mdev -s >/dev/null 2>&1 || true
+        w=$((w + 1))
+    done
+    for p in "/dev/${d}1" "/dev/${d}2" "/dev/${d}3"; do
+        [ -b "$p" ] || continue
+        mdadm --zero-superblock --force "$p" >/dev/null 2>&1 || true
+        wipefs -a -f "$p" >/dev/null 2>&1 || wipefs -a "$p" >/dev/null 2>&1 || true
+        dd if=/dev/zero of="$p" bs=1M count=2 >/dev/null 2>&1 || true
+    done
     P1="$P1 /dev/${d}1"
     P2="$P2 /dev/${d}2"
 done
@@ -195,56 +215,107 @@ lcd_msg "JecoNAS __JN_VERSION__" "Linux $KREL_SHORT"
 log_msg "Inicio initrd JecoNAS __JN_VERSION__ (kernel $(uname -r 2>/dev/null))"
 sleep 1
 
-# Soporte Factory Default fisico (boton Reset del RN104 -> /proc/cmdline contiene factory / reason=factory)
-if grep -Eq '(^|[[:space:]])(reason=)?factory([[:space:]]|$)' /proc/cmdline 2>/dev/null; then
-    sleep 4
-    FDISKS=""
-    for b in /sys/block/sd[a-z]; do
-        [ -d "$b" ] && FDISKS="$FDISKS ${b##*/}"
-    done
-    if [ -n "$FDISKS" ] && [ -x /sbin/jeconas-disk-init ]; then
-        lcd_msg "Factory Default" "Inicializando..."
-        log_msg "Detectado arranque factory; inicializando discos:$FDISKS"
-        # Modificado temporalmente para preparar md0 y seguir en este mismo arranque sin bucle factory
-        for d in $FDISKS; do
-            wipefs -a "/dev/$d" >/dev/null 2>&1 || true
-            sgdisk -Z "/dev/$d" >/dev/null 2>&1 || true
-            dd if=/dev/zero of="/dev/$d" bs=1M count=2 status=none 2>/dev/null || true
-            sgdisk -o "/dev/$d" >/dev/null
-            sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null
-            sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
-            sgdisk -n 3:0:0 -t 3:fd00 -c 3:data "/dev/$d" >/dev/null
-            partprobe "/dev/$d" >/dev/null 2>&1 || true
+wait_for_sata_disks() {
+    w_i=0
+    while [ "$w_i" -lt 24 ]; do
+        mdev -s >/dev/null 2>&1 || true
+        has_sd=0
+        for b in /sys/block/sd[a-z]; do
+            [ -d "$b" ] && has_sd=1 && break
         done
-        sleep 2
-        FP1=""; FP2=""
-        for d in $FDISKS; do FP1="$FP1 /dev/${d}1"; FP2="$FP2 /dev/${d}2"; done
-        FN=$(set -- $FDISKS; echo $#)
-        mdadm --create /dev/md0 --level=1 --raid-devices="$FN" --metadata=1.2 --name=jeconas:0 --force --run $FP1 >>"$LOG" 2>&1
-        mkfs.ext4 -F -q -L root /dev/md0 >>"$LOG" 2>&1
-        mdadm --create /dev/md1 --level=1 --raid-devices="$FN" --metadata=1.2 --name=jeconas:1 --force --run $FP2 >/dev/null 2>&1 || true
-        [ -b /dev/md1 ] && mkswap /dev/md1 >/dev/null 2>&1 || true
-        mkdir -p /sysroot
-        mount -o rw /dev/md0 /sysroot
-        : > /sysroot/.os_reinstall
-        umount /sysroot
-        mdadm --stop /dev/md0 >/dev/null 2>&1 || true
+        [ "$has_sd" -eq 1 ] && [ "$w_i" -ge 10 ] && break
+        usleep 500000 2>/dev/null || sleep 1
+        w_i=$((w_i + 1))
+    done
+}
+
+do_factory_reset() {
+    lcd_msg "Factory Reset..." "Deteniendo RAID"
+    log_msg "Ejecutando Factory Reset nativo JecoNAS..."
+    umount /sysroot 2>/dev/null || true
+    mdadm --stop --scan >/dev/null 2>&1 || true
+    for m in /dev/md*; do
+        [ -b "$m" ] && mdadm --stop "$m" >/dev/null 2>&1 || true
+    done
+
+    lcd_msg "Factory Reset..." "Buscando discos"
+    wait_for_sata_disks
+    FR_DISKS=""
+    for b in /sys/block/sd[a-z]; do
+        [ -d "$b" ] && FR_DISKS="$FR_DISKS ${b##*/}"
+    done
+    if [ -z "$FR_DISKS" ]; then
+        rescue_shell "Sin discos SATA" "Inserta un disco" "nodisks"
     fi
+
+    FR_P1=""
+    FR_P2=""
+    for FR_D in $FR_DISKS; do
+        lcd_msg "Factory Reset..." "Limpiando $FR_D"
+        log_msg "Factory Reset: limpiando y particionando /dev/$FR_D..."
+        for p in /dev/${FR_D}[0-9]*; do
+            [ -b "$p" ] || continue
+            mdadm --zero-superblock --force "$p" >/dev/null 2>&1 || true
+            wipefs -a -f "$p" >/dev/null 2>&1 || wipefs -a "$p" >/dev/null 2>&1 || true
+        done
+        mdadm --zero-superblock --force "/dev/$FR_D" >/dev/null 2>&1 || true
+        wipefs -a -f "/dev/$FR_D" >/dev/null 2>&1 || wipefs -a "/dev/$FR_D" >/dev/null 2>&1 || true
+        sgdisk -Z "/dev/$FR_D" >/dev/null 2>&1 || true
+        dd if=/dev/zero of="/dev/$FR_D" bs=1M count=4 >/dev/null 2>&1 || true
+
+        sgdisk -o "/dev/$FR_D" >/dev/null 2>&1 || rescue_shell "ERR sgdisk" "Fallo $FR_D" "foreigndisks"
+        sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$FR_D" >/dev/null 2>&1 || rescue_shell "ERR sgdisk" "Fallo $FR_D" "foreigndisks"
+        sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$FR_D" >/dev/null 2>&1 || rescue_shell "ERR sgdisk" "Fallo $FR_D" "foreigndisks"
+        sgdisk -n 3:0:0 -t 3:fd00 -c 3:data "/dev/$FR_D" >/dev/null 2>&1 || rescue_shell "ERR sgdisk" "Fallo $FR_D" "foreigndisks"
+        blockdev --rereadpt "/dev/$FR_D" >/dev/null 2>&1 || true
+        mdev -s >/dev/null 2>&1 || true
+        w=0
+        while [ "$w" -lt 10 ] && [ ! -b "/dev/${FR_D}1" ]; do
+            usleep 500000 2>/dev/null || sleep 1
+            mdev -s >/dev/null 2>&1 || true
+            w=$((w + 1))
+        done
+        for p in "/dev/${FR_D}1" "/dev/${FR_D}2" "/dev/${FR_D}3"; do
+            [ -b "$p" ] || continue
+            mdadm --zero-superblock --force "$p" >/dev/null 2>&1 || true
+            wipefs -a -f "$p" >/dev/null 2>&1 || wipefs -a "$p" >/dev/null 2>&1 || true
+            dd if=/dev/zero of="$p" bs=1M count=2 >/dev/null 2>&1 || true
+        done
+        FR_P1="$FR_P1 /dev/${FR_D}1"
+        FR_P2="$FR_P2 /dev/${FR_D}2"
+    done
+    sleep 2
+
+    FR_N=$(set -- $FR_DISKS; echo $#)
+    lcd_msg "Factory Reset..." "Creando RAID SO"
+    log_msg "Factory Reset: creando /dev/md0 (raid-devices=$FR_N: $FR_P1)"
+    mdadm --create /dev/md0 --level=1 --raid-devices="$FR_N" --metadata=1.2 --name=jeconas:0 --force --run $FR_P1 >>"$LOG" 2>&1 || rescue_shell "ERR crear md0" "Fallo Factory md0" "foreigndisks"
+    mkfs.ext4 -F -q -L root /dev/md0 >>"$LOG" 2>&1 || rescue_shell "ERR mkfs.ext4" "Fallo formato md0" "foreigndisks"
+    mdadm --create /dev/md1 --level=1 --raid-devices="$FR_N" --metadata=1.2 --name=jeconas:1 --force --run $FR_P2 >/dev/null 2>&1 || true
+    [ -b /dev/md1 ] && mkswap /dev/md1 >/dev/null 2>&1 || true
+
+    mkdir -p /sysroot
+    mount -o rw /dev/md0 /sysroot >>"$LOG" 2>&1 || rescue_shell "ERR mount md0" "Fallo mount root"
+    : > /sysroot/.os_reinstall
+    sync
+    FACTORY_DONE=1
+    log_msg "Factory Reset: /dev/md0 listo y montado para instalacion limpia"
+}
+
+FACTORY_DONE=0
+CMD_REINSTALL=0
+if grep -Eq '(^|[[:space:]])(reason=)?os_reinstall([[:space:]]|$)' /proc/cmdline 2>/dev/null; then
+    CMD_REINSTALL=1
+fi
+if grep -Eq '(^|[[:space:]])(reason=)?factory([[:space:]]|$)' /proc/cmdline 2>/dev/null; then
+    do_factory_reset
 fi
 
+if [ "$FACTORY_DONE" -eq 0 ]; then
 # Fase 2: Busqueda y agrupacion por Array UUID de particiones sistema /dev/md0 (sd*1); NUNCA tocar NAS_18TB (sd*3)
 lcd_msg "Buscando discos" "Escaneando SATA"
 rm -f /tmp/md0_parts.tsv
-i=0
-while [ "$i" -lt 18 ]; do
-    has_sd=0
-    for b in /sys/block/sd[a-z]; do
-        [ -d "$b" ] && has_sd=1 && break
-    done
-    [ "$has_sd" -eq 1 ] && [ "$i" -ge 8 ] && break
-    usleep 500000 2>/dev/null || sleep 1
-    i=$((i + 1))
-done
+wait_for_sata_disks
 
 : > /tmp/md0_parts.tsv
 for p in /dev/sd[a-z]1; do
@@ -475,17 +546,19 @@ if [ -e /sysroot/etc/.flash_update ]; then
 fi
 if [ -e /sysroot/.os_install ]; then
     lcd_msg "Factory Reset..." "No apagar NAS!"
-    log_msg "Detectado .os_install; delegando a /init.netgear"
-    umount /sysroot 2>/dev/null || true
-    mdadm --stop /dev/md0 2>/dev/null || true
-    umount /dev 2>/dev/null || true
-    umount /sys 2>/dev/null || true
-    umount /proc 2>/dev/null || true
-    exec /init.netgear "$@"
+    log_msg "Detectado .os_install; ejecutando Factory Reset nativo JecoNAS"
+    rm -f /sysroot/.os_install 2>/dev/null || true
+    sync
+    do_factory_reset
+fi
+
+if [ "$FACTORY_DONE" -eq 0 ] && [ "$CMD_REINSTALL" -eq 1 ]; then
+    log_msg "Detectado reason=os_reinstall en /proc/cmdline; activando reinstalacion limpia"
+    : > /sysroot/.os_reinstall
 fi
 
 # Fase 5: Limpiar ReadyNAS OS antiguo si /sysroot/lib es directorio real (sin symlink usr-merge)
-if [ -d /sysroot/lib ] && [ ! -L /sysroot/lib ]; then
+if [ "$FACTORY_DONE" -eq 0 ] && [ -d /sysroot/lib ] && [ ! -L /sysroot/lib ]; then
     lcd_msg "Limpiando md0..." "Guardando hostid"
     log_msg "ReadyNAS OS antiguo detectado; limpiando solo /dev/md0"
     [ -f /sysroot/etc/hostid ] && cp -a /sysroot/etc/hostid /tmp/.jn_hostid 2>/dev/null || true
@@ -504,6 +577,7 @@ if [ -d /sysroot/lib ] && [ ! -L /sysroot/lib ]; then
     : > /sysroot/.os_update
     sync
 fi
+fi # end FACTORY_DONE=0
 
 # Fase 6: Instalacion directa de root.tlz desde NAND UBIFS con progreso en vivo en la fila 2 del LCD
 CURR_OSV=""
@@ -575,6 +649,18 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
         done
         [ -e /sysroot/etc/systemd/system/timers.target.wants/jeconas-snapshots.timer ] && echo "1" > /tmp/.jn_keep/snap_timer
         log_msg "Configuracion de usuario JecoNAS respaldada en /tmp/.jn_keep"
+    fi
+
+    rm -f /tmp/.jn_reinst_btrfs /tmp/.jn_reinst_mdadm
+    if [ "$REINSTALL_FLAG" -eq 1 ] && [ "$FACTORY_DONE" -eq 0 ]; then
+        if [ -f /sysroot/etc/fstab ]; then
+            awk '!/^[[:space:]]*#/ && $3=="btrfs" && $2 ~ /^\// && $2 != "/"{print $0}' /sysroot/etc/fstab > /tmp/.jn_reinst_btrfs 2>/dev/null || true
+        fi
+        if [ -f /sysroot/etc/mdadm/mdadm.conf ]; then
+            cp -a /sysroot/etc/mdadm/mdadm.conf /tmp/.jn_reinst_mdadm 2>/dev/null || true
+        fi
+        BTRFS_REINST_CNT=$(wc -l < /tmp/.jn_reinst_btrfs 2>/dev/null || echo 0)
+        log_msg "OS Reinstall: entradas Btrfs preservadas=$BTRFS_REINST_CNT"
     fi
 
     lcd_msg "Instalando SO..." "Extrayendo 0%"
@@ -693,6 +779,7 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
     lcd_msg "Instalando SO..." "Limpiando flags"
     if [ "$REINSTALL_FLAG" -eq 1 ]; then
         rm -f /sysroot/etc/jeconas/auth.json \
+            /sysroot/etc/jeconas/devmode.json \
             /sysroot/etc/jeconas/bridge.json \
             /sysroot/etc/jeconas/router.json \
             /sysroot/etc/jeconas/router.nft \
@@ -729,8 +816,25 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
             /sysroot/etc/systemd/system/multi-user.target.wants/rustdesk-hbbr.service \
             /sysroot/etc/systemd/system/multi-user.target.wants/wg-quick@*.service
         rm -rf /sysroot/etc/systemd/network/*.network.d /sysroot/etc/systemd/system/airdcppd.service.d
+        if [ "$FACTORY_DONE" -eq 0 ] && [ -s /tmp/.jn_reinst_btrfs ]; then
+            mkdir -p /sysroot/etc
+            while IFS= read -r bf_line; do
+                [ -n "$bf_line" ] || continue
+                bf_mp=$(echo "$bf_line" | awk '{print $2}')
+                [ -n "$bf_mp" ] && mkdir -p "/sysroot${bf_mp}" 2>/dev/null || true
+                if [ -n "$bf_mp" ] && ! awk -v mp="$bf_mp" '!/^[[:space:]]*#/ && $2==mp{found=1} END{exit !found}' /sysroot/etc/fstab 2>/dev/null; then
+                    echo "$bf_line" >> /sysroot/etc/fstab
+                fi
+            done < /tmp/.jn_reinst_btrfs
+            rm -f /tmp/.jn_reinst_btrfs
+        fi
+        if [ "$FACTORY_DONE" -eq 0 ] && [ -f /tmp/.jn_reinst_mdadm ]; then
+            mkdir -p /sysroot/etc/mdadm
+            cp -af /tmp/.jn_reinst_mdadm /sysroot/etc/mdadm/mdadm.conf 2>/dev/null || true
+            rm -f /tmp/.jn_reinst_mdadm
+        fi
     fi
-    rm -f /sysroot/.os_update /sysroot/.os_reinstall
+    rm -f /sysroot/.os_update /sysroot/.os_reinstall /sysroot/.os_install
 
     lcd_msg "Instalando SO..." "Sincronizando..."
     mkdir -p /sysroot/var/log

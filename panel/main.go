@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"fmt"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -48,6 +50,7 @@ func main() {
 		mockInit()
 	}
 	authInit()
+	devLogInit()
 	go cpuSampler()
 	go applySavedSpindown()
 	go alertMonitorLoop()
@@ -151,9 +154,18 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/session/timeout", api(postSessionTimeout))
 	m.HandleFunc("POST /api/session/ping", api(postSessionPing))
 	m.HandleFunc("GET /api/tasks/progress", api(getTaskProgress))
+	m.HandleFunc("GET /api/wizard/state", api(getWizardState))
+	m.HandleFunc("POST /api/wizard/apply", handleWizardApply)
+	m.HandleFunc("GET /api/devlog/status", api(getDevLogStatus))
+	m.HandleFunc("POST /api/devlog/toggle", api(postDevLogToggle))
+	m.HandleFunc("GET /api/devlog/pull", api(getDevLogPull))
+	m.HandleFunc("POST /api/devlog/client", api(postDevLogClient))
+	m.HandleFunc("POST /api/devlog/clear", api(postDevLogClear))
+	m.HandleFunc("GET /api/devlog/download", handleDevLogDownload)
 	// INICIO + LCD & Botón Frontal
 	m.HandleFunc("GET /api/home", api(getHome))
 	m.HandleFunc("GET /api/topbar", api(getTopbar))
+	m.HandleFunc("GET /api/processes", api(getProcesses))
 	m.HandleFunc("GET /api/lcd", api(getLCD))
 	m.HandleFunc("POST /api/lcd", api(postLCD))
 	m.HandleFunc("GET /api/lcd/config", api(getLCDButtonConfig))
@@ -246,6 +258,8 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/apps/rustdesk", api(getRustDesk))
 	m.HandleFunc("POST /api/apps/rustdesk", api(postRustDesk))
 	m.HandleFunc("POST /api/apps/rustdesk/action", api(postRustDeskAction))
+	m.HandleFunc("GET /api/apps/rustdesk/client-config", api(getRustDeskClientConfig))
+	m.HandleFunc("GET /api/apps/rustdesk/client-setup.exe", handleRustDeskWinSetupDownload)
 	m.HandleFunc("GET /api/apps/airdcpp", api(getAirDCPP))
 	m.HandleFunc("POST /api/apps/airdcpp", api(postAirDCPP))
 	m.HandleFunc("POST /api/apps/airdcpp/action", api(postAirDCPPAction))
@@ -315,10 +329,25 @@ func routes(m *http.ServeMux) {
 
 type statusRecorder struct {
 	http.ResponseWriter
-	code int
+	code        int
+	wroteHeader bool
 }
 
-func (s *statusRecorder) WriteHeader(c int)           { s.code = c; s.ResponseWriter.WriteHeader(c) }
+func (s *statusRecorder) WriteHeader(c int) {
+	s.code = c
+	s.wroteHeader = true
+	s.ResponseWriter.WriteHeader(c)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if !s.wroteHeader {
+		if s.code == 0 {
+			s.code = http.StatusOK
+		}
+		s.wroteHeader = true
+	}
+	return s.ResponseWriter.Write(b)
+}
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 func (s *statusRecorder) Flush() {
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
@@ -371,11 +400,34 @@ func logMW(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, code: 200}
 		t := time.Now()
+		defer func() {
+			if rv := recover(); rv != nil {
+				st := string(debug.Stack())
+				log.Printf("PANIC %s %s: %v\n%s", r.Method, r.URL.Path, rv, st)
+				devLogAdd("SRV", "ERROR", "PANIC", fmt.Sprintf("%s %s: %v", r.Method, r.URL.Path, rv), st)
+				if !rec.wroteHeader {
+					writeJSON(rec, http.StatusInternalServerError, H{"error": "error interno del servidor"})
+				}
+			}
+		}()
 		next.ServeHTTP(rec, r)
 		p := r.URL.Path
-		sensitiveGet := p == "/api/config/backup" || p == "/api/wg/client" || p == "/api/logs/stream" || p == "/api/files/download"
+		dur := time.Since(t)
+		sensitiveGet := p == "/api/config/backup" || p == "/api/wg/client" || p == "/api/logs/stream" || p == "/api/files/download" || p == "/api/devlog/download" || p == "/api/apps/rustdesk/client-setup.exe"
 		if strings.HasPrefix(p, "/api/") && (r.Method != "GET" || sensitiveGet) {
-			log.Printf("%s %s %s %d %s", r.RemoteAddr, r.Method, p, rec.code, time.Since(t).Round(time.Millisecond))
+			log.Printf("%s %s %s %d %s", r.RemoteAddr, r.Method, p, rec.code, dur.Round(time.Millisecond))
+		}
+		if devLogEnabled() && strings.HasPrefix(p, "/api/") {
+			noisy := p == "/api/topbar" || p == "/api/home" || p == "/api/processes" || p == "/api/devlog/pull" || p == "/api/devlog/client" || p == "/api/tasks/progress"
+			if !noisy || rec.code >= 400 || dur >= 2*time.Second {
+				lvl := "INFO"
+				if rec.code >= 500 {
+					lvl = "ERROR"
+				} else if rec.code >= 400 {
+					lvl = "WARN"
+				}
+				devLogAdd("SRV", lvl, "HTTP", fmt.Sprintf("%s %s -> %d (%s)", r.Method, p, rec.code, dur.Round(time.Millisecond)), "ip="+r.RemoteAddr)
+			}
 		}
 	})
 }

@@ -115,11 +115,7 @@ func getAlerts(r *http.Request) (any, error) {
 	return H{"config": c, "hasPassword": hasPass, "hasTgToken": hasTg, "hasDiscordWebhook": hasDisc}, nil
 }
 
-func postAlerts(r *http.Request) (any, error) {
-	var req AlertConfig
-	if err := readJSON(r, &req); err != nil {
-		return nil, err
-	}
+func validateAndPrepareAlertConfig(req AlertConfig) (AlertConfig, error) {
 	req.Host = strings.TrimSpace(req.Host)
 	req.User = strings.TrimSpace(req.User)
 	req.From = strings.TrimSpace(req.From)
@@ -129,7 +125,7 @@ func postAlerts(r *http.Request) (any, error) {
 	if req.Password == "" {
 		if targetChanged && cur.Password != "" {
 			if req.User != "" {
-				return nil, bad("Has cambiado el servidor, puerto, seguridad o usuario SMTP; introduce la contraseña de nuevo")
+				return req, bad("Has cambiado el servidor, puerto, seguridad o usuario SMTP; introduce la contraseña de nuevo")
 			}
 		} else {
 			req.Password = cur.Password
@@ -137,17 +133,26 @@ func postAlerts(r *http.Request) (any, error) {
 	}
 	req.LastAlertTime = cur.LastAlertTime
 	req.LastAlertMsg = cur.LastAlertMsg
+	if req.Port == 0 {
+		req.Port = 587
+	}
 	if req.Port < 1 || req.Port > 65535 {
-		return nil, bad("puerto SMTP inválido")
+		return req, bad("puerto SMTP inválido")
+	}
+	if req.Security == "" {
+		req.Security = "starttls"
 	}
 	if req.Security != "starttls" && req.Security != "tls" && req.Security != "none" {
-		return nil, bad("seguridad SMTP inválida")
+		return req, bad("seguridad SMTP inválida")
+	}
+	if req.MaxTempC == 0 {
+		req.MaxTempC = 55
 	}
 	if req.MaxTempC < 30 || req.MaxTempC > 95 {
-		return nil, bad("temperatura máxima fuera de rango (30-95 °C)")
+		return req, bad("temperatura máxima fuera de rango (30-95 °C)")
 	}
 	if hasCRLF(req.Host) || hasCRLF(req.From) || hasCRLF(req.To) || hasCRLF(req.User) {
-		return nil, bad("caracteres inválidos en los campos SMTP")
+		return req, bad("caracteres inválidos en los campos SMTP")
 	}
 	req.TgBotToken = strings.TrimSpace(req.TgBotToken)
 	req.TgChatID = strings.TrimSpace(req.TgChatID)
@@ -160,22 +165,38 @@ func postAlerts(r *http.Request) (any, error) {
 		req.DiscordWebhook = cur.DiscordWebhook
 	}
 	if req.TgEnabled && (req.TgBotToken == "" || req.TgChatID == "") {
-		return nil, bad("para Telegram indica Bot Token y Chat ID")
+		return req, bad("para Telegram indica Bot Token y Chat ID")
 	}
 	if req.DiscordEnabled {
 		if err := validateWebhookURL(req.DiscordWebhook, true); err != nil {
-			return nil, err
+			return req, err
 		}
 	}
 	if req.NtfyEnabled {
 		if err := validateWebhookURL(req.NtfyURL, false); err != nil {
-			return nil, err
+			return req, err
 		}
 	}
 	if req.Enabled && (req.Host == "" || req.To == "") && !req.TgEnabled && !req.DiscordEnabled && !req.NtfyEnabled {
-		return nil, bad("configura al menos un canal (SMTP, Telegram, Discord o ntfy)")
+		return req, bad("configura al menos un canal (SMTP, Telegram, Discord o ntfy)")
 	}
-	if err := saveJSON("alerts.json", req); err != nil {
+	return req, nil
+}
+
+func saveAlertConfigInternal(cfg AlertConfig) error {
+	return saveJSON("alerts.json", cfg)
+}
+
+func postAlerts(r *http.Request) (any, error) {
+	var req AlertConfig
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	cfg, err := validateAndPrepareAlertConfig(req)
+	if err != nil {
+		return nil, err
+	}
+	if err := saveAlertConfigInternal(cfg); err != nil {
 		return nil, err
 	}
 	return H{"ok": true}, nil

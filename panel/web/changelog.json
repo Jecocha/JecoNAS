@@ -8,6 +8,26 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.10.0",
+      "type": "minor",
+      "date": "2026-11-29",
+      "title": "Asistente de Configuración Inicial, Modo Desarrollo, Auto-Configurador RustDesk + QR, App JecoBackUp Drive nativa y corrección Factory Reset RN104",
+      "changes": [
+        "Asistente de Configuración Inicial unificado de 5 pasos (RN104 y x86-64): cambio obligatorio de contraseña admin, hostname, zona horaria/NTP, red (DHCP o IP fija), almacenamiento (Single/JBOD/RAID y montaje existente) y alertas; relanzable desde Avanzado → Sistema y Config.",
+        "Modo Desarrollo con registro en vivo (navegador + NAS): oculta contraseñas/tokens automáticamente, escribe en tiempo real en tu Escritorio por HTTPS (Edge/Chrome), permite anotar pasos manuales y descargar un .log diagnóstico unificado.",
+        "Auto-configurador de clientes RustDesk: descarga JecoNAS-RustDesk-Setup.exe personalizado en 1 clic (instala si falta y aplica ID/Relay/clave automáticamente), copia de cadena --config y código QR para móvil Android/iOS.",
+        "Interfaz renovada y corrección de gráficas: arreglo de Tráfico Red y E/S Discos (KB/s → MB/s → GB/s + IOPS), pestaña COMPARTIDO renombrada a SHARES, Explorador de Archivos movido a ALMACENAMIENTO y particiones internas del sistema (/dev/md0 y /dev/md1) separadas en el desplegable Particiones del sistema.",
+        "RN104 Factory Reset nativo en initrd (sin cuelgues en /init.netgear ni fallos por spin-up SATA) y preservación explícita de entradas Btrfs en /etc/fstab al usar OS Reinstall.",
+        "Herramientas Windows mejoradas: JecoNAS-Finder.exe con tamaño inicial compacto (840×460 redimensionable), JecoBackUp Drive como aplicación de escritorio independiente (960×640) con selector de carpetas nativo inmediato y exclusiones temporales por defecto (*.tmp, *.temp, ~$*, *~, *.bak, etc.), además de refuerzo explícito Samba (server min protocol = SMB2).",
+        "Monitor de procesos en vivo (INICIO → Procesos CPU/RAM) con consumo instantáneo de CPU %, carga (Load Avg), RAM, hilos de kernel ([md0_raid1], [btrfs-transacti]) y acceso directo desde la gráfica de CPU, junto con adelgazamiento del rootfs RN104 (sin docs/man/locales extra)."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.9.1",
       "type": "patch",
       "date": "2026-11-28",

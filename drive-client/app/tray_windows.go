@@ -111,7 +111,47 @@ func sys32Exe(rel string) string {
 	return filepath.Join(sr, "System32", rel)
 }
 
+func driveAppProfileDir() string {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base = os.TempDir()
+	}
+	dir := filepath.Join(base, "JecoBackUpDrive", "edge-app")
+	_ = os.MkdirAll(dir, 0o700)
+	return dir
+}
+
 func openBrowser(url string) {
+	profDir := driveAppProfileDir()
+	args := []string{
+		"--user-data-dir=" + profDir,
+		"--app=" + url,
+		"--window-size=960,640",
+		"--no-first-run",
+		"--no-default-browser-check",
+	}
+	var progDirs []string
+	for _, k := range []string{"ProgramFiles(x86)", "ProgramFiles"} {
+		if v := os.Getenv(k); v != "" {
+			progDirs = append(progDirs, v)
+		}
+	}
+	for _, base := range progDirs {
+		ep := filepath.Join(base, `Microsoft\Edge\Application\msedge.exe`)
+		if _, err := os.Stat(ep); err == nil {
+			if err := exec.Command(ep, args...).Start(); err == nil {
+				return
+			}
+		}
+	}
+	for _, base := range progDirs {
+		cp := filepath.Join(base, `Google\Chrome\Application\chrome.exe`)
+		if _, err := os.Stat(cp); err == nil {
+			if err := exec.Command(cp, args...).Start(); err == nil {
+				return
+			}
+		}
+	}
 	_ = exec.Command(sys32Exe("rundll32.exe"), "url.dll,FileProtocolHandler", url).Start()
 }
 

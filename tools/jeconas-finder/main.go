@@ -10,7 +10,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -354,17 +356,37 @@ func discoverAll(timeout time.Duration) []NASDevice {
 	return out
 }
 
+func finderAppProfileDir() string {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base = os.TempDir()
+	}
+	dir := filepath.Join(base, "JecoNASFinder", "edge-app")
+	_ = os.MkdirAll(dir, 0o700)
+	return dir
+}
+
 func openBrowserWindow(url string) {
 	if runtime.GOOS != "windows" {
 		return
+	}
+	profDir := finderAppProfileDir()
+	args := []string{
+		"--user-data-dir=" + profDir,
+		"--app=" + url,
+		"--window-size=840,460",
+		"--no-first-run",
+		"--no-default-browser-check",
 	}
 	edgePaths := []string{
 		`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
 		`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
 	}
 	for _, ep := range edgePaths {
-		if err := exec.Command(ep, "--app="+url, "--window-size=940,560").Start(); err == nil {
-			return
+		if _, err := os.Stat(ep); err == nil {
+			if err := exec.Command(ep, args...).Start(); err == nil {
+				return
+			}
 		}
 	}
 	chromePaths := []string{
@@ -372,8 +394,10 @@ func openBrowserWindow(url string) {
 		`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
 	}
 	for _, cp := range chromePaths {
-		if err := exec.Command(cp, "--app="+url, "--window-size=940,560").Start(); err == nil {
-			return
+		if _, err := os.Stat(cp); err == nil {
+			if err := exec.Command(cp, args...).Start(); err == nil {
+				return
+			}
 		}
 	}
 	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()

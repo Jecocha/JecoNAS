@@ -268,6 +268,133 @@ func maskToPrefix(m string) (int, error) {
 	return ones, nil
 }
 
+func validateIfaceConfig(iface string, conf NetConf) (string, error) {
+	if !reIface.MatchString(iface) || iface == "br0" || iface == "bond0" {
+		return "", bad("interfaz inválida (configura br0/bond0 desde su tarjeta específica)")
+	}
+	if loadBondConf().Enabled && (iface == "eth0" || iface == "eth1") {
+		return "", bad("desactiva Bonding (bond0) antes de configurar %s por separado", iface)
+	}
+	if loadBridgeConf().Enabled && (iface == "eth0" || iface == "eth1") {
+		return "", bad("desactiva el Modo Bridge (br0) antes de configurar %s por separado", iface)
+	}
+	if rc := loadRouterConf(); rc.Enabled && iface == rc.LanIface {
+		return "", bad("%s es la interfaz LAN del Modo Router; edítala desde la tarjeta Modo Router", iface)
+	}
+	if conf.MTU != 0 && (conf.MTU < 576 || conf.MTU > 9000) {
+		return "", bad("MTU fuera de rango (576-9000)")
+	}
+	targetIP := ""
+	switch conf.Mode {
+	case "dhcp":
+		if _, err := normalizeFallbackCIDR(conf.FallbackIP); err != nil {
+			return "", err
+		}
+	case "static":
+		ip := net.ParseIP(strings.TrimSpace(conf.Address)).To4()
+		if !isValidUnicastHostIPv4(ip) {
+			return "", bad("IP inválida")
+		}
+		if _, err := maskToPrefix(conf.Netmask); err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(conf.Gateway) != "" {
+			gw := net.ParseIP(strings.TrimSpace(conf.Gateway)).To4()
+			if !isValidUnicastHostIPv4(gw) {
+				return "", bad("gateway inválido")
+			}
+		}
+		targetIP = ip.String()
+	default:
+		return "", bad("modo invalido")
+	}
+	for _, d := range conf.DNS {
+		d = strings.TrimSpace(d)
+		if d != "" && net.ParseIP(d) == nil {
+			return "", bad("DNS invalido: %s", d)
+		}
+	}
+	return targetIP, nil
+}
+
+func applyIfaceInternal(iface string, conf NetConf, deferReload bool) error {
+	netMu.Lock()
+	defer netMu.Unlock()
+	if _, err := validateIfaceConfig(iface, conf); err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Generado por JecoNAS panel\n[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n", iface)
+	if conf.MTU != 0 {
+		fmt.Fprintf(&b, "MTUBytes=%d\n", conf.MTU)
+	}
+	b.WriteString("\n[Network]\n")
+	ipv6On := boolOrFalse(conf.IPv6)
+	switch conf.Mode {
+	case "dhcp":
+		if ipv6On {
+			b.WriteString("DHCP=yes\n")
+		} else {
+			b.WriteString("DHCP=ipv4\n")
+		}
+		fbNorm, err := normalizeFallbackCIDR(conf.FallbackIP)
+		if err != nil {
+			return err
+		}
+		if err := setFallbackIP(iface, fbNorm); err != nil {
+			return err
+		}
+	case "static":
+		ip := net.ParseIP(strings.TrimSpace(conf.Address)).To4()
+		pfx, _ := maskToPrefix(conf.Netmask)
+		fmt.Fprintf(&b, "DHCP=no\nAddress=%s/%d\n", ip, pfx)
+		if strings.TrimSpace(conf.Gateway) != "" {
+			gw := net.ParseIP(strings.TrimSpace(conf.Gateway)).To4()
+			fmt.Fprintf(&b, "Gateway=%s\n", gw.String())
+		}
+	}
+	if ipv6On {
+		b.WriteString("IPv6AcceptRA=yes\nLinkLocalAddressing=ipv6\n")
+	} else {
+		b.WriteString("IPv6AcceptRA=no\nLinkLocalAddressing=no\n")
+	}
+	for _, d := range conf.DNS {
+		d = strings.TrimSpace(d)
+		if d != "" {
+			fmt.Fprintf(&b, "DNS=%s\n", d)
+		}
+	}
+	if err := writeSys(networkFile(iface), b.String(), 0o644); err != nil {
+		return err
+	}
+	setIPv6RescueState(iface, false)
+	_ = os.Remove(sysPath(ipv6RescueDropinPath(iface)))
+	if !mock {
+		dis := "0"
+		if !ipv6On {
+			dis = "1"
+		}
+		_, _ = run("sysctl", "-w", "net.ipv6.conf."+iface+".disable_ipv6="+dis)
+	}
+	doReload := func() error {
+		if _, err := run("networkctl", "reload"); err != nil {
+			return err
+		}
+		_, err := run("networkctl", "reconfigure", iface)
+		if err == nil && !mock {
+			clearActiveFallback(iface)
+			notifyDiscoveryTopologyChanged()
+			go func() { time.Sleep(2 * time.Second); sendWSDDHello() }()
+		}
+		return err
+	}
+	if deferReload && !mock {
+		time.AfterFunc(1200*time.Millisecond, func() { _ = doReload() })
+		return nil
+	}
+	return doReload()
+}
+
 func postIface(r *http.Request) (any, error) {
 	var req struct {
 		Iface string `json:"iface"`
@@ -276,101 +403,7 @@ func postIface(r *http.Request) (any, error) {
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	if !reIface.MatchString(req.Iface) || req.Iface == "br0" || req.Iface == "bond0" {
-		return nil, bad("interfaz inválida (configura br0/bond0 desde su tarjeta específica)")
-	}
-	netMu.Lock()
-	defer netMu.Unlock()
-	if loadBondConf().Enabled && (req.Iface == "eth0" || req.Iface == "eth1") {
-		return nil, bad("desactiva Bonding (bond0) antes de configurar %s por separado", req.Iface)
-	}
-	if loadBridgeConf().Enabled && (req.Iface == "eth0" || req.Iface == "eth1") {
-		return nil, bad("desactiva el Modo Bridge (br0) antes de configurar %s por separado", req.Iface)
-	}
-	if rc := loadRouterConf(); rc.Enabled && req.Iface == rc.LanIface {
-		return nil, bad("%s es la interfaz LAN del Modo Router; edítala desde la tarjeta Modo Router", req.Iface)
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Generado por JecoNAS panel\n[Match]\nName=%s\n\n[Link]\nRequiredForOnline=no\n", req.Iface)
-	if req.MTU != 0 {
-		if req.MTU < 576 || req.MTU > 9000 {
-			return nil, bad("MTU fuera de rango (576-9000)")
-		}
-		fmt.Fprintf(&b, "MTUBytes=%d\n", req.MTU)
-	}
-	b.WriteString("\n[Network]\n")
-	ipv6On := boolOrFalse(req.IPv6)
-	switch req.Mode {
-	case "dhcp":
-		if ipv6On {
-			b.WriteString("DHCP=yes\n")
-		} else {
-			b.WriteString("DHCP=ipv4\n")
-		}
-		fbNorm, err := normalizeFallbackCIDR(req.FallbackIP)
-		if err != nil {
-			return nil, err
-		}
-		if err := setFallbackIP(req.Iface, fbNorm); err != nil {
-			return nil, err
-		}
-	case "static":
-		ip := net.ParseIP(req.Address).To4()
-		if !isValidUnicastHostIPv4(ip) {
-			return nil, bad("IP inválida")
-		}
-		pfx, err := maskToPrefix(req.Netmask)
-		if err != nil {
-			return nil, err
-		}
-		fmt.Fprintf(&b, "DHCP=no\nAddress=%s/%d\n", ip, pfx)
-		if req.Gateway != "" {
-			gw := net.ParseIP(req.Gateway).To4()
-			if !isValidUnicastHostIPv4(gw) {
-				return nil, bad("gateway inválido")
-			}
-			fmt.Fprintf(&b, "Gateway=%s\n", gw.String())
-		}
-	default:
-		return nil, bad("modo invalido")
-	}
-	if ipv6On {
-		b.WriteString("IPv6AcceptRA=yes\nLinkLocalAddressing=ipv6\n")
-	} else {
-		b.WriteString("IPv6AcceptRA=no\nLinkLocalAddressing=no\n")
-	}
-	for _, d := range req.DNS {
-		d = strings.TrimSpace(d)
-		if d == "" {
-			continue
-		}
-		if net.ParseIP(d) == nil {
-			return nil, bad("DNS invalido: %s", d)
-		}
-		fmt.Fprintf(&b, "DNS=%s\n", d)
-	}
-	if err := writeSys(networkFile(req.Iface), b.String(), 0o644); err != nil {
-		return nil, err
-	}
-	setIPv6RescueState(req.Iface, false)
-	_ = os.Remove(sysPath(ipv6RescueDropinPath(req.Iface)))
-	if !mock {
-		dis := "0"
-		if !ipv6On {
-			dis = "1"
-		}
-		_, _ = run("sysctl", "-w", "net.ipv6.conf."+req.Iface+".disable_ipv6="+dis)
-	}
-	if _, err := run("networkctl", "reload"); err != nil {
-		return nil, err
-	}
-	_, err := run("networkctl", "reconfigure", req.Iface)
-	if err == nil && !mock {
-		clearActiveFallback(req.Iface)
-		notifyDiscoveryTopologyChanged()
-		go func() { time.Sleep(2 * time.Second); sendWSDDHello() }()
-	}
-	return nil, err
+	return nil, applyIfaceInternal(req.Iface, req.NetConf, false)
 }
 
 func postBond(r *http.Request) (any, error) {
@@ -574,46 +607,61 @@ func postIperf(r *http.Request) (any, error) {
 
 var reHost = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 
+func validateDNS(servers, fallback []string) ([]string, []string, error) {
+	var cleanS, cleanF []string
+	for _, d := range servers {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			continue
+		}
+		if net.ParseIP(d) == nil {
+			return nil, nil, bad("DNS inválido: %s", d)
+		}
+		cleanS = append(cleanS, d)
+	}
+	for _, d := range fallback {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			continue
+		}
+		if net.ParseIP(d) == nil {
+			return nil, nil, bad("DNS secundario inválido: %s", d)
+		}
+		cleanF = append(cleanF, d)
+	}
+	return cleanS, cleanF, nil
+}
+
+func applyDNSInternal(cleanS, cleanF []string) (DNSConf, error) {
+	netMu.Lock()
+	defer netMu.Unlock()
+	cfg := DNSConf{Servers: cleanS, Fallback: cleanF}
+	if err := saveJSON("dns.json", cfg); err != nil {
+		return cfg, err
+	}
+	txt := fmt.Sprintf("# Generado por JecoNAS\n[Resolve]\nDNS=%s\nFallbackDNS=%s\n",
+		strings.Join(cleanS, " "), strings.Join(cleanF, " "))
+	if err := writeSys("/etc/systemd/resolved.conf.d/jeconas.conf", txt, 0o644); err != nil {
+		return cfg, err
+	}
+	if !mock {
+		_, _ = run("systemctl", "restart", "systemd-resolved")
+	}
+	return cfg, nil
+}
+
 func postDNS(r *http.Request) (any, error) {
 	var req DNSConf
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	var cleanS, cleanF []string
-	for _, d := range req.Servers {
-		d = strings.TrimSpace(d)
-		if d == "" {
-			continue
-		}
-		if net.ParseIP(d) == nil {
-			return nil, bad("DNS inválido: %s", d)
-		}
-		cleanS = append(cleanS, d)
-	}
-	for _, d := range req.Fallback {
-		d = strings.TrimSpace(d)
-		if d == "" {
-			continue
-		}
-		if net.ParseIP(d) == nil {
-			return nil, bad("DNS secundario inválido: %s", d)
-		}
-		cleanF = append(cleanF, d)
-	}
-	netMu.Lock()
-	defer netMu.Unlock()
-	cfg := DNSConf{Servers: cleanS, Fallback: cleanF}
-	if err := saveJSON("dns.json", cfg); err != nil {
+	cleanS, cleanF, err := validateDNS(req.Servers, req.Fallback)
+	if err != nil {
 		return nil, err
 	}
-
-	txt := fmt.Sprintf("# Generado por JecoNAS\n[Resolve]\nDNS=%s\nFallbackDNS=%s\n",
-		strings.Join(cleanS, " "), strings.Join(cleanF, " "))
-	if err := writeSys("/etc/systemd/resolved.conf.d/jeconas.conf", txt, 0o644); err != nil {
+	cfg, err := applyDNSInternal(cleanS, cleanF)
+	if err != nil {
 		return nil, err
-	}
-	if !mock {
-		_, _ = run("systemctl", "restart", "systemd-resolved")
 	}
 	return H{"ok": true, "dnsConfig": cfg}, nil
 }
@@ -798,27 +846,31 @@ func postRoute(r *http.Request) (any, error) {
 	}
 }
 
-func postHostname(r *http.Request) (any, error) {
-	var req struct{ Hostname string }
-	if err := readJSON(r, &req); err != nil {
-		return nil, err
+func validateHostname(raw string) (string, error) {
+	h := strings.TrimSpace(raw)
+	if !reHost.MatchString(h) {
+		return "", bad("hostname invalido")
 	}
-	if !reHost.MatchString(req.Hostname) {
-		return nil, bad("hostname invalido")
+	return h, nil
+}
+
+func applyHostnameInternal(hname string) (string, error) {
+	hname, err := validateHostname(hname)
+	if err != nil {
+		return "", err
 	}
 	if mock {
 		mockMu.Lock()
-		mockHostname = req.Hostname
+		mockHostname = hname
 		h := mockHostname
 		mockMu.Unlock()
-		return H{"ok": true, "hostname": h}, nil
+		return h, nil
 	}
-	if _, err := run("hostnamectl", "set-hostname", req.Hostname); err != nil {
-		// Respaldo directo si systemd-hostnamed/D-Bus falla
-		if werr := writeSys("/etc/hostname", req.Hostname+"\n", 0o644); werr != nil {
-			return nil, err
+	if _, err := run("hostnamectl", "set-hostname", hname); err != nil {
+		if werr := writeSys("/etc/hostname", hname+"\n", 0o644); werr != nil {
+			return "", err
 		}
-		_, _ = run("hostname", req.Hostname)
+		_, _ = run("hostname", hname)
 	}
 	hosts := readSys("/etc/hosts")
 	var out []string
@@ -828,17 +880,28 @@ func postHostname(r *http.Request) (any, error) {
 		}
 		out = append(out, l)
 	}
-	txt := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n127.0.1.1\t" + req.Hostname + "\n"
+	txt := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n127.0.1.1\t" + hname + "\n"
 	if err := writeSys("/etc/hosts", txt, 0o644); err != nil {
-		return nil, err
+		return "", err
 	}
-	// Actualizar netbios name en Samba y re-anunciar por WS-Discovery
 	sharesMu.Lock()
 	loadShares()
 	_ = syncShareConfigs()
 	sharesMu.Unlock()
 	go sendWSDDHello()
-	return H{"ok": true, "hostname": req.Hostname}, nil
+	return hname, nil
+}
+
+func postHostname(r *http.Request) (any, error) {
+	var req struct{ Hostname string }
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	h, err := applyHostnameInternal(req.Hostname)
+	if err != nil {
+		return nil, err
+	}
+	return H{"ok": true, "hostname": h}, nil
 }
 
 

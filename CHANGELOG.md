@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.10.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Asistente de Configuración Inicial, Modo Desarrollo, Auto-Configurador RustDesk + QR, App JecoBackUp Drive nativa y corrección Factory Reset RN104 |
 | **1.9.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Correcciones de arranque SMB/Almacenamiento, puertos externos, gráficas con ejes e IOPS, iconos Windows y Ping en Finder |
 | **1.9.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | JecoNAS Finder LAN, Kernel 6.18.65-rn104, Asistente de discos nuevos en initrd y mejoras UI |
 | **1.8.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Transmission 4.1.4 (BitTorrent) y auditoría de seguridad profunda (RN104 + x86-64) |
@@ -29,6 +30,16 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.10.0 — Asistente de Configuración Inicial, Modo Desarrollo, Auto-Configurador RustDesk + QR, App JecoBackUp Drive nativa y corrección Factory Reset RN104 (2026-11-29)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Asistente de Configuración Inicial unificado de 5 pasos (RN104 y x86-64): cambio obligatorio de contraseña admin, hostname, zona horaria/NTP, red (DHCP o IP fija), almacenamiento (Single/JBOD/RAID y montaje existente) y alertas; relanzable desde Avanzado → Sistema y Config.
+- Modo Desarrollo con registro en vivo (navegador + NAS): oculta contraseñas/tokens automáticamente, escribe en tiempo real en tu Escritorio por HTTPS (Edge/Chrome), permite anotar pasos manuales y descargar un .log diagnóstico unificado.
+- Auto-configurador de clientes RustDesk: descarga JecoNAS-RustDesk-Setup.exe personalizado en 1 clic (instala si falta y aplica ID/Relay/clave automáticamente), copia de cadena --config y código QR para móvil Android/iOS.
+- Interfaz renovada y corrección de gráficas: arreglo de Tráfico Red y E/S Discos (KB/s → MB/s → GB/s + IOPS), pestaña COMPARTIDO renombrada a SHARES, Explorador de Archivos movido a ALMACENAMIENTO y particiones internas del sistema (/dev/md0 y /dev/md1) separadas en el desplegable Particiones del sistema.
+- RN104 Factory Reset nativo en initrd (sin cuelgues en /init.netgear ni fallos por spin-up SATA) y preservación explícita de entradas Btrfs en /etc/fstab al usar OS Reinstall.
+- Herramientas Windows mejoradas: JecoNAS-Finder.exe con tamaño inicial compacto (840×460 redimensionable), JecoBackUp Drive como aplicación de escritorio independiente (960×640) con selector de carpetas nativo inmediato y exclusiones temporales por defecto (*.tmp, *.temp, ~$*, *~, *.bak, etc.), además de refuerzo explícito Samba (server min protocol = SMB2).
+- Monitor de procesos en vivo (INICIO → Procesos CPU/RAM) con consumo instantáneo de CPU %, carga (Load Avg), RAM, hilos de kernel ([md0_raid1], [btrfs-transacti]) y acceso directo desde la gráfica de CPU, junto con adelgazamiento del rootfs RN104 (sin docs/man/locales extra).
 
 ## v1.9.1 — Correcciones de arranque SMB/Almacenamiento, puertos externos, gráficas con ejes e IOPS, iconos Windows y Ping en Finder (2026-11-28)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

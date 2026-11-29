@@ -319,7 +319,8 @@ type pcUpdateManifest struct {
 	Descr          string `json:"descr"`
 	Time           int64  `json:"time"`
 	PanelSha256    string `json:"panelSha256"`
-	WinDriveSha256 string `json:"winDriveSha256"`
+	WinDriveSha256    string `json:"winDriveSha256"`
+	WinRustDeskSha256 string `json:"winRustDeskSha256,omitempty"`
 }
 
 var (
@@ -377,7 +378,7 @@ func verifyPCUpdateArchive(tgzPath, extractDir string) (*pcUpdateManifest, []str
 	seen := map[string]bool{}
 	var files []string
 	var panelHead []byte
-	var panelSha, exeSha string
+	var panelSha, exeSha, rdExeSha string
 	var hasPanel bool
 	const maxEntry = 48 << 20
 
@@ -419,7 +420,7 @@ func verifyPCUpdateArchive(tgzPath, extractDir string) (*pcUpdateManifest, []str
 				return nil, nil, bad("manifest.json inválido: %v", err)
 			}
 			man = &m
-		case "jeconas-panel", "JecoBackUpDrive-Setup.exe":
+		case "jeconas-panel", "JecoBackUpDrive-Setup.exe", "JecoNAS-RustDesk-Setup.exe":
 			h := sha256.New()
 			var dst *os.File
 			if extractDir != "" {
@@ -466,12 +467,15 @@ func verifyPCUpdateArchive(tgzPath, extractDir string) (*pcUpdateManifest, []str
 				dst.Close()
 			}
 			sum := hex.EncodeToString(h.Sum(nil))
-			if base == "jeconas-panel" {
+			switch base {
+			case "jeconas-panel":
 				hasPanel = true
 				panelHead = head[:hn]
 				panelSha = sum
-			} else {
+			case "JecoBackUpDrive-Setup.exe":
 				exeSha = sum
+			case "JecoNAS-RustDesk-Setup.exe":
+				rdExeSha = sum
 			}
 		default:
 			if _, err := io.Copy(io.Discard, io.LimitReader(tr, maxEntry)); err != nil {
@@ -506,6 +510,9 @@ func verifyPCUpdateArchive(tgzPath, extractDir string) (*pcUpdateManifest, []str
 	}
 	if man.WinDriveSha256 != "" && exeSha != "" && !strings.EqualFold(exeSha, man.WinDriveSha256) {
 		return nil, nil, bad("SHA-256 de JecoBackUpDrive-Setup.exe inválido")
+	}
+	if man.WinRustDeskSha256 != "" && rdExeSha != "" && !strings.EqualFold(rdExeSha, man.WinRustDeskSha256) {
+		return nil, nil, bad("SHA-256 de JecoNAS-RustDesk-Setup.exe inválido")
 	}
 	return man, files, nil
 }
@@ -997,6 +1004,13 @@ func postFWApply(r *http.Request) (any, error) {
 			_ = os.MkdirAll("/usr/share/jeconas", 0o755)
 			if err := atomicInstallFile(exeSrc, "/usr/share/jeconas/JecoBackUpDrive-Setup.exe", 0o644); err != nil {
 				return nil, fmt.Errorf("error actualizando JecoBackUpDrive-Setup.exe: %w", err)
+			}
+		}
+		rdSrc := filepath.Join(exDir, "JecoNAS-RustDesk-Setup.exe")
+		if _, err := os.Stat(rdSrc); err == nil {
+			_ = os.MkdirAll("/usr/share/jeconas", 0o755)
+			if err := atomicInstallFile(rdSrc, "/usr/share/jeconas/JecoNAS-RustDesk-Setup.exe", 0o644); err != nil {
+				return nil, fmt.Errorf("error actualizando JecoNAS-RustDesk-Setup.exe: %w", err)
 			}
 		}
 		osRel := fmt.Sprintf("PRETTY_NAME=\"JecoNAS %s+amd64 (Debian 13 trixie)\"\nNAME=\"JecoNAS\"\nVERSION_ID=\"%s\"\nVERSION=\"%s+amd64\"\nID=jeconas\nID_LIKE=debian\nHOME_URL=\"https://github.com/Jecocha/JecoNAS\"\n", man.Version, man.Version, man.Version)
@@ -1495,77 +1509,93 @@ var (
 	reNTPToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.:-]{0,127}$`)
 )
 
-func postTimezone(r *http.Request) (any, error) {
-	var req struct {
-		Timezone   string `json:"timezone"`
-		NTP        bool   `json:"ntp"`
-		NTPServers string `json:"ntpServers"`
-		DateTime   string `json:"dateTime"` // YYYY-MM-DDTHH:MM o YYYY-MM-DD HH:MM:SS (cuando NTP=false)
-	}
-	if err := readJSON(r, &req); err != nil {
-		return nil, err
-	}
-	if req.Timezone != "" && !reTZ.MatchString(req.Timezone) {
-		return nil, bad("zona horaria invalida")
+func validateTimezoneReq(tz, ntpServers, dateTime string) (string, string, error) {
+	if tz != "" && !reTZ.MatchString(tz) {
+		return "", "", bad("zona horaria invalida")
 	}
 	var cleanNTP []string
-	for _, tok := range strings.Fields(req.NTPServers) {
+	for _, tok := range strings.Fields(ntpServers) {
 		if !reNTPToken.MatchString(tok) {
-			return nil, bad("servidor NTP inválido: %s", tok)
+			return "", "", bad("servidor NTP inválido: %s", tok)
 		}
 		cleanNTP = append(cleanNTP, tok)
 	}
 	ntpLine := strings.Join(cleanNTP, " ")
-	dt := strings.ReplaceAll(strings.TrimSpace(req.DateTime), "T", " ")
+	dt := strings.ReplaceAll(strings.TrimSpace(dateTime), "T", " ")
 	if dt != "" {
 		if !reDateTime.MatchString(dt) {
-			return nil, bad("formato de fecha/hora inválido (YYYY-MM-DD HH:MM)")
+			return "", "", bad("formato de fecha/hora inválido (YYYY-MM-DD HH:MM)")
 		}
 		if len(dt) == 16 {
 			dt += ":00"
 		}
 	}
+	return ntpLine, dt, nil
+}
+
+func applyTimezoneInternal(tz string, ntp bool, ntpLine, dt string) (string, bool, error) {
 	if mock {
 		mockMu.Lock()
-		if req.Timezone != "" {
-			mockTZ = req.Timezone
+		if tz != "" {
+			mockTZ = tz
 		}
-		mockNTP = req.NTP
+		mockNTP = ntp
 		if ntpLine != "" {
 			mockNTPServers = ntpLine
 		}
-		if !req.NTP && dt != "" {
+		if !ntp && dt != "" {
 			mockManualTime = dt
-		} else if req.NTP {
+		} else if ntp {
 			mockManualTime = ""
 		}
 		resTZ, resNTP := mockTZ, mockNTP
 		mockMu.Unlock()
-		return H{"ok": true, "timezone": resTZ, "ntp": resNTP}, nil
+		return resTZ, resNTP, nil
 	}
-	if req.Timezone != "" {
-		if _, err := run("timedatectl", "set-timezone", "--", req.Timezone); err != nil {
-			return nil, err
+	if tz != "" {
+		if _, err := run("timedatectl", "set-timezone", "--", tz); err != nil {
+			return tz, ntp, err
 		}
 	}
 	if ntpLine != "" {
 		txt := fmt.Sprintf("# JecoNAS NTP\n[Time]\nNTP=%s\n", ntpLine)
 		_ = writeSys("/etc/systemd/timesyncd.conf.d/jeconas.conf", txt, 0o644)
 	}
-	if req.NTP {
+	if ntp {
 		_, err := run("timedatectl", "set-ntp", "true")
 		_, _ = run("systemctl", "restart", "systemd-timesyncd")
-		return H{"ok": err == nil}, err
+		return tz, true, err
 	}
 	_, _ = run("timedatectl", "set-ntp", "false")
 	if dt != "" {
 		if _, err := run("timedatectl", "set-time", dt); err != nil {
-			return nil, err
+			return tz, false, err
 		}
 		_, _ = run("hwclock", "--systohc", "--utc")
 		_, _ = run("hwclock", "--systohc")
 	}
-	return H{"ok": true}, nil
+	return tz, false, nil
+}
+
+func postTimezone(r *http.Request) (any, error) {
+	var req struct {
+		Timezone   string `json:"timezone"`
+		NTP        bool   `json:"ntp"`
+		NTPServers string `json:"ntpServers"`
+		DateTime   string `json:"dateTime"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	ntpLine, dt, err := validateTimezoneReq(req.Timezone, req.NTPServers, req.DateTime)
+	if err != nil {
+		return nil, err
+	}
+	resTZ, resNTP, err := applyTimezoneInternal(req.Timezone, req.NTP, ntpLine, dt)
+	if err != nil {
+		return nil, err
+	}
+	return H{"ok": true, "timezone": resTZ, "ntp": resNTP}, nil
 }
 
 func postSyncBrowserTime(r *http.Request) (any, error) {

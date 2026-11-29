@@ -818,19 +818,16 @@ func reservedMount(name string) bool {
 	return false
 }
 
-func postMount(r *http.Request) (any, error) {
-	var req struct{ Dev, Name string }
-	if err := readJSON(r, &req); err != nil {
-		return nil, err
-	}
-	if !reVolName.MatchString(req.Name) || reservedMount(req.Name) {
+func validateMountExistingVolume(devOrUUID, name string) (*Volume, error) {
+	if !reVolName.MatchString(name) || reservedMount(name) {
 		return nil, bad("nombre de punto de montaje invalido")
 	}
 	var vol *Volume
 	for _, v := range volumes() {
-		if v.Dev == req.Dev {
-			v := v
-			vol = &v
+		if v.Dev == devOrUUID || (v.UUID != "" && v.UUID == devOrUUID) {
+			vCopy := v
+			vol = &vCopy
+			break
 		}
 	}
 	if vol == nil || vol.Mounted {
@@ -839,17 +836,42 @@ func postMount(r *http.Request) (any, error) {
 	if vol.UUID == "" || strings.ContainsAny(vol.UUID, " \t\r\n") {
 		return nil, bad("el volumen no tiene un UUID válido")
 	}
-	mp := "/" + req.Name
+	return vol, nil
+}
+
+func mountExistingVolumeInternal(vol *Volume, name string) (string, error) {
+	mp := "/" + name
 	if mock {
-		mockMountVolume(req.Dev, mp, true)
-		return H{"ok": true, "mount": mp}, nil
+		mockMountVolume(vol.Dev, mp, true)
+		return mp, nil
 	}
 	os.MkdirAll(sysPath(mp), 0o755)
 	if err := fstabAdd(vol.UUID, mp); err != nil {
+		return "", err
+	}
+	if _, err := run("mount", mp); err != nil {
+		return "", err
+	}
+	return mp, nil
+}
+
+func postMount(r *http.Request) (any, error) {
+	var req struct{ Dev, Name string }
+	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	_, err := run("mount", mp)
-	return nil, err
+	vol, err := validateMountExistingVolume(req.Dev, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	mp, err := mountExistingVolumeInternal(vol, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if mock {
+		return H{"ok": true, "mount": mp}, nil
+	}
+	return nil, nil
 }
 
 var mountsMu sync.Mutex
@@ -1086,45 +1108,44 @@ func postUmount(r *http.Request) (any, error) {
 	return nil, err
 }
 
-// postCreateVolume: mdadm (si >1 dispositivo) + mkfs.btrfs + fstab. Destructivo.
-func postCreateVolume(r *http.Request) (any, error) {
-	var req struct {
-		Name    string   `json:"name"`
-		Level   string   `json:"level"`
-		Devices []string `json:"devices"`
-		Confirm string   `json:"confirm"`
+func validateCreateVolumeReq(name, level string, devices []string, confirm string) error {
+	if !reVolName.MatchString(name) || reservedMount(name) {
+		return bad("nombre de volumen invalido")
 	}
-	if err := readJSON(r, &req); err != nil {
-		return nil, err
-	}
-	if !reVolName.MatchString(req.Name) || reservedMount(req.Name) {
-		return nil, bad("nombre de volumen invalido")
-	}
-	if req.Confirm != req.Name {
-		return nil, bad("escribe el nombre del volumen para confirmar")
+	if confirm != name {
+		return bad("escribe el nombre del volumen para confirmar")
 	}
 	free := map[string]bool{}
 	for _, f := range freeDevices() {
 		free[f["name"].(string)] = true
 	}
-	for _, d := range req.Devices {
+	seen := map[string]bool{}
+	for _, d := range devices {
+		if seen[d] {
+			return bad("dispositivo duplicado: %s", d)
+		}
+		seen[d] = true
 		if !free[d] {
-			return nil, bad("%s no esta libre", d)
+			return bad("%s no esta libre", d)
 		}
 	}
 	min := map[string]int{"single": 1, "jbod": 1, "raid0": 2, "raid1": 2, "raid5": 3, "raid6": 4, "raid10": 4}
-	n, ok := min[req.Level]
+	n, ok := min[level]
 	if !ok {
-		return nil, bad("nivel RAID invalido")
+		return bad("nivel RAID invalido")
 	}
-	if len(req.Devices) < n {
-		return nil, bad("%s necesita al menos %d dispositivos", req.Level, n)
+	if len(devices) < n {
+		return bad("%s necesita al menos %d dispositivos", level, n)
 	}
-	if req.Level == "single" && len(req.Devices) != 1 {
-		return nil, bad("'single' usa exactamente un dispositivo (usa JBOD para varios discos sin RAID)")
+	if level == "single" && len(devices) != 1 {
+		return bad("'single' usa exactamente un dispositivo (usa JBOD para varios discos sin RAID)")
 	}
+	return nil
+}
+
+func createVolumeInternal(name, level string, devices []string) ([]string, error) {
 	var resolvedShort, devs []string
-	for _, d := range req.Devices {
+	for _, d := range devices {
 		short := d
 		if strings.HasPrefix(d, "prep:") {
 			part, err := prepareDataPartition(strings.TrimPrefix(d, "prep:"))
@@ -1137,16 +1158,15 @@ func postCreateVolume(r *http.Request) (any, error) {
 		devs = append(devs, "/dev/"+short)
 	}
 	if mock {
-		if err := mockCreateVolume(req.Name, req.Level, resolvedShort); err != nil {
+		if err := mockCreateVolume(name, level, resolvedShort); err != nil {
 			return nil, err
 		}
-		return H{"ok": true, "steps": []string{"mkfs.btrfs (" + req.Level + ")", "montado en /" + req.Name}}, nil
+		return []string{"mkfs.btrfs (" + level + ")", "montado en /" + name}, nil
 	}
 	target := devs[0]
 	steps := []string{}
-	label := "jeconas:" + req.Name
-	if req.Level == "jbod" {
-		// JBOD nativo en Btrfs (suma capacidad de discos de cualquier tamano, compatible con kernel 6.18)
+	label := "jeconas:" + name
+	if level == "jbod" {
 		metaProfile := "dup"
 		if len(devs) >= 2 {
 			metaProfile = "raid1"
@@ -1157,10 +1177,10 @@ func postCreateVolume(r *http.Request) (any, error) {
 		}
 		steps = append(steps, "mkfs.btrfs JBOD ("+strings.Join(devs, " ")+")")
 	} else {
-		if req.Level != "single" {
-			target = "/dev/md/" + req.Name
-			args := append([]string{"--create", target, "--run", "--metadata=1.2", "--homehost=jeconas", "--name=" + req.Name,
-				"--level=" + strings.TrimPrefix(req.Level, "raid"), fmt.Sprintf("--raid-devices=%d", len(devs))}, devs...)
+		if level != "single" {
+			target = "/dev/md/" + name
+			args := append([]string{"--create", target, "--run", "--metadata=1.2", "--homehost=jeconas", "--name=" + name,
+				"--level=" + strings.TrimPrefix(level, "raid"), fmt.Sprintf("--raid-devices=%d", len(devs))}, devs...)
 			if _, err := run("mdadm", args...); err != nil {
 				return nil, err
 			}
@@ -1186,7 +1206,7 @@ func postCreateVolume(r *http.Request) (any, error) {
 	if uuid == "" {
 		return nil, fmt.Errorf("no se pudo obtener el UUID Btrfs de %s", target)
 	}
-	mp := "/" + req.Name
+	mp := "/" + name
 	os.MkdirAll(sysPath(mp), 0o755)
 	if err := fstabAdd(uuid, mp); err != nil {
 		return nil, err
@@ -1195,6 +1215,30 @@ func postCreateVolume(r *http.Request) (any, error) {
 		return nil, err
 	}
 	steps = append(steps, "montado en "+mp)
+	return steps, nil
+}
+
+// postCreateVolume: mdadm (si >1 dispositivo) + mkfs.btrfs + fstab. Destructivo.
+func postCreateVolume(r *http.Request) (any, error) {
+	var req struct {
+		Name    string   `json:"name"`
+		Level   string   `json:"level"`
+		Devices []string `json:"devices"`
+		Confirm string   `json:"confirm"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	if err := validateCreateVolumeReq(req.Name, req.Level, req.Devices, req.Confirm); err != nil {
+		return nil, err
+	}
+	steps, err := createVolumeInternal(req.Name, req.Level, req.Devices)
+	if err != nil {
+		return nil, err
+	}
+	if mock {
+		return H{"ok": true, "steps": steps}, nil
+	}
 	return H{"steps": steps}, nil
 }
 

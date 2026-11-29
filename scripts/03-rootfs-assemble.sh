@@ -22,13 +22,22 @@ chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoBackUp Drive (servido en streaming desde disco bajo /api/apps/drive/client/windows)
 WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoBackUpDrive-Setup.exe"
-WIN_DRV_SHA="2bddbde7868c617bf5efeff5356eec69d3b0da179f76a4dc36a304fcd655f0d6"
+WIN_DRV_SHA="3040c03353a5bacd1d5d6a475f3207c540dac75db698ef610e0069935efde8a8"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
 cp -f "$WIN_DRV_EXE" "$ROOTFS/usr/share/jeconas/JecoBackUpDrive-Setup.exe"
 chmod 644 "$ROOTFS/usr/share/jeconas/JecoBackUpDrive-Setup.exe"
 echo "[rootfs] JecoBackUpDrive-Setup.exe incluido (SHA256 OK)"
+
+# Auto-configurador Windows RustDesk (personalizado al vuelo con IP y clave publica al descargar)
+WIN_RD_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-RustDesk-Setup.exe"
+WIN_RD_SHA="77853cf51ec53eaefd5d4ce6a7291d7a259a2f68eef20a756fb8a4dc0dac6bb1"
+[ -f "$WIN_RD_EXE" ] || { echo "ERROR: falta $WIN_RD_EXE"; exit 1; }
+echo "${WIN_RD_SHA}  ${WIN_RD_EXE}" | sha256sum -c -
+cp -f "$WIN_RD_EXE" "$ROOTFS/usr/share/jeconas/JecoNAS-RustDesk-Setup.exe"
+chmod 644 "$ROOTFS/usr/share/jeconas/JecoNAS-RustDesk-Setup.exe"
+echo "[rootfs] JecoNAS-RustDesk-Setup.exe incluido (SHA256 OK)"
 
 # Servicio systemd para el panel web (arranca pronto tras local-fs.target sin bloquearse)
 cat > "$ROOTFS/lib/systemd/system/jeconas-panel.service" <<'EOF'
@@ -501,6 +510,27 @@ mkdir -p "$ROOTFS/etc/default/config/etc"
 for f in passwd shadow group gshadow hostname fstab; do
     [ -f "$ROOTFS/etc/$f" ] && cp -a "$ROOTFS/etc/$f" "$ROOTFS/etc/default/config/etc/$f"
 done
+
+
+# Adelgazamiento seguro para flash NAND del RN104 (sin afectar funcionalidad)
+mkdir -p "$ROOTFS/etc/dpkg/dpkg.cfg.d"
+cat > "$ROOTFS/etc/dpkg/dpkg.cfg.d/01-jeconas-nodoc" <<'NODOCEOF'
+path-exclude=/usr/share/doc/*
+path-exclude=/usr/share/man/*
+path-exclude=/usr/share/info/*
+path-exclude=/usr/share/lintian/*
+path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/es*
+path-include=/usr/share/locale/en*
+path-include=/usr/share/locale/locale.alias
+NODOCEOF
+
+rm -rf "$ROOTFS/usr/share/doc/"*        "$ROOTFS/usr/share/man/"*        "$ROOTFS/usr/share/info/"*        "$ROOTFS/usr/share/lintian/"*        "$ROOTFS/usr/share/zsh/"*        "$ROOTFS/usr/share/fish/"*        "$ROOTFS/usr/share/bug/"*        "$ROOTFS/usr/share/doc-base/"*        "$ROOTFS/var/cache/apt/archives/"*.deb        "$ROOTFS/var/cache/apt/"*.bin        "$ROOTFS/var/lib/apt/lists/"*        "$ROOTFS/var/log/"*.log        "$ROOTFS/var/log/apt/"*        "$ROOTFS/tmp/"* 2>/dev/null || true
+
+if [ -d "$ROOTFS/usr/share/locale" ]; then
+    find "$ROOTFS/usr/share/locale" -mindepth 1 -maxdepth 1         ! -name 'es' ! -name 'es_*' ! -name 'en' ! -name 'en_*' ! -name 'locale.alias'         -exec rm -rf {} + 2>/dev/null || true
+fi
+echo "[rootfs] Adelgazamiento NAND aplicado (docs/man/info/locales extra y cache apt limpiados)."
 
 echo "=== [4/5] Verificacion de limpieza (sin Frontview / readynasd / Apache) ==="
 for bad in frontview apache2 readynasd leafp2p readycloud; do

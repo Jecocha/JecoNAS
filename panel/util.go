@@ -54,6 +54,13 @@ func api(fn func(r *http.Request) (any, error)) http.HandlerFunc {
 			if errors.As(err, &ae) {
 				code = ae.code
 			}
+			if devLogEnabled() {
+				lvl := "WARN"
+				if code >= 500 {
+					lvl = "ERROR"
+				}
+				devLogAdd("SRV", lvl, "API", fmt.Sprintf("%s %s -> %d", r.Method, r.URL.Path, code), err.Error())
+			}
 			writeJSON(w, code, H{"error": err.Error()})
 			return
 		}
@@ -105,6 +112,13 @@ func runIn(stdin string, name string, args ...string) (string, error) {
 func runCtx(timeout time.Duration, stdin string, name string, args ...string) (string, error) {
 	if mock {
 		out, err := mockExec(stdin, name, args...)
+		if devLogEnabled() {
+			if err != nil {
+				devLogAdd("SRV", "ERROR", "CMD", sanitizeCmdForDevLog(name, args), err.Error())
+			} else if isMutating(name, args) {
+				devLogAdd("SRV", "INFO", "CMD", sanitizeCmdForDevLog(name, args), "")
+			}
+		}
 		return out, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -126,7 +140,13 @@ func runCtx(timeout time.Duration, stdin string, name string, args ...string) (s
 		if msg == "" {
 			msg = strings.TrimSpace(out.String())
 		}
+		if devLogEnabled() {
+			devLogAdd("SRV", "ERROR", "CMD", sanitizeCmdForDevLog(name, args), fmt.Sprintf("%v %s", err, msg))
+		}
 		return out.String(), fmt.Errorf("%s: %v %s", name, err, msg)
+	}
+	if devLogEnabled() && isMutating(name, args) {
+		devLogAdd("SRV", "INFO", "CMD", sanitizeCmdForDevLog(name, args), "")
 	}
 	return out.String(), nil
 }
@@ -249,6 +269,7 @@ type authConf struct {
 	Hash           string `json:"hash"`
 	Iter           int    `json:"iter"`
 	MustChange     bool   `json:"mustChange"`
+	SetupDone      bool   `json:"setupDone,omitempty"`
 	IdleTimeoutMin *int   `json:"idleTimeoutMin,omitempty"`
 }
 
@@ -336,12 +357,27 @@ func setAdminPassword(pass string, mustChange bool) error {
 	next.Iter = 60000
 	next.Hash = hex.EncodeToString(pbkdf2SHA256([]byte(pass), salt, next.Iter, 32))
 	next.MustChange = mustChange
+	if !mustChange {
+		next.SetupDone = true
+	}
 	if err := saveJSON("auth.json", next); err != nil {
 		return err
 	}
 	auth = next
 	// Invalidar todas las sesiones existentes solo tras persistir la nueva clave
 	clear(sessions)
+	return nil
+}
+
+func markSetupDone() error {
+	authMu.Lock()
+	defer authMu.Unlock()
+	next := auth
+	next.SetupDone = true
+	if err := saveJSON("auth.json", next); err != nil {
+		return err
+	}
+	auth = next
 	return nil
 }
 
@@ -558,8 +594,8 @@ func authMW(next http.Handler) http.Handler {
 			writeJSON(w, 401, H{"error": "no autenticado"})
 			return
 		}
-		// En hardware real, exigir cambio de contraseña inicial antes de operar el NAS
-		if !mock && p != "/api/session" && p != "/api/logout" && p != "/api/auth/password" && p != "/api/session/ping" && p != "/api/session/timeout" {
+		// En hardware real, exigir cambio de contraseña inicial / asistente antes de operar el NAS
+		if !mock && p != "/api/session" && p != "/api/logout" && p != "/api/auth/password" && p != "/api/session/ping" && p != "/api/session/timeout" && p != "/api/wizard/state" && p != "/api/wizard/apply" && !strings.HasPrefix(p, "/api/devlog/") {
 			authMu.Lock()
 			must := auth.MustChange
 			authMu.Unlock()
@@ -595,12 +631,15 @@ func getSession(r *http.Request) (any, error) {
 	return H{
 		"user":           auth.User,
 		"mustChange":     auth.MustChange,
+		"setupDone":      auth.SetupDone,
+		"needsWizard":    auth.MustChange && !auth.SetupDone,
 		"version":        Version,
 		"fullVersion":    fullVersion(),
 		"hostname":       host,
 		"arch":           runtime.GOARCH,
 		"platform":       platformName(),
 		"mock":           mock,
+		"devMode":        devLogEnabled(),
 		"idleTimeoutMin": getIdleTimeoutMinLocked(),
 	}, nil
 }

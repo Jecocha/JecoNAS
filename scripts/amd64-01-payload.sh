@@ -17,6 +17,12 @@ echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 cp -f "$WIN_DRV_EXE" "$PAYLOAD_AMD64/JecoBackUpDrive-Setup.exe"
 chmod 644 "$PAYLOAD_AMD64/JecoBackUpDrive-Setup.exe"
 
+echo "[amd64-payload] Verificando JecoNAS-RustDesk-Setup.exe..."
+[ -f "$WIN_RD_EXE" ] || { echo "ERROR: falta $WIN_RD_EXE"; exit 1; }
+echo "${WIN_RD_SHA}  ${WIN_RD_EXE}" | sha256sum -c -
+cp -f "$WIN_RD_EXE" "$PAYLOAD_AMD64/JecoNAS-RustDesk-Setup.exe"
+chmod 644 "$PAYLOAD_AMD64/JecoNAS-RustDesk-Setup.exe"
+
 echo "[amd64-payload] Generando install-jeconas-target.sh..."
 cat > "$PAYLOAD_AMD64/install-jeconas-target.sh" <<TARGET_EOF
 #!/bin/bash
@@ -32,6 +38,7 @@ echo "=== [JecoNAS \${JN_VERSION}] Instalando binarios ==="
 install -m 0755 "\$SCRIPT_DIR/jeconas-panel" /usr/local/bin/jeconas-panel
 mkdir -p /usr/share/jeconas
 install -m 0644 "\$SCRIPT_DIR/JecoBackUpDrive-Setup.exe" /usr/share/jeconas/JecoBackUpDrive-Setup.exe
+install -m 0644 "\$SCRIPT_DIR/JecoNAS-RustDesk-Setup.exe" /usr/share/jeconas/JecoNAS-RustDesk-Setup.exe
 
 echo "=== [JecoNAS \${JN_VERSION}] Configurando APT (sin CD-ROM) ==="
 rm -f /etc/apt/sources.list

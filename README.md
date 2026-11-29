@@ -10,8 +10,8 @@
 
 | Plataforma | Versión | Base Linux | Artefacto | Características clave |
 |---|---|---|---|---|
-| **NETGEAR ReadyNAS 104** (`armhf`) | `1.9.1+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780, LEDs SATA, asistente web en `initrd` para discos nuevos y botón de copia USB. |
-| **PC / Servidor `x86-64`** (`amd64`) | `1.9.1+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
+| **NETGEAR ReadyNAS 104** (`armhf`) | `1.10.0+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780, LEDs SATA, asistente web en `initrd` para discos nuevos y botón de copia USB. |
+| **PC / Servidor `x86-64`** (`amd64`) | `1.10.0+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
 
 ---
 
@@ -28,21 +28,21 @@
 - **Modo Router completo + PPPoE:** salida WAN directa (incluyendo etiquetado VLAN 802.1Q para ONT de fibra), NAT + Firewall `nftables`, reenvío de puertos (DNAT) y servidor DHCP LAN integrado.
 - **WireGuard VPN:** gestión completa de interfaces, pares, claves y exportación de configuración + código QR para clientes.
 
-### Compartido, Explorador y Apps Modulares
-- **Servicios de red:** Samba (`SMB` compatible con Windows 11 + Papelera de red `.recycle` + WS-Discovery/mDNS), `NFS`, `FTP (vsftpd)` y `Rsync`, además de Explorador Web de archivos integrado.
-- **JecoBackUp Drive:** sincronización bidireccional PC ↔ NAS con cliente Windows nativo (`JecoBackUpDrive-Setup.exe`), historial de versiones `.jbd-versions` y replicación NAS ↔ NAS (*ShareSync*).
+### Shares, Almacenamiento y Apps Modulares
+- **SHARES y Explorador Web:** servicios Samba (`SMB2/SMB3` con cifrado y sin SMBv1, Papelera `.recycle`, WS-Discovery/mDNS), `NFS`, `FTP (vsftpd)` y `Rsync`, con el **Explorador de Archivos** integrado dentro de **Almacenamiento** y **Particiones del sistema** (`md0`/`md1`) diferenciadas en un bloque plegable.
+- **JecoBackUp Drive:** sincronización bidireccional PC ↔ NAS con aplicación de escritorio Windows nativa (`JecoBackUpDrive-Setup.exe`, selector de carpetas Win32 instantáneo y exclusiones por defecto `*.tmp`, `~$*`, `*~`, etc.), historial `.jbd-versions` y replicación NAS ↔ NAS (*ShareSync*).
 - **JecoDLNA:** servidor multimedia DLNA/UPnP integrado en Go sin dependencias externas.
 - **Gestor modular de paquetes `.japp` (0 KB en NAND):** instala aplicaciones directamente en tu volumen de datos (con verificación SHA-256 + ELF y `ProtectSystem=strict`):
   - **AirDC++ Web Client 2.14.0** (con `dcppboot.xml` en almacenamiento persistente para idioma español `es-ES.xml` y descargas).
-  - **RustDesk Server 1.1.16** (`hbbs` + `hbbr` propio con cifrado Ed25519).
+  - **RustDesk Server 1.1.16** (`hbbs` + `hbbr` propio con cifrado Ed25519, auto-configurador `JecoNAS-RustDesk-Setup.exe`, copia de cadena y código QR móvil).
   - **Transmission 4.1.4** (cliente BitTorrent ligero para `armhf` sin NEON y `amd64`, con aislamiento `User=transmission` y `chattr +C` Btrfs).
 - **Descubridor de Red (`JecoNAS-Finder.exe`):** utilidad portátil para Windows (con icono propio, UDP `57750` + mDNS `_jeconas._tcp.local`) que localiza al instante cualquier RN104 o servidor x86-64 en la LAN e incluye monitor **Ping continuo** (ICMP + sondeo TCP del panel).
 
 ### Seguridad, Hardware y Administración
 - **HTTPS con CA local (`jeconas-ca.crt`):** elimina avisos de certificado autofirmado en navegadores al instalar la raíz local.
-- **Sesión segura:** hashing PBKDF2-SHA256, protección CSRF (`X-JN` + `Sec-Fetch-Site`), control de fuerza bruta y cierre por inactividad configurable/desactivable (por defecto **5 minutos**) compartido entre pestañas.
+- **Asistente Inicial, Sesión Segura y Modo Desarrollo:** asistente guiado de 5 pasos en el primer arranque (RN104 + x86-64), Factory Reset nativo en `initrd`, hashing PBKDF2-SHA256, protección CSRF (`X-JN` + `Sec-Fetch-Site`), cierre por inactividad configurable (**5 min**) y **Modo Desarrollo** con escritura de `.log` en vivo en el Escritorio + redacción automática de secretos.
 - **Centro de Tareas y Changelog integrado:** barra de progreso y porcentaje (`%`) en vivo por etapas + historial SemVer multi-plataforma (`RN104` / `x86-64`).
-- **Monitorización, Alertas y Hardware:** gráficas en vivo con ejes X/Y, auto-escala `KB/s → MB/s → GB/s` e **IOPS** de lectura/escritura, estado compacto de bahías SATA + **puertos externos** (`eSATA`, `USB 2.0`, `USB 3.0`), alertas (Email, Telegram, Discord, `ntfy`), SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal RN104.
+- **Monitorización, Procesos, Alertas y Hardware:** gráficas en vivo con ejes X/Y, auto-escala `KB/s → MB/s → GB/s` e **IOPS** de lectura/escritura, subpestaña **Procesos (CPU/RAM)** en vivo desde `/proc`, estado compacto de bahías SATA + **puertos externos** (`eSATA`, `USB 2.0`, `USB 3.0`), alertas (Email, Telegram, Discord, `ntfy`), SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal RN104.
 
 ---
 

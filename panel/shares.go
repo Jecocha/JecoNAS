@@ -138,6 +138,8 @@ func syncShareConfigs() error {
    netbios name = %s
    server role = standalone server
    security = user
+   server min protocol = SMB2
+   smb encrypt = desired
    map to guest = %s`, Version, nbName, mapGuest)
 	sb.WriteString(`
    dns proxy = no
