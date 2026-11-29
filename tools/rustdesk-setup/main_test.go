@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"net"
+	"time"
 	"strings"
 	"testing"
 )
@@ -44,5 +46,37 @@ func TestMergeRustDeskTOMLPreservesOtherKeys(t *testing.T) {
 	}
 	if strings.Contains(out, "old.host") {
 		t.Fatalf("old host still present:\n%s", out)
+	}
+}
+
+func TestExtractEndpointAddrAndReachability(t *testing.T) {
+	if got := extractEndpointAddr("nas.example.com", 21116); got != "nas.example.com:21116" {
+		t.Fatalf("unexpected default port addr: %s", got)
+	}
+	if got := extractEndpointAddr("nas.example.com:21120", 21116); got != "nas.example.com:21120" {
+		t.Fatalf("custom port lost: %s", got)
+	}
+
+	ln1, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln1.Close()
+	ln2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln2.Close()
+
+	idOK, relOK, msg := testServerReachability(ln1.Addr().String(), ln2.Addr().String(), time.Second)
+	if !idOK || !relOK || !strings.Contains(msg, "verificada") {
+		t.Fatalf("expected reachable TCP endpoints: id=%v rel=%v msg=%s", idOK, relOK, msg)
+	}
+
+	// Unreachable closed port
+	_ = ln2.Close()
+	idOK2, relOK2, msg2 := testServerReachability(ln1.Addr().String(), ln2.Addr().String(), 500*time.Millisecond)
+	if !idOK2 || relOK2 || !strings.Contains(msg2, "SIN RESPUESTA") {
+		t.Fatalf("expected partial failure summary: id=%v rel=%v msg=%s", idOK2, relOK2, msg2)
 	}
 }

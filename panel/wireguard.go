@@ -538,6 +538,7 @@ func validWGDNSList(s string) error {
 }
 
 func postWGIface(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		Orig string `json:"orig"`
 		WGIface
@@ -718,6 +719,7 @@ func postWGPeer(r *http.Request) (any, error) {
 
 // postWGAction: barra de herramientas [+] [-] [✓] [✗] [Comment]
 func postWGAction(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		Kind    string   `json:"kind"` // iface | peer
 		Action  string   `json:"action"` // remove | enable | disable | comment

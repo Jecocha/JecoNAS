@@ -308,7 +308,7 @@ func postDrivePeerSave(r *http.Request) (any, error) {
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if !reDriveName.MatchString(req.Name) {
-		return nil, bad("nombre de tarea ShareSync inválido")
+		return nil, bad("nombre de tarea JecoNAS Mirror inválido")
 	}
 	base, err := validPeerURL(req.RemoteURL)
 	if err != nil {
@@ -333,10 +333,10 @@ func postDrivePeerSave(r *http.Request) (any, error) {
 	defer driveMu.Unlock()
 	cfg := loadDriveConfigLocked()
 	if _, ok := findDriveFolder(cfg, req.LocalFolderID); !ok {
-		return nil, bad("carpeta local no encontrada en JecoBackUp Drive")
+		return nil, bad("carpeta local no encontrada en JecoNAS Sync")
 	}
 	if len(cfg.Peers) >= 16 {
-		return nil, bad("máximo 16 tareas ShareSync NAS↔NAS")
+		return nil, bad("máximo 16 tareas JecoNAS Mirror NAS↔NAS")
 	}
 	req.ID = "peer_" + newID()
 	cfg.Peers = append(cfg.Peers, req)
@@ -546,7 +546,7 @@ func runShareSyncPeerByID(peerID string) {
 				if peerUpload(hc, peer, cleanRel, fullLocal, l.Mtime) == nil {
 					next[cleanRel] = l
 					transferred++
-					recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "upload", cleanRel, l.Size)
+					recordDriveEvent("Mirror:"+peer.Name, fld.Name, "upload", cleanRel, l.Size)
 				}
 			} else if hasL {
 				next[cleanRel] = l
@@ -559,14 +559,14 @@ func runShareSyncPeerByID(peerID string) {
 				if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime) == nil {
 					next[cleanRel] = r
 					transferred++
-					recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
+					recordDriveEvent("Mirror:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
 				}
 			} else if !hasR && hasL && hasP {
 				if fld.MaxVersions > 0 {
 					archiveDriveVersion(rootReal, fullLocal, cleanRel, fld.MaxVersions)
 				}
 				_ = os.Remove(fullLocal)
-				recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "delete", cleanRel, 0)
+				recordDriveEvent("Mirror:"+peer.Name, fld.Name, "delete", cleanRel, 0)
 			} else if hasR {
 				next[cleanRel] = r
 			}
@@ -582,7 +582,7 @@ func runShareSyncPeerByID(peerID string) {
 					if peerUpload(hc, peer, cleanRel, fullLocal, l.Mtime) == nil {
 						next[cleanRel] = l
 						transferred++
-						recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "upload", cleanRel, l.Size)
+						recordDriveEvent("Mirror:"+peer.Name, fld.Name, "upload", cleanRel, l.Size)
 					}
 				} else if rChg && !lChg {
 					if fld.MaxVersions > 0 {
@@ -591,7 +591,7 @@ func runShareSyncPeerByID(peerID string) {
 					if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime) == nil {
 						next[cleanRel] = r
 						transferred++
-						recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
+						recordDriveEvent("Mirror:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
 					}
 				} else {
 					ext := filepath.Ext(fullLocal)
@@ -601,7 +601,7 @@ func runShareSyncPeerByID(peerID string) {
 							next[cleanRel] = r
 							transferred++
 						}
-						recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "conflict", cleanRel, l.Size)
+						recordDriveEvent("Mirror:"+peer.Name, fld.Name, "conflict", cleanRel, l.Size)
 					}
 				}
 			} else if hasL && !hasR {
@@ -610,18 +610,18 @@ func runShareSyncPeerByID(peerID string) {
 						archiveDriveVersion(rootReal, fullLocal, cleanRel, fld.MaxVersions)
 					}
 					_ = os.Remove(fullLocal)
-					recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "delete", cleanRel, 0)
+					recordDriveEvent("Mirror:"+peer.Name, fld.Name, "delete", cleanRel, 0)
 				} else {
 					if peerUpload(hc, peer, cleanRel, fullLocal, l.Mtime) == nil {
 						next[cleanRel] = l
 						transferred++
-						recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "upload", cleanRel, l.Size)
+						recordDriveEvent("Mirror:"+peer.Name, fld.Name, "upload", cleanRel, l.Size)
 					}
 				}
 			} else if !hasL && hasR {
 				if hasP && r.SHA256 == p.SHA256 {
 					if peerDeleteRemote(hc, peer, cleanRel) == nil {
-						recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "delete", cleanRel, 0)
+						recordDriveEvent("Mirror:"+peer.Name, fld.Name, "delete", cleanRel, 0)
 					} else {
 						next[cleanRel] = r
 					}
@@ -629,7 +629,7 @@ func runShareSyncPeerByID(peerID string) {
 					if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime) == nil {
 						next[cleanRel] = r
 						transferred++
-						recordDriveEvent("ShareSync:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
+						recordDriveEvent("Mirror:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
 					}
 				}
 			}

@@ -13,17 +13,18 @@ import (
 	"unsafe"
 )
 
-//go:embed payload/JecoBackUpDrive.exe
+//go:embed payload/JecoNASSync.exe
 var appPayload []byte
 
 const (
-	appName    = "JecoBackUp Drive"
-	appVersion = "7.0.5"
-	mbOK       = 0x00000000
-	mbYesNo    = 0x00000004
-	mbIconInfo = 0x00000040
-	mbIconErr  = 0x00000010
-	idYes      = 6
+	appName       = "JecoNAS Sync"
+	appVersion    = "1.11.0"
+	legacyAppName = "JecoBackUp Drive"
+	mbOK          = 0x00000000
+	mbYesNo       = 0x00000004
+	mbIconInfo    = 0x00000040
+	mbIconErr     = 0x00000010
+	idYes         = 6
 )
 
 var (
@@ -39,37 +40,65 @@ func sys32(rel string) string {
 	return filepath.Join(sr, "System32", rel)
 }
 
-func msgBox(title, text string, flags uintptr) int {
+func msgBox(title, text string, flags uint32) int {
 	t, _ := syscall.UTF16PtrFromString(title)
 	m, _ := syscall.UTF16PtrFromString(text)
-	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), flags)
+	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), uintptr(flags))
 	return int(r)
 }
 
-func runHidden(exePath string, args ...string) {
-	cmd := exec.Command(exePath, args...)
+func runHidden(exe string, args ...string) {
+	cmd := exec.Command(exe, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	_ = cmd.Run()
 }
 
-func installDir() string {
+func installBase() string {
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		base, _ = os.UserConfigDir()
 	}
-	return filepath.Join(base, "JecoBackUpDrive")
+	return base
 }
 
-func createShortcut(lnkPath, targetPath, args string) {
-	esc := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
-	ps := fmt.Sprintf(
-		"$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('%s'); $s.TargetPath = '%s'; $s.Arguments = '%s'; $s.WorkingDirectory = '%s'; $s.Save()",
-		esc(lnkPath), esc(targetPath), esc(args), esc(filepath.Dir(targetPath)),
-	)
-	runHidden(sys32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps)
+func installDir() string {
+	return filepath.Join(installBase(), "JecoNASSync")
+}
+
+func createShortcut(lnkPath, target, args string) {
+	_ = os.MkdirAll(filepath.Dir(lnkPath), 0o755)
+	ps := "$ws=New-Object -ComObject WScript.Shell;$s=$ws.CreateShortcut($env:JN_LNK);$s.TargetPath=$env:JN_TGT;$s.Arguments=$env:JN_ARGS;$s.WorkingDirectory=(Split-Path $env:JN_TGT);$s.IconLocation=\"$($env:JN_TGT),0\";$s.Save()"
+	cmd := exec.Command(sys32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps)
+	cmd.Env = append(os.Environ(), "JN_LNK="+lnkPath, "JN_TGT="+target, "JN_ARGS="+args)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	_ = cmd.Run()
+}
+
+func migrateLegacyInstall(base, newDir string) {
+	legacyDir := filepath.Join(base, "JecoBackUpDrive")
+	for _, fn := range []string{"config.json", "state.json"} {
+		dst := filepath.Join(newDir, fn)
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(legacyDir, fn)); err == nil {
+			_ = os.WriteFile(dst, data, 0o600)
+		}
+	}
+	regExe := sys32("reg.exe")
+	runHidden(regExe, "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "JecoBackUpDrive", "/f")
+	runHidden(regExe, "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\JecoBackUpDrive`, "/f")
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		_ = os.Remove(filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", legacyAppName+".lnk"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		_ = os.Remove(filepath.Join(home, "Desktop", legacyAppName+".lnk"))
+	}
+	_ = os.RemoveAll(legacyDir)
 }
 
 func doInstall() {
+	base := installBase()
 	dir := installDir()
 	ans := msgBox(
 		"Instalador de "+appName,
@@ -79,14 +108,17 @@ func doInstall() {
 	if ans != idYes {
 		return
 	}
+	runHidden(sys32("taskkill.exe"), "/F", "/IM", "JecoNASSync.exe")
 	runHidden(sys32("taskkill.exe"), "/F", "/IM", "JecoBackUpDrive.exe")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		msgBox("Error de instalacion", "No se pudo crear la carpeta:\n"+err.Error(), mbOK|mbIconErr)
 		return
 	}
-	appExe := filepath.Join(dir, "JecoBackUpDrive.exe")
+	migrateLegacyInstall(base, dir)
+
+	appExe := filepath.Join(dir, "JecoNASSync.exe")
 	if err := os.WriteFile(appExe, appPayload, 0o755); err != nil {
-		msgBox("Error de instalacion", "No se pudo escribir JecoBackUpDrive.exe:\n"+err.Error(), mbOK|mbIconErr)
+		msgBox("Error de instalacion", "No se pudo escribir JecoNASSync.exe:\n"+err.Error(), mbOK|mbIconErr)
 		return
 	}
 	if selfPath, err := os.Executable(); err == nil {
@@ -101,8 +133,8 @@ func doInstall() {
 		createShortcut(filepath.Join(home, "Desktop", appName+".lnk"), appExe, "--open")
 	}
 	regExe := sys32("reg.exe")
-	runHidden(regExe, "add", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "JecoBackUpDrive", "/t", "REG_SZ", "/d", fmt.Sprintf(`"%s"`, appExe), "/f")
-	uninstKey := `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\JecoBackUpDrive`
+	runHidden(regExe, "add", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "JecoNASSync", "/t", "REG_SZ", "/d", fmt.Sprintf(`"%s"`, appExe), "/f")
+	uninstKey := `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\JecoNASSync`
 	uninstCmd := fmt.Sprintf(`"%s" --uninstall`, filepath.Join(dir, "Uninstall.exe"))
 	runHidden(regExe, "add", uninstKey, "/v", "DisplayName", "/t", "REG_SZ", "/d", appName, "/f")
 	runHidden(regExe, "add", uninstKey, "/v", "DisplayIcon", "/t", "REG_SZ", "/d", appExe, "/f")
@@ -114,7 +146,7 @@ func doInstall() {
 	runHidden(regExe, "add", uninstKey, "/v", "NoRepair", "/t", "REG_DWORD", "/d", "1", "/f")
 
 	_ = exec.Command(appExe, "--open").Start()
-	msgBox(appName+" instalado", appName+" se ha instalado correctamente y ya esta ejecutandose en la bandeja del sistema.\n\nSe abrira la ventana de JecoBackUp Drive para vincular tu JecoNAS.", mbOK|mbIconInfo)
+	msgBox(appName+" instalado", appName+" se ha instalado correctamente y ya esta ejecutandose en la bandeja del sistema.\n\nSe abrira la ventana de "+appName+" para vincular tu JecoNAS.", mbOK|mbIconInfo)
 }
 
 func doUninstall() {
@@ -122,10 +154,11 @@ func doUninstall() {
 	if ans != idYes {
 		return
 	}
+	runHidden(sys32("taskkill.exe"), "/F", "/IM", "JecoNASSync.exe")
 	runHidden(sys32("taskkill.exe"), "/F", "/IM", "JecoBackUpDrive.exe")
 	regExe := sys32("reg.exe")
-	runHidden(regExe, "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "JecoBackUpDrive", "/f")
-	runHidden(regExe, "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\JecoBackUpDrive`, "/f")
+	runHidden(regExe, "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "JecoNASSync", "/f")
+	runHidden(regExe, "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\JecoNASSync`, "/f")
 	if appData := os.Getenv("APPDATA"); appData != "" {
 		_ = os.Remove(filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", appName+".lnk"))
 	}
@@ -133,11 +166,10 @@ func doUninstall() {
 		_ = os.Remove(filepath.Join(home, "Desktop", appName+".lnk"))
 	}
 	dir := installDir()
-	_ = os.Remove(filepath.Join(dir, "JecoBackUpDrive.exe"))
+	_ = os.Remove(filepath.Join(dir, "JecoNASSync.exe"))
 	_ = os.Remove(filepath.Join(dir, "config.json"))
 	_ = os.Remove(filepath.Join(dir, "state.json"))
 	msgBox(appName+" desinstalado", appName+" se ha desinstalado correctamente.", mbOK|mbIconInfo)
-	// Limpieza diferida segura via variable de entorno (sin inyeccion de metacaracteres)
 	cmd := exec.Command(sys32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:JBD_UNINST_DIR -Recurse -Force -ErrorAction SilentlyContinue")
 	cmd.Env = append(os.Environ(), "JBD_UNINST_DIR="+dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
@@ -145,6 +177,7 @@ func doUninstall() {
 }
 
 func main() {
+	_ = strings.TrimSpace("")
 	for _, a := range os.Args[1:] {
 		if a == "--uninstall" {
 			doUninstall()

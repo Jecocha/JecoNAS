@@ -505,6 +505,7 @@ func postShareRecycleEmpty(r *http.Request) (any, error) {
 }
 
 func postShareService(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		Service string `json:"service"` // smbd, nfs-server, vsftpd, rsync
 		Enable  bool   `json:"enable"`

@@ -485,6 +485,7 @@ func validateBackupJob(j *BackupJob) error {
 }
 
 func postBackupSave(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req BackupJob
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
@@ -527,6 +528,7 @@ func postBackupSave(r *http.Request) (any, error) {
 }
 
 func postBackupDelete(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		ID string `json:"id"`
 	}

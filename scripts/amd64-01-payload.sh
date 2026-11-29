@@ -11,11 +11,11 @@ echo "[amd64-payload] Copiando jeconas-panel-amd64 (${JN_VERSION})..."
 cp -f "$TOP/panel/jeconas-panel-amd64" "$PAYLOAD_AMD64/jeconas-panel"
 chmod 755 "$PAYLOAD_AMD64/jeconas-panel"
 
-echo "[amd64-payload] Verificando JecoBackUpDrive-Setup.exe..."
+echo "[amd64-payload] Verificando JecoNAS-Sync-Setup.exe..."
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
-cp -f "$WIN_DRV_EXE" "$PAYLOAD_AMD64/JecoBackUpDrive-Setup.exe"
-chmod 644 "$PAYLOAD_AMD64/JecoBackUpDrive-Setup.exe"
+cp -f "$WIN_DRV_EXE" "$PAYLOAD_AMD64/JecoNAS-Sync-Setup.exe"
+chmod 644 "$PAYLOAD_AMD64/JecoNAS-Sync-Setup.exe"
 
 echo "[amd64-payload] Verificando JecoNAS-RustDesk-Setup.exe..."
 [ -f "$WIN_RD_EXE" ] || { echo "ERROR: falta $WIN_RD_EXE"; exit 1; }
@@ -37,7 +37,7 @@ JN_HOSTNAME="${JN_HOSTNAME}"
 echo "=== [JecoNAS \${JN_VERSION}] Instalando binarios ==="
 install -m 0755 "\$SCRIPT_DIR/jeconas-panel" /usr/local/bin/jeconas-panel
 mkdir -p /usr/share/jeconas
-install -m 0644 "\$SCRIPT_DIR/JecoBackUpDrive-Setup.exe" /usr/share/jeconas/JecoBackUpDrive-Setup.exe
+install -m 0644 "\$SCRIPT_DIR/JecoNAS-Sync-Setup.exe" /usr/share/jeconas/JecoNAS-Sync-Setup.exe
 install -m 0644 "\$SCRIPT_DIR/JecoNAS-RustDesk-Setup.exe" /usr/share/jeconas/JecoNAS-RustDesk-Setup.exe
 
 echo "=== [JecoNAS \${JN_VERSION}] Configurando APT (sin CD-ROM) ==="

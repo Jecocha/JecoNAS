@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync"
 	"strings"
 	"time"
 )
@@ -293,7 +294,7 @@ func downloadAndInstallRustDesk() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "JecoNAS-RustDesk-Setup/1.10.0")
+	req.Header.Set("User-Agent", "JecoNAS-RustDesk-Setup/1.11.0")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -328,7 +329,7 @@ func downloadAndInstallRustDesk() (string, error) {
 
 	dlClient := newSecureHTTPClient(5 * time.Minute)
 	dlReq, _ := http.NewRequest(http.MethodGet, dlURL, nil)
-	dlReq.Header.Set("User-Agent", "JecoNAS-RustDesk-Setup/1.10.0")
+	dlReq.Header.Set("User-Agent", "JecoNAS-RustDesk-Setup/1.11.0")
 	dlResp, err := dlClient.Do(dlReq)
 	if err != nil {
 		return "", fmt.Errorf("fallo descargando %s: %w", dlName, err)
@@ -455,6 +456,63 @@ func main() {
 	if installedNow {
 		actionTxt = "RustDesk instalado y configurado correctamente con tu JecoNAS."
 	}
-	showMessageBox("JecoNAS RustDesk Setup",
-		fmt.Sprintf("%s\n\nServidor ID: %s\nRelay: %s\nClave publica: aplicada automaticamente.", actionTxt, cfg.Host, cfg.Relay), false)
+	idOK, relOK, reachTxt := testServerReachability(cfg.Host, cfg.Relay, 2500*time.Millisecond)
+	fullMsg := fmt.Sprintf("%s\n\nServidor ID: %s\nRelay: %s\nClave publica: aplicada automaticamente.\n\nConectividad:\n%s",
+		actionTxt, cfg.Host, cfg.Relay, reachTxt)
+	if !idOK || !relOK {
+		showWarningBox("JecoNAS RustDesk Setup", fullMsg)
+	} else {
+		showMessageBox("JecoNAS RustDesk Setup", fullMsg, false)
+	}
+}
+
+func extractEndpointAddr(ep string, defaultPort int) string {
+	ep = strings.TrimSpace(ep)
+	if ep == "" {
+		return ""
+	}
+	if _, _, err := net.SplitHostPort(ep); err == nil {
+		return ep
+	}
+	host := strings.Trim(ep, "[]")
+	return net.JoinHostPort(host, strconv.Itoa(defaultPort))
+}
+
+func testServerReachability(hostEp, relayEp string, timeout time.Duration) (idOK, relayOK bool, summary string) {
+	idAddr := extractEndpointAddr(hostEp, 21116)
+	relAddr := extractEndpointAddr(relayEp, 21117)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if idAddr == "" {
+			return
+		}
+		c, err := net.DialTimeout("tcp", idAddr, timeout)
+		if err == nil {
+			_ = c.Close()
+			idOK = true
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if relAddr == "" {
+			return
+		}
+		c, err := net.DialTimeout("tcp", relAddr, timeout)
+		if err == nil {
+			_ = c.Close()
+			relayOK = true
+		}
+	}()
+	wg.Wait()
+
+	if idOK && relayOK {
+		return true, true, fmt.Sprintf("✔ Conectividad TCP verificada (%s OK · %s OK)", idAddr, relAddr)
+	}
+	stID := map[bool]string{true: "OK", false: "SIN RESPUESTA"}[idOK]
+	stRel := map[bool]string{true: "OK", false: "SIN RESPUESTA"}[relayOK]
+	hint := fmt.Sprintf("⚠ ID (%s): %s · Relay (%s): %s\nSi estás fuera de casa comprueba DDNS, reenvío de puertos TCP 21115-21117 + UDP 21116 en tu router o tu VPN WireGuard. Si pruebas tu DDNS desde la misma red local del NAS puede ser bloqueo NAT Hairpinning.",
+		idAddr, stID, relAddr, stRel)
+	return idOK, relayOK, hint
 }

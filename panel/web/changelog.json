@@ -8,6 +8,26 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.11.0",
+      "type": "minor",
+      "date": "2026-11-29",
+      "title": "Optimización CPU RN104, Cliente DDNS Nativo, Diagnóstico Internet RustDesk, Selector Visual de Carpetas, Historial de Avisos y Unificación de Marca JecoNAS",
+      "changes": [
+        "Optimización drástica de CPU en RN104 (hasta ~76% -> ~3-5% en reposo con el panel abierto): consultas systemctl unificadas en una sola llamada, caché en memoria de 25 s para bahías/puertos/apps invalidada en tiempo real, lectura única lsblk(), smartctl en segundo plano con TTL de 180 s (sin picos cada 60 s) y sondeo ligero al ver INICIO -> Procesos.",
+        "Cliente DDNS nativo ligero en RED -> DDNS (DuckDNS, Cloudflare DNS, Dynu, No-IP y Webhook HTTPS) con detección de IP pública WAN bajo demanda, aceptación automática del dominio DDNS en HTTPS (421) y rellenado en 1 clic en RustDesk, WireGuard y JecoNAS Mirror.",
+        "RustDesk preparado para Internet: selector de modo de acceso (Internet DDNS / WireGuard VPN / LAN), aviso automático de IP privada, diagnóstico «Comprobar acceso externo» (DNS vs WAN, puertos 21115-21117, alerta CGNAT y nota NAT Hairpinning) y test TCP en directo desde JecoNAS-RustDesk-Setup.exe.",
+        "Selector visual de carpetas del NAS (📂 Examinar) reutilizable en JecoNAS Sync (Ruta en el NAS), JecoNAS DLNA, Shares, Copias de Seguridad, Botón USB y Apps (navegación por volúmenes y creación de carpetas).",
+        "Nuevo historial persistente de notificaciones (🔔 Avisos en barra superior con contador por severidad y filtros) y agrupación automática de toasts consecutivos idénticos (×N), además de «Ocultar 0% CPU» activo por defecto en el monitor de procesos.",
+        "Corrección del error JS «Cannot set properties of null» en la vista previa del LCD frontal y limpieza de versiones residuales.",
+        "Unificación completa de marca: JecoNAS OS, JecoNAS Finder, JecoNAS Sync (con migración transparente de configuraciones previas de Windows), JecoNAS Mirror y JecoNAS DLNA."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.10.0",
       "type": "minor",
       "date": "2026-11-29",

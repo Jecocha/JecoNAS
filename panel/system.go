@@ -453,9 +453,170 @@ func model() string {
 	return "PC x86-64 (" + runtime.GOARCH + ")"
 }
 
+type systemdUnitInfo struct {
+	ID            string
+	ActiveState   string
+	UnitFileState string
+	MemoryCurrent uint64
+	HasMemory     bool
+}
+
+func parseSystemdShowOutput(out string) map[string]systemdUnitInfo {
+	res := map[string]systemdUnitInfo{}
+	norm := strings.ReplaceAll(out, "\r\n", "\n")
+	for _, block := range strings.Split(norm, "\n\n") {
+		block = strings.TrimSpace(block)
+		if block == "" {
+			continue
+		}
+		var u systemdUnitInfo
+		for _, line := range strings.Split(block, "\n") {
+			p := strings.SplitN(strings.TrimSpace(line), "=", 2)
+			if len(p) != 2 {
+				continue
+			}
+			switch p[0] {
+			case "Id":
+				u.ID = strings.TrimSpace(p[1])
+			case "ActiveState":
+				u.ActiveState = strings.TrimSpace(p[1])
+			case "UnitFileState":
+				u.UnitFileState = strings.TrimSpace(p[1])
+			case "MemoryCurrent":
+				if v, err := strconv.ParseUint(strings.TrimSpace(p[1]), 10, 64); err == nil && v < (1<<40) {
+					u.MemoryCurrent = v
+					u.HasMemory = true
+				}
+			}
+		}
+		if u.ID != "" {
+			res[u.ID] = u
+			res[strings.TrimSuffix(u.ID, ".service")] = u
+		}
+	}
+	return res
+}
+
+func batchSystemdUnits(units []string) map[string]systemdUnitInfo {
+	if len(units) == 0 {
+		return map[string]systemdUnitInfo{}
+	}
+	if mock {
+		res := make(map[string]systemdUnitInfo, len(units)*2)
+		for _, u := range units {
+			short := strings.TrimSuffix(u, ".service")
+			r, en := mockServiceState(short)
+			st := "inactive"
+			if r {
+				st = "active"
+			}
+			enStr := "disabled"
+			if en {
+				enStr = "enabled"
+			}
+			info := systemdUnitInfo{ID: u, ActiveState: st, UnitFileState: enStr}
+			res[u] = info
+			res[short] = info
+		}
+		return res
+	}
+	args := make([]string, 0, 3+len(units))
+	args = append(args, "show", "--no-pager", "--property=Id,ActiveState,UnitFileState,MemoryCurrent")
+	args = append(args, units...)
+	out, err := run("systemctl", args...)
+	if err != nil && strings.TrimSpace(out) == "" {
+		return map[string]systemdUnitInfo{}
+	}
+	return parseSystemdShowOutput(out)
+}
+
+const (
+	homeAppsCacheTTL = 25 * time.Second
+	homeHWCacheTTL   = 25 * time.Second
+)
+
+var homeCache = struct {
+	mu       sync.Mutex
+	appsAt   time.Time
+	apps     []H
+	hwAt     time.Time
+	bays     []H
+	extPorts []H
+	vols     []Volume
+}{}
+
+func invalidateHomeCache() {
+	homeCache.mu.Lock()
+	homeCache.appsAt = time.Time{}
+	homeCache.hwAt = time.Time{}
+	homeCache.mu.Unlock()
+}
+
+var homeAppsBuilderFn = homeAppsSummary
+
+func getHomeAppsSummaryCached() []H {
+	homeCache.mu.Lock()
+	if !homeCache.appsAt.IsZero() && time.Since(homeCache.appsAt) < homeAppsCacheTTL && homeCache.apps != nil {
+		out := append([]H(nil), homeCache.apps...)
+		homeCache.mu.Unlock()
+		return out
+	}
+	homeCache.mu.Unlock()
+
+	fresh := homeAppsBuilderFn()
+	homeCache.mu.Lock()
+	homeCache.apps = fresh
+	homeCache.appsAt = time.Now()
+	out := append([]H(nil), fresh...)
+	homeCache.mu.Unlock()
+	return out
+}
+
+func getHomeHardwareSummaryCached() (bays, extPorts []H, vols []Volume) {
+	homeCache.mu.Lock()
+	if !homeCache.hwAt.IsZero() && time.Since(homeCache.hwAt) < homeHWCacheTTL && homeCache.bays != nil {
+		bays = append([]H(nil), homeCache.bays...)
+		extPorts = append([]H(nil), homeCache.extPorts...)
+		vols = append([]Volume(nil), homeCache.vols...)
+		homeCache.mu.Unlock()
+		return bays, extPorts, vols
+	}
+	homeCache.mu.Unlock()
+
+	var allDevs []lsblkDev
+	if !mock {
+		allDevs = lsblk()
+	}
+	vols = lcdMountedVolumes()
+	bays = baySummaryFrom(allDevs)
+	extPorts = externalPortsSummaryFrom(allDevs)
+
+	homeCache.mu.Lock()
+	homeCache.bays = bays
+	homeCache.extPorts = extPorts
+	homeCache.vols = vols
+	homeCache.hwAt = time.Now()
+	homeCache.mu.Unlock()
+	return bays, extPorts, vols
+}
+
 func homeAppsSummary() []H {
-	airSt := readAirDCPPStatus()
-	smbSt := getServiceStatus("smbd", 445)
+	uMap := batchSystemdUnits([]string{
+		"airdcppd.service",
+		"smbd.service",
+		"rustdesk-hbbs.service",
+		"rustdesk-hbbr.service",
+		"transmission-daemon.service",
+	})
+	airInstalled := airDCPPBinDir() != ""
+	airRunning := uMap["airdcppd.service"].ActiveState == "active"
+	smbRunning := uMap["smbd.service"].ActiveState == "active"
+	rdInstalled := rustDeskBinDir() != ""
+	hbbsRunning := uMap["rustdesk-hbbs.service"].ActiveState == "active"
+	hbbrRunning := uMap["rustdesk-hbbr.service"].ActiveState == "active"
+	trInstalled := transmissionBinDir() != ""
+	trRunning := uMap["transmission-daemon.service"].ActiveState == "active"
+
 	pppoeCfg := loadPPPoEConfig()
 	wgMu.Lock()
 	wgLoad()
@@ -470,13 +631,13 @@ func homeAppsSummary() []H {
 	bkpCnt := backupJobsCount()
 
 	airLbl := "Detenido"
-	if airSt.Running {
+	if airRunning {
 		airLbl = "Activo"
-	} else if !airSt.Installed {
+	} else if !airInstalled {
 		airLbl = "No instalado"
 	}
 	smbLbl := "Detenido"
-	if smbSt.Running {
+	if smbRunning {
 		smbLbl = "Activo (:445)"
 	}
 	wgLbl := "Sin túneles"
@@ -503,37 +664,35 @@ func homeAppsSummary() []H {
 		topoLbl = "Bridge L2 (br0)"
 		topoOn = true
 	}
-	rdSt := readRustDeskStatus()
 	rdLbl := "No instalado"
-	rdRun := rdSt.HBBSRunning && rdSt.HBBRRunning
-	if rdSt.Installed {
+	rdRun := hbbsRunning && hbbrRunning
+	if rdInstalled {
 		if rdRun {
 			rdLbl = "Activo (hbbs+hbbr)"
-		} else if rdSt.HBBSRunning || rdSt.HBBRRunning {
+		} else if hbbsRunning || hbbrRunning {
 			rdLbl = "Parcial"
 		} else {
 			rdLbl = "Detenido"
 		}
 	}
 	rdSubtab := "pkg"
-	if rdSt.Installed {
+	if rdInstalled {
 		rdSubtab = "rustdesk"
 	}
 	airSubtab := "pkg"
-	if airSt.Installed {
+	if airInstalled {
 		airSubtab = "airdcpp"
 	}
-	trSt := readTransmissionStatus()
 	trLbl := "No instalado"
-	if trSt.Installed {
-		if trSt.Running {
+	if trInstalled {
+		if trRunning {
 			trLbl = "Activo"
 		} else {
 			trLbl = "Detenido"
 		}
 	}
 	trSubtab := "pkg"
-	if trSt.Installed {
+	if trInstalled {
 		trSubtab = "transmission"
 	}
 	topoSubtab := "link"
@@ -542,9 +701,9 @@ func homeAppsSummary() []H {
 	}
 	out := []H{
 		{"id": "rustdesk", "name": "RustDesk Server", "status": rdLbl, "running": rdRun, "tab": "apps", "subtab": rdSubtab},
-		{"id": "airdcpp", "name": "AirDC++ 2.14.0", "status": airLbl, "running": airSt.Running, "tab": "apps", "subtab": airSubtab},
-		{"id": "transmission", "name": "Transmission 4.1.4", "status": trLbl, "running": trSt.Running, "tab": "apps", "subtab": trSubtab},
-		{"id": "smb", "name": "Samba (SMB)", "status": smbLbl, "running": smbSt.Running, "tab": "compartido", "subtab": "shares"},
+		{"id": "airdcpp", "name": "AirDC++ 2.14.0", "status": airLbl, "running": airRunning, "tab": "apps", "subtab": airSubtab},
+		{"id": "transmission", "name": "Transmission 4.1.4", "status": trLbl, "running": trRunning, "tab": "apps", "subtab": trSubtab},
+		{"id": "smb", "name": "Samba (SMB)", "status": smbLbl, "running": smbRunning, "tab": "compartido", "subtab": "shares"},
 		{"id": "wg", "name": "WireGuard VPN", "status": wgLbl, "running": wgActive > 0, "tab": "red", "subtab": "wg"},
 		{"id": "pppoe", "name": "Cliente PPPoE", "status": pppLbl, "running": pppoeCfg.Enabled, "tab": "red", "subtab": "pppoe"},
 	}
@@ -557,8 +716,7 @@ func homeAppsSummary() []H {
 
 func getHome(r *http.Request) (any, error) {
 	host := getHostname()
-	vols := lcdMountedVolumes()
-	bays := baySummary()
+	bays, extPorts, vols := getHomeHardwareSummaryCached()
 	bayLabel := map[string]string{}
 	for _, b := range bays {
 		if present, _ := b["present"].(bool); present {
@@ -678,8 +836,8 @@ func getHome(r *http.Request) (any, error) {
 		"netRxHist": netRx, "netTxHist": netTx, "diskReadHist": diskRd, "diskWriteHist": diskWr,
 		"netSeries": netSeriesOut, "netChoices": netChoices, "diskSeries": diskSeriesOut, "diskChoices": diskChoices,
 		"mem": memInfo(), "uptime": uptimeSec(), "time": time.Now().Format("2006-01-02 15:04:05 MST"),
-		"temps": temps(), "bays": bays, "extPorts": externalPortsSummary(), "sampleIntervalSec": 2, "volumes": vols,
-		"appsSummary": homeAppsSummary(), "ifaces": ifAddrs(), "lcd": lcdState(),
+		"temps": temps(), "bays": bays, "extPorts": extPorts, "sampleIntervalSec": 2, "volumes": vols,
+		"appsSummary": getHomeAppsSummaryCached(), "ifaces": ifAddrs(), "lcd": lcdState(),
 		"pendingUpdates": updTot, "securityUpdates": updSec,
 	}, nil
 }

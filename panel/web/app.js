@@ -11,7 +11,7 @@ let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
-let currentVersion = '1.9.0';
+let currentVersion = '1.11.0';
 let currentHostname = 'jeconas';
 function updatePageTitle(ver, host) {
   if (ver) currentVersion = ver;
@@ -48,8 +48,6 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
   if (sdt) sdt.innerText = 'DISCOS DETECTADOS';
   const jbodOpt = document.getElementById('raid-jbod-opt');
   if (jbodOpt) jbodOpt.text = 'JBOD (sin límite de discos, suma capacidad, Btrfs)';
-  const lcdCard = document.getElementById('home-lcd-card');
-  if (lcdCard) lcdCard.style.display = 'none';
   const lcdTab = document.getElementById('home-subtab-lcdbtn');
   if (lcdTab) lcdTab.style.display = 'none';
 
@@ -134,16 +132,163 @@ let sharesCache = [];
 let iperfRunning = false;
 let dialogResolve = null;
 
-// ---------------------------------------------------------------- TOASTS & DIALOGS (No native alert/confirm/prompt)
+// ---------------------------------------------------------------- TOASTS, AVISOS & DIALOGS (No native alert/confirm/prompt)
+const NOTIFS_STORAGE_KEY = 'jeconas_notifs_v1';
+let notifsHistory = [];
+let notifsFilter = 'all';
+const activeToasts = new Map();
+
+function loadNotifsFromStorage() {
+  try {
+    const raw = localStorage.getItem(NOTIFS_STORAGE_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) notifsHistory = arr.slice(0, 100);
+    }
+  } catch (_) { notifsHistory = []; }
+  updateNotifsBadge();
+}
+
+function saveNotifsToStorage() {
+  try { localStorage.setItem(NOTIFS_STORAGE_KEY, JSON.stringify(notifsHistory.slice(0, 100))); } catch (_) {}
+}
+
+function recordNotif(msg, type) {
+  const now = Date.now();
+  const strMsg = String(msg || '');
+  const normType = (type === 'ok' || type === 'err' || type === 'warn') ? type : 'info';
+  const d = new Date(now);
+  const ts = d.toTimeString().slice(0, 8);
+  const top = notifsHistory[0];
+  if (top && top.msg === strMsg && top.type === normType && (now - (top.ms || 0)) < 60000) {
+    top.count = (top.count || 1) + 1;
+    top.ts = ts;
+    top.ms = now;
+    top.read = false;
+  } else {
+    notifsHistory.unshift({ id: now + '_' + Math.random().toString(36).slice(2, 6), ts, ms: now, type: normType, msg: strMsg, count: 1, read: false });
+    if (notifsHistory.length > 100) notifsHistory.length = 100;
+  }
+  saveNotifsToStorage();
+  updateNotifsBadge();
+  const mod = document.getElementById('modal-notifs');
+  if (mod && mod.classList.contains('open')) renderNotifs();
+}
+
+function updateNotifsBadge() {
+  const b = document.getElementById('notifs-badge');
+  if (!b) return;
+  const unread = notifsHistory.filter(n => !n.read);
+  if (!unread.length) {
+    b.style.display = 'none';
+    b.className = 'badge';
+    return;
+  }
+  b.style.display = 'inline-block';
+  b.innerText = unread.length > 99 ? '99+' : String(unread.length);
+  const hasErr = unread.some(n => n.type === 'err');
+  const hasWarn = unread.some(n => n.type === 'warn');
+  b.className = 'badge ' + (hasErr ? 'badge-err' : (hasWarn ? 'badge-warn' : 'badge-info'));
+}
+
+function toggleNotifsModal() {
+  const mod = document.getElementById('modal-notifs');
+  if (mod && mod.classList.contains('open')) {
+    closeModal('modal-notifs');
+    return;
+  }
+  renderNotifs();
+  showModal('modal-notifs');
+}
+
+function filterNotifs(f) {
+  notifsFilter = f || 'all';
+  ['all', 'err', 'warn', 'ok'].forEach(k => {
+    const btn = document.getElementById('notif-flt-' + k);
+    if (btn) btn.className = 'wb-btn' + (notifsFilter === k ? ' primary' : '');
+  });
+  renderNotifs();
+}
+
+function markAllNotifsRead() {
+  notifsHistory.forEach(n => { n.read = true; });
+  saveNotifsToStorage();
+  updateNotifsBadge();
+  renderNotifs();
+}
+
+function clearNotifs() {
+  notifsHistory = [];
+  saveNotifsToStorage();
+  updateNotifsBadge();
+  renderNotifs();
+}
+
+function renderNotifs() {
+  const box = document.getElementById('notifs-list');
+  if (!box) return;
+  const items = notifsHistory.filter(n => {
+    if (notifsFilter === 'all') return true;
+    if (notifsFilter === 'ok') return n.type === 'ok' || n.type === 'info';
+    return n.type === notifsFilter;
+  });
+  if (!items.length) {
+    box.innerHTML = '<div style="padding:14px; color:var(--text-dim); text-align:center;">Sin avisos para mostrar</div>';
+    return;
+  }
+  const labelMap = { ok: 'OK', info: 'INFO', warn: 'AVISO', err: 'ERROR' };
+  box.innerHTML = items.map(n => `
+    <div class="notif-item ${n.read ? '' : 'unread'}">
+      <span class="notif-tag ${esc(n.type)}">${labelMap[n.type] || 'INFO'}</span>
+      <span style="color:var(--text-dim); font-family:var(--font-mono); white-space:nowrap;">${esc(n.ts)}</span>
+      <span style="flex:1; color:var(--text-main); word-break:break-word;">${esc(n.msg)}</span>
+      ${n.count > 1 ? `<span class="toast-count">×${n.count}</span>` : ''}
+    </div>
+  `).join('');
+}
+
 function toast(msg, type = 'info') {
+  const strMsg = String(msg || '');
+  const normType = (type === 'ok' || type === 'err' || type === 'warn') ? type : 'info';
+  recordNotif(strMsg, normType);
+
   const c = document.getElementById('toast-container');
-  const el = document.createElement('div');
-  el.className = 'toast ' + type;
-  el.innerText = msg;
-  c.appendChild(el);
-  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 200); }, 3600);
+  if (c) {
+    const key = normType + '|' + strMsg;
+    const existing = activeToasts.get(key);
+    if (existing && existing.el && existing.el.isConnected) {
+      existing.count += 1;
+      existing.badge.innerText = '×' + existing.count;
+      existing.badge.style.display = 'inline-block';
+      existing.el.style.opacity = '1';
+      clearTimeout(existing.fadeTimer);
+      clearTimeout(existing.rmTimer);
+      existing.fadeTimer = setTimeout(() => {
+        existing.el.style.opacity = '0';
+        existing.rmTimer = setTimeout(() => { activeToasts.delete(key); existing.el.remove(); }, 220);
+      }, 3600);
+    } else {
+      const el = document.createElement('div');
+      el.className = 'toast ' + normType;
+      const msgSpan = document.createElement('span');
+      msgSpan.className = 'toast-msg';
+      msgSpan.innerText = strMsg;
+      const cntSpan = document.createElement('span');
+      cntSpan.className = 'toast-count';
+      cntSpan.style.display = 'none';
+      el.appendChild(msgSpan);
+      el.appendChild(cntSpan);
+      c.appendChild(el);
+      const entry = { el, badge: cntSpan, count: 1, fadeTimer: null, rmTimer: null };
+      entry.fadeTimer = setTimeout(() => {
+        el.style.opacity = '0';
+        entry.rmTimer = setTimeout(() => { activeToasts.delete(key); el.remove(); }, 220);
+      }, 3600);
+      activeToasts.set(key, entry);
+    }
+  }
   if (typeof devModeActive !== 'undefined' && devModeActive) {
-    devRecord(type === 'err' ? 'ERROR' : (type === 'warn' ? 'WARN' : 'INFO'), 'TOAST', String(msg), '', type === 'err');
+    devRecord(normType === 'err' ? 'ERROR' : (normType === 'warn' ? 'WARN' : 'INFO'), 'TOAST', strMsg, '', normType === 'err');
   }
 }
 
@@ -398,14 +543,15 @@ function switchAdvSubtab(sub) {
 }
 
 function switchNetSubtab(sub) {
-  if (!['ifaces', 'link', 'pppoe', 'router', 'wg', 'diag'].includes(sub)) sub = 'ifaces';
+  if (!['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'diag'].includes(sub)) sub = 'ifaces';
   activeNetSubtab = sub;
-  ['ifaces', 'link', 'pppoe', 'router', 'wg', 'diag'].forEach(s => {
+  ['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'diag'].forEach(s => {
     document.getElementById('net-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('net-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
   });
   if (sub === 'wg') loadWG();
+  else if (sub === 'ddns') loadDDNS();
   else loadNetwork();
 }
 
@@ -1183,8 +1329,10 @@ async function loadLCDButtonConfig() {
   try {
     const r = await req('/api/lcd/config');
     if (r.lcd) {
-      document.getElementById('lcd-cfg-preview-1').innerText = (r.lcd.line1 || 'JecoNAS 7.0.8').padEnd(16, ' ');
-      document.getElementById('lcd-cfg-preview-2').innerText = (r.lcd.line2 || 'jeconas').padEnd(16, ' ');
+      const l1 = document.getElementById('lcd-cfg-preview-1');
+      const l2 = document.getElementById('lcd-cfg-preview-2');
+      if (l1) l1.innerText = (r.lcd.line1 || ('JecoNAS ' + currentVersion)).padEnd(16, ' ');
+      if (l2) l2.innerText = (r.lcd.line2 || 'jeconas').padEnd(16, ' ');
     }
     if (r.carousel) {
       const c = r.carousel;
@@ -1263,10 +1411,10 @@ async function stepLCD(dir) {
   try {
     const r = await req('/api/lcd/step', { method: 'POST', body: JSON.stringify({ dir }) });
     if (r.lcd) {
-      document.getElementById('lcd-cfg-preview-1').innerText = (r.lcd.line1 || '').padEnd(16, ' ');
-      document.getElementById('lcd-cfg-preview-2').innerText = (r.lcd.line2 || '').padEnd(16, ' ');
-      document.getElementById('lcd-preview-1').innerText = (r.lcd.line1 || '').padEnd(16, ' ');
-      document.getElementById('lcd-preview-2').innerText = (r.lcd.line2 || '').padEnd(16, ' ');
+      const c1 = document.getElementById('lcd-cfg-preview-1');
+      const c2 = document.getElementById('lcd-cfg-preview-2');
+      if (c1) c1.innerText = (r.lcd.line1 || '').padEnd(16, ' ');
+      if (c2) c2.innerText = (r.lcd.line2 || '').padEnd(16, ' ');
     }
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -1305,10 +1453,10 @@ async function testButton(press) {
     const r = await req('/api/button/test', { method: 'POST', body: JSON.stringify({ press, button }) });
     toast(r.msg || 'Acción ejecutada', 'ok');
     if (r.lcd) {
-      document.getElementById('lcd-cfg-preview-1').innerText = (r.lcd.line1 || '').padEnd(16, ' ');
-      document.getElementById('lcd-cfg-preview-2').innerText = (r.lcd.line2 || '').padEnd(16, ' ');
-      document.getElementById('lcd-preview-1').innerText = (r.lcd.line1 || '').padEnd(16, ' ');
-      document.getElementById('lcd-preview-2').innerText = (r.lcd.line2 || '').padEnd(16, ' ');
+      const c1 = document.getElementById('lcd-cfg-preview-1');
+      const c2 = document.getElementById('lcd-cfg-preview-2');
+      if (c1) c1.innerText = (r.lcd.line1 || '').padEnd(16, ' ');
+      if (c2) c2.innerText = (r.lcd.line2 || '').padEnd(16, ' ');
     }
     if (r.msg) document.getElementById('btn-last-event').innerText = 'Último evento: ' + r.msg;
   } catch (err) { toast(err.message, 'err'); }
@@ -3313,9 +3461,76 @@ function uploadJappPackage() {
 
 let rdRunning = false;
 
+let rdDDNSDefaultHost = '';
+let rdWGDefaultIP = '';
+let rdAccessMode = 'lan';
+
+function isPrivateHostJS(h) {
+  h = (h || '').trim().replace(/^\[|\]$/g, '').split(':')[0].toLowerCase();
+  if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.home') || h.endsWith('.internal')) return true;
+  if (/^(10\.|127\.|192\.168\.|169\.254\.)/.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)) return true;
+  return false;
+}
+
+function setRustDeskAccessMode(mode) {
+  if (!['internet', 'vpn', 'lan'].includes(mode)) mode = 'lan';
+  rdAccessMode = mode;
+  ['internet', 'vpn', 'lan'].forEach(m => {
+    document.getElementById('rd-mode-' + m)?.classList.toggle('active', mode === m);
+  });
+  const chEl = document.getElementById('rd-client-host');
+  if (chEl) {
+    if (mode === 'internet') {
+      const rh = (document.getElementById('rd-relay-host')?.value || '').trim();
+      if (rh && !isPrivateHostJS(rh)) chEl.value = rh;
+      else if (rdDDNSDefaultHost) chEl.value = rdDDNSDefaultHost;
+      else if (isPrivateHostJS(chEl.value)) chEl.value = '';
+    } else if (mode === 'vpn') {
+      if (rdWGDefaultIP) chEl.value = rdWGDefaultIP;
+      else chEl.value = '10.10.0.1';
+    } else if (mode === 'lan') {
+      if (typeof location !== 'undefined' && location.hostname) chEl.value = location.hostname;
+    }
+  }
+  checkRustDeskPrivateIPWarning();
+}
+
+function checkRustDeskPrivateIPWarning() {
+  const warn = document.getElementById('rd-private-ip-warn');
+  if (!warn) return;
+  const host = (document.getElementById('rd-client-host')?.value || '').trim();
+  warn.style.display = (rdAccessMode === 'internet' && host && isPrivateHostJS(host)) ? 'block' : 'none';
+}
+
+async function runRustDeskExternalCheck() {
+  const box = document.getElementById('rd-check-results');
+  const host = (document.getElementById('rd-client-host')?.value || '').trim();
+  if (box) {
+    box.style.display = 'block';
+    box.innerHTML = '<span style="color:var(--text-dim);">Comprobando DNS, puertos locales y conectividad TCP...</span>';
+  }
+  try {
+    const r = await req('/api/apps/rustdesk/check', { method: 'POST', body: JSON.stringify({ host, mode: rdAccessMode }) });
+    if (!box) return;
+    const rows = (r.checks || []).map(c => {
+      const ico = c.ok ? '<span style="color:var(--success);">✔</span>' : (c.warn ? '<span style="color:var(--warning);">⚠</span>' : '<span style="color:var(--danger);">✖</span>');
+      return `<div class="rd-check-row">${ico}<div><b>${esc(c.name)}:</b> ${esc(c.detail)}</div></div>`;
+    }).join('');
+    box.innerHTML = `<div style="font-weight:700; margin-bottom:4px; color:${r.ok ? 'var(--success)' : 'var(--warning)'};">${r.ok ? '✔ Acceso verificable listo' : '⚠ Revisa los avisos detectados'} (${esc(r.host || '-')})</div>${rows}`;
+    box.style.display = 'block';
+  } catch (e) {
+    if (box) box.innerHTML = `<span style="color:var(--danger);">✖ ${esc(e.message)}</span>`;
+    toast(e.message, 'err');
+  }
+}
+
 async function loadRustDesk() {
   try {
     const r = await req('/api/apps/rustdesk');
+    rdDDNSDefaultHost = r.ddnsHostname || '';
+    rdWGDefaultIP = r.wgTunnelIP || '';
     renderRustDesk(r.config, r.status);
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -3331,8 +3546,13 @@ function renderRustDesk(c, st) {
     document.getElementById('rd-relay-host').value = c.relayHost || '';
     const chEl = document.getElementById('rd-client-host');
     if (chEl && !chEl.value) {
-      chEl.value = c.relayHost || (typeof location !== 'undefined' ? location.hostname : '');
+      chEl.value = c.relayHost || rdDDNSDefaultHost || (typeof location !== 'undefined' ? location.hostname : '');
+      if (chEl.value && !isPrivateHostJS(chEl.value)) {
+        rdAccessMode = 'internet';
+        ['internet', 'vpn', 'lan'].forEach(m => document.getElementById('rd-mode-' + m)?.classList.toggle('active', m === 'internet'));
+      }
     }
+    checkRustDeskPrivateIPWarning();
   }
   if (st) {
     const installed = !!st.installed;
@@ -4892,6 +5112,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initDelegatedActions();
   loadTasksFromStorage();
   updateTasksBadge();
+  loadNotifsFromStorage();
   checkSession();
   let topbarTick = 0;
   initIdleWatchdog();
@@ -4899,7 +5120,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!isAuthenticated || mustChangePassword) return;
     if (document.hidden) return;
     if (currentTab === 'inicio') {
-      loadHome();
+      if (activeHomeSubtab === 'procs') refreshTopbar();
+      else loadHome();
     } else {
       if (currentTab === 'red' && activeNetSubtab === 'wg') updateWGLive();
       topbarTick++;
@@ -5000,14 +5222,14 @@ const TASK_LABELS = {
   '/api/apps/airdcpp/action': 'Control de AirDC++',
   '/api/apps/transmission': 'Guardar configuración Transmission',
   '/api/apps/transmission/action': 'Control de Transmission',
-  '/api/apps/drive/toggle': 'Activar/Desactivar JecoBackUp Drive',
-  '/api/apps/drive/folder/save': 'Guardar carpeta JecoBackUp Drive',
-  '/api/apps/drive/folder/delete': 'Quitar carpeta JecoBackUp Drive',
-  '/api/apps/drive/device/create': 'Vincular PC a JecoBackUp Drive',
-  '/api/apps/drive/device/revoke': 'Revocar PC de JecoBackUp Drive',
-  '/api/apps/drive/versions/restore': 'Restaurar versión en JecoBackUp Drive',
-  '/api/apps/drive/versions/delete': 'Eliminar versión en JecoBackUp Drive',
-  '/api/apps/dlna': 'Guardar configuración JecoDLNA',
+  '/api/apps/drive/toggle': 'Activar/Desactivar JecoNAS Sync',
+  '/api/apps/drive/folder/save': 'Guardar carpeta JecoNAS Sync',
+  '/api/apps/drive/folder/delete': 'Quitar carpeta JecoNAS Sync',
+  '/api/apps/drive/device/create': 'Vincular PC a JecoNAS Sync',
+  '/api/apps/drive/device/revoke': 'Revocar PC de JecoNAS Sync',
+  '/api/apps/drive/versions/restore': 'Restaurar versión en JecoNAS Sync',
+  '/api/apps/drive/versions/delete': 'Eliminar versión en JecoNAS Sync',
+  '/api/apps/dlna': 'Guardar configuración JecoNAS DLNA',
   '/api/storage/maintenance': 'Guardar mantenimiento SMART/Scrub',
   '/api/storage/maintenance/run': 'Ejecutar mantenimiento SMART/Scrub',
   '/api/shares/rsync': 'Guardar configuración servidor Rsync',
@@ -5269,10 +5491,10 @@ async function showLCDScreen(screen) {
     }
     const r = await req('/api/lcd/show', { method: 'POST', body: JSON.stringify(payload) });
     if (r && r.lcd) {
-      document.getElementById('lcd-cfg-preview-1').innerText = (r.lcd.line1 || '').padEnd(16, ' ');
-      document.getElementById('lcd-cfg-preview-2').innerText = (r.lcd.line2 || '').padEnd(16, ' ');
-      document.getElementById('lcd-preview-1').innerText = (r.lcd.line1 || '').padEnd(16, ' ');
-      document.getElementById('lcd-preview-2').innerText = (r.lcd.line2 || '').padEnd(16, ' ');
+      const c1 = document.getElementById('lcd-cfg-preview-1');
+      const c2 = document.getElementById('lcd-cfg-preview-2');
+      if (c1) c1.innerText = (r.lcd.line1 || '').padEnd(16, ' ');
+      if (c2) c2.innerText = (r.lcd.line2 || '').padEnd(16, ' ');
     }
     toast('Pantalla mostrada en el LCD', 'ok');
   } catch (err) { toast(err.message, 'err'); }
@@ -5307,7 +5529,7 @@ async function loadDrive() {
       tag.innerText = driveEnabledState ? 'ACTIVO' : 'DESACTIVADO';
     }
     if (btn) {
-      btn.innerText = driveEnabledState ? 'Desactivar JecoBackUp Drive' : 'Activar JecoBackUp Drive';
+      btn.innerText = driveEnabledState ? 'Desactivar JecoNAS Sync' : 'Activar JecoNAS Sync';
       btn.className = driveEnabledState ? 'wb-btn danger' : 'wb-btn primary';
     }
     const drvBody = document.getElementById('drv-body-wrap');
@@ -5318,7 +5540,7 @@ async function loadDrive() {
       const wc = d.winClient || {};
       dlBtn.style.display = wc.available ? 'inline-flex' : 'none';
       if (wc.available) {
-        dlBtn.title = `${wc.filename || 'JecoBackUpDrive-Setup.exe'} (${formatBytes(wc.size || 0)}) · SHA-256: ${wc.sha256 || ''}`;
+        dlBtn.title = `${wc.filename || 'JecoNAS-Sync-Setup.exe'} (${formatBytes(wc.size || 0)}) · SHA-256: ${wc.sha256 || ''}`;
       }
     }
     const fp = document.getElementById('drv-fingerprint');
@@ -5355,7 +5577,7 @@ async function loadDrive() {
           <button type="button" class="wb-btn" data-act="drv-peer-run" data-id="${esc(p.id)}">Sincronizar</button>
           <button type="button" class="wb-btn danger" data-act="drv-peer-del" data-id="${esc(p.id)}">Quitar</button>
         </td>
-      </tr>`).join('') : '<tr><td colspan="6" style="color:var(--text-dim);">Sin tareas ShareSync NAS ↔ NAS</td></tr>';
+      </tr>`).join('') : '<tr><td colspan="6" style="color:var(--text-dim);">Sin tareas JecoNAS Mirror NAS ↔ NAS</td></tr>';
     }
 
     const dBody = document.querySelector('#table-drv-devices tbody');
@@ -5391,7 +5613,7 @@ async function loadDrive() {
 async function toggleDrive() {
   try {
     await req('/api/apps/drive/toggle', { method: 'POST', body: JSON.stringify({ enabled: !driveEnabledState }) });
-    toast(driveEnabledState ? 'JecoBackUp Drive desactivado' : 'JecoBackUp Drive activado', 'ok');
+    toast(driveEnabledState ? 'JecoNAS Sync desactivado' : 'JecoNAS Sync activado', 'ok');
     loadDrive();
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -5418,7 +5640,7 @@ async function saveDriveFolder(e) {
     document.getElementById('drv-fld-path').value = '';
     document.getElementById('drv-fld-ro').checked = false;
     if (document.getElementById('drv-fld-excl')) document.getElementById('drv-fld-excl').value = '';
-    toast('Carpeta añadida a JecoBackUp Drive', 'ok');
+    toast('Carpeta añadida a JecoNAS Sync', 'ok');
     loadDrive();
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -5465,7 +5687,7 @@ async function saveDrivePeer(e) {
     })});
     document.getElementById('drv-peer-name').value = '';
     document.getElementById('drv-peer-tok').value = '';
-    toast('Tarea ShareSync NAS ↔ NAS guardada', 'ok');
+    toast('Tarea JecoNAS Mirror NAS ↔ NAS guardada', 'ok');
     loadDrive();
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -5479,11 +5701,11 @@ async function runDrivePeer(id) {
 }
 
 async function deleteDrivePeer(id) {
-  const ok = await uiConfirm('Eliminar ShareSync', '¿Eliminar esta tarea de sincronización NAS ↔ NAS?', true);
+  const ok = await uiConfirm('Eliminar JecoNAS Mirror', '¿Eliminar esta tarea de sincronización NAS ↔ NAS?', true);
   if (!ok) return;
   try {
     await req('/api/apps/drive/peer/delete', { method: 'POST', body: JSON.stringify({ id }) });
-    toast('Tarea ShareSync eliminada', 'ok');
+    toast('Tarea JecoNAS Mirror eliminada', 'ok');
     loadDrive();
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -5493,7 +5715,7 @@ async function deleteDriveFolder(id) {
   if (!ok) return;
   try {
     await req('/api/apps/drive/folder/delete', { method: 'POST', body: JSON.stringify({ id }) });
-    toast('Carpeta quitada de JecoBackUp Drive', 'ok');
+    toast('Carpeta quitada de JecoNAS Sync', 'ok');
     loadDrive();
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -5523,7 +5745,7 @@ function copyDriveToken() {
 }
 
 async function revokeDriveDevice(id) {
-  const ok = await uiConfirm('Revocar dispositivo', '¿Revocar el acceso de este PC a JecoBackUp Drive?', true);
+  const ok = await uiConfirm('Revocar dispositivo', '¿Revocar el acceso de este PC a JecoNAS Sync?', true);
   if (!ok) return;
   try {
     await req('/api/apps/drive/device/revoke', { method: 'POST', body: JSON.stringify({ id }) });
@@ -5669,12 +5891,12 @@ async function saveDLNA(e) {
   const friendlyName = (document.getElementById('dlna-name')?.value || '').trim() || 'JecoNAS Media';
   const port = parseInt(document.getElementById('dlna-port')?.value || '8200', 10);
   if (enabled && (!friendlyName || isNaN(port) || port < 1024 || port > 65535)) {
-    return toast('Revisa el nombre visible y puerto HTTP (1024–65535) de JecoDLNA', 'err');
+    return toast('Revisa el nombre visible y puerto HTTP (1024–65535) de JecoNAS DLNA', 'err');
   }
   const folders = (document.getElementById('dlna-folders')?.value || '').split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
   try {
     await req('/api/apps/dlna', { method: 'POST', body: JSON.stringify({ enabled, friendlyName, port, folders }) });
-    toast('Configuración JecoDLNA guardada', 'ok');
+    toast('Configuración JecoNAS DLNA guardada', 'ok');
     loadDLNA();
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -6838,4 +7060,260 @@ async function downloadDevLog() {
   a.click();
   setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1000);
   toast(`Log descargado: ${fname}`, 'ok');
+}
+
+
+// ---------------------------------------------------------------- DDNS NATIVO + IP WAN
+let ddnsHasToken = false;
+
+function ddnsProviderChanged() {
+  const pv = document.getElementById('ddns-provider')?.value || 'duckdns';
+  const ug = document.getElementById('ddns-user-grp');
+  const zg = document.getElementById('ddns-zone-grp');
+  const cg = document.getElementById('ddns-custom-grp');
+  const lbl = document.getElementById('ddns-token-lbl');
+  if (ug) ug.style.display = (pv === 'dynu' || pv === 'noip') ? '' : 'none';
+  if (zg) zg.style.display = (pv === 'cloudflare') ? '' : 'none';
+  if (cg) cg.style.display = (pv === 'custom') ? '' : 'none';
+  if (lbl) {
+    lbl.innerText = (pv === 'dynu' || pv === 'noip') ? 'Contraseña / Update Key:'
+      : (pv === 'cloudflare' ? 'Cloudflare API Token (DNS:Edit):'
+      : (pv === 'custom' ? 'Bearer Token (opcional):' : 'Token de actualización:'));
+  }
+}
+
+function renderDDNS(d) {
+  const c = (d && d.config) || {};
+  ddnsHasToken = !!(d && d.hasToken);
+  const enEl = document.getElementById('ddns-enabled'); if (enEl) enEl.checked = !!c.enabled;
+  const pvEl = document.getElementById('ddns-provider'); if (pvEl) pvEl.value = c.provider || 'duckdns';
+  const hnEl = document.getElementById('ddns-hostname'); if (hnEl) hnEl.value = c.hostname || '';
+  const usEl = document.getElementById('ddns-user'); if (usEl) usEl.value = c.username || '';
+  const znEl = document.getElementById('ddns-zone'); if (znEl) znEl.value = c.zoneId || '';
+  const cuEl = document.getElementById('ddns-custom-url'); if (cuEl) cuEl.value = c.customUrl || '';
+  const ivEl = document.getElementById('ddns-interval'); if (ivEl) ivEl.value = c.intervalMin || 15;
+  const tkEl = document.getElementById('ddns-token');
+  if (tkEl) {
+    tkEl.value = '';
+    tkEl.placeholder = ddnsHasToken ? '•••••••• (guardado — dejar vacío para conservar)' : 'Introduce token DDNS';
+  }
+  const wanEl = document.getElementById('ddns-wan-ip');
+  if (wanEl) wanEl.innerText = (d && d.wanIP) || c.lastIP || '-';
+  const lipEl = document.getElementById('ddns-last-ip');
+  if (lipEl) lipEl.innerText = c.lastIP || '-';
+  const luEl = document.getElementById('ddns-last-update');
+  if (luEl) luEl.innerText = c.lastUpdate || '-';
+  const errEl = document.getElementById('ddns-last-error');
+  if (errEl) {
+    if (c.lastError) {
+      errEl.innerText = 'Último error: ' + c.lastError;
+      errEl.style.display = 'block';
+    } else {
+      errEl.style.display = 'none';
+    }
+  }
+  const tag = document.getElementById('ddns-status-tag');
+  if (tag) {
+    tag.className = 'status-tag ' + (c.enabled ? (c.lastStatus === 'error' ? 'status-red' : 'status-green') : '');
+    tag.innerText = !c.enabled ? 'DESACTIVADO' : (c.lastStatus === 'error' ? 'ERROR' : (c.lastIP ? ('ACTIVO (' + c.lastIP + ')') : 'ACTIVO'));
+  }
+  setSubtabDot('dot-net-ddns', c.enabled ? (c.lastStatus === 'error' ? 'err' : 'on') : '');
+  if (c.enabled && c.hostname) rdDDNSDefaultHost = c.hostname;
+  ddnsProviderChanged();
+}
+
+async function loadDDNS() {
+  try {
+    const d = await req('/api/network/ddns');
+    renderDDNS(d);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function saveDDNS(e) {
+  e.preventDefault();
+  const payload = {
+    enabled: !!document.getElementById('ddns-enabled')?.checked,
+    provider: document.getElementById('ddns-provider')?.value || 'duckdns',
+    hostname: (document.getElementById('ddns-hostname')?.value || '').trim(),
+    username: (document.getElementById('ddns-user')?.value || '').trim(),
+    zoneId: (document.getElementById('ddns-zone')?.value || '').trim(),
+    customUrl: (document.getElementById('ddns-custom-url')?.value || '').trim(),
+    token: (document.getElementById('ddns-token')?.value || '').trim(),
+    intervalMin: parseInt(document.getElementById('ddns-interval')?.value || '15', 10) || 15,
+  };
+  try {
+    const r = await req('/api/network/ddns', { method: 'POST', body: JSON.stringify(payload) });
+    renderDDNS(r);
+    if (r.warning) toast('DDNS guardado con aviso: ' + r.warning, 'warn');
+    else toast(payload.enabled ? 'DDNS guardado y actualizado' : 'Configuración DDNS guardada', 'ok');
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function updateDDNSNow() {
+  try {
+    const r = await req('/api/network/ddns/update', { method: 'POST', body: '{}' });
+    renderDDNS(r);
+    toast('DDNS actualizado correctamente (' + (r.wanIP || 'OK') + ')', 'ok');
+  } catch (err) { toast(err.message, 'err'); loadDDNS(); }
+}
+
+async function detectDDNSWanIP() {
+  try {
+    const r = await req('/api/network/public-ip?force=1');
+    const wanEl = document.getElementById('ddns-wan-ip');
+    if (wanEl && r.ip) wanEl.innerText = r.ip;
+    toast('IP pública WAN: ' + (r.ip || '-'), 'ok');
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function fillDDNSInto(targetId, prefix = '', onAfter) {
+  try {
+    let host = rdDDNSDefaultHost;
+    if (!host) {
+      const d = await req('/api/network/ddns');
+      host = d?.config?.hostname || '';
+    }
+    if (!host) {
+      toast('Configura y activa primero un dominio en RED → DDNS', 'warn');
+      return;
+    }
+    rdDDNSDefaultHost = host;
+    const el = document.getElementById(targetId);
+    if (el) el.value = (prefix || '') + host;
+    if (typeof onAfter === 'function') onAfter();
+    checkRustDeskPrivateIPWarning();
+    toast('Rellenado con DDNS: ' + host, 'ok');
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function detectPublicIPInto(targetId, onAfter) {
+  try {
+    const r = await req('/api/network/public-ip?force=1');
+    if (r.ip) {
+      const el = document.getElementById(targetId);
+      if (el) el.value = r.ip;
+      if (typeof onAfter === 'function') onAfter();
+      checkRustDeskPrivateIPWarning();
+      toast('IP pública detectada: ' + r.ip, 'ok');
+    }
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// ---------------------------------------------------------------- SELECTOR VISUAL DE CARPETA DEL NAS
+let fpTargetInputId = '';
+let fpOpts = {};
+let fpCurrentDir = '';
+let fpSelectedDir = '';
+
+async function openFolderPicker(targetInputId, opts = {}) {
+  fpTargetInputId = targetInputId;
+  fpOpts = opts || {};
+  const inp = document.getElementById(targetInputId);
+  let startPath = (inp?.value || '').split(',')[0].trim();
+  if (!startPath || !startPath.startsWith('/')) startPath = '';
+  showModal('modal-folder-picker');
+  await fpBrowse(startPath);
+}
+
+async function fpBrowse(dirPath) {
+  const listEl = document.getElementById('fp-dir-list');
+  const curEl = document.getElementById('fp-current-path');
+  const selEl = document.getElementById('fp-selected-path');
+  const volSel = document.getElementById('fp-volume-select');
+  if (listEl) listEl.innerHTML = '<div style="padding:12px; color:var(--text-dim);">Cargando...</div>';
+  try {
+    const q = dirPath ? ('?path=' + encodeURIComponent(dirPath)) : '';
+    const r = await req('/api/files/list' + q);
+    const mounts = r.mounts || [];
+    if (volSel) {
+      volSel.innerHTML = mounts.length
+        ? mounts.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('')
+        : '<option value="">(Sin volúmenes)</option>';
+      const matchM = mounts.find(m => r.current === m || (r.current || '').startsWith(m + '/'));
+      if (matchM) volSel.value = matchM;
+    }
+    fpCurrentDir = r.current || '';
+    fpSelectedDir = fpCurrentDir;
+    if (curEl) curEl.innerText = fpCurrentDir || '(Ningún volumen montado)';
+    if (selEl) selEl.innerText = fpSelectedDir || '-';
+    const dirs = (r.entries || []).filter(e => e.isDir);
+    if (!listEl) return;
+    if (!fpCurrentDir) {
+      listEl.innerHTML = '<div style="padding:12px; color:var(--text-dim);">Monta primero un volumen en Almacenamiento.</div>';
+      return;
+    }
+    if (!dirs.length) {
+      listEl.innerHTML = '<div style="padding:12px; color:var(--text-dim);">Carpeta vacía (puedes seleccionarla o crear una subcarpeta).</div>';
+      return;
+    }
+    listEl.innerHTML = dirs.map(d => `
+      <div class="fp-row" data-fp-path="${esc(d.path)}">
+        <span>📁 ${esc(d.name)}</span>
+        <span style="color:var(--text-dim); font-size:10px;">Doble clic para abrir</span>
+      </div>
+    `).join('');
+  } catch (err) {
+    // Si la ruta inicial aún no existía, reintentar en la raíz del primer volumen montado
+    if (dirPath) {
+      fpBrowse('');
+      return;
+    }
+    if (listEl) listEl.innerHTML = `<div style="padding:12px; color:var(--danger);">${esc(err.message)}</div>`;
+  }
+}
+
+document.addEventListener('click', e => {
+  const row = e.target.closest('#fp-dir-list .fp-row');
+  if (!row) return;
+  document.querySelectorAll('#fp-dir-list .fp-row').forEach(r => r.classList.remove('selected'));
+  row.classList.add('selected');
+  fpSelectedDir = row.dataset.fpPath || fpCurrentDir;
+  const selEl = document.getElementById('fp-selected-path');
+  if (selEl) selEl.innerText = fpSelectedDir || '-';
+});
+
+document.addEventListener('dblclick', e => {
+  const row = e.target.closest('#fp-dir-list .fp-row');
+  if (!row || !row.dataset.fpPath) return;
+  fpBrowse(row.dataset.fpPath);
+});
+
+function fpGoUp() {
+  if (!fpCurrentDir) return;
+  const volSel = document.getElementById('fp-volume-select');
+  const rootM = volSel ? volSel.value : '/data';
+  if (fpCurrentDir === rootM || !fpCurrentDir.includes('/')) return;
+  const parent = fpCurrentDir.slice(0, fpCurrentDir.lastIndexOf('/')) || rootM;
+  if (parent.length < rootM.length) fpBrowse(rootM);
+  else fpBrowse(parent);
+}
+
+async function fpCreateFolder() {
+  if (!fpCurrentDir) return toast('Monta un volumen primero', 'err');
+  const name = await uiPrompt('Nueva carpeta', 'Nombre de la carpeta a crear en ' + fpCurrentDir + ':', 'nueva-carpeta');
+  if (!name || !name.trim()) return;
+  try {
+    await req('/api/files/mkdir', { method: 'POST', body: JSON.stringify({ parent: fpCurrentDir, name: name.trim() }) });
+    const created = fpCurrentDir.replace(/\/+$/, '') + '/' + name.trim();
+    await fpBrowse(fpCurrentDir);
+    fpSelectedDir = created;
+    const selEl = document.getElementById('fp-selected-path');
+    if (selEl) selEl.innerText = fpSelectedDir;
+    toast('Carpeta creada: ' + name.trim(), 'ok');
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+function confirmFolderPicker() {
+  const chosen = fpSelectedDir || fpCurrentDir;
+  const inp = document.getElementById(fpTargetInputId);
+  if (inp && chosen) {
+    if (fpOpts.appendComma) {
+      const existing = inp.value.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
+      if (!existing.includes(chosen)) existing.push(chosen);
+      inp.value = existing.join(', ');
+    } else {
+      inp.value = chosen;
+    }
+  }
+  closeModal('modal-folder-picker');
 }

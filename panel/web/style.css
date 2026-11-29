@@ -812,3 +812,112 @@ select.form-control option { background-color: var(--bg-darker); color: var(--te
 .sys-arrays-details[open] .sys-arrays-title::before {
   content: "▾ ";
 }
+
+/* Toast coalescing & Notification Center */
+.toast { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.toast-msg { flex: 1; word-break: break-word; }
+.toast-count {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+#notifs-badge.badge-err { background: var(--danger); color: #fff; }
+#notifs-badge.badge-warn { background: var(--warning); color: #111827; }
+#notifs-badge.badge-info { background: var(--accent); color: #fff; }
+.notif-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+.notif-item:last-child { border-bottom: none; }
+.notif-item.unread { background: rgba(56, 189, 248, 0.06); }
+.notif-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  min-width: 46px;
+  text-align: center;
+}
+.notif-tag.ok { background: var(--success-bg); color: var(--success); }
+.notif-tag.info { background: rgba(2,132,199,0.2); color: var(--accent-text); }
+.notif-tag.warn { background: var(--warning-bg); color: var(--warning); }
+.notif-tag.err { background: var(--danger-bg); color: var(--danger); }
+
+/* Visual Folder Picker Modal */
+#modal-folder-picker { z-index: 1600; }
+.fp-list {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-darker);
+  max-height: 260px;
+  overflow-y: auto;
+}
+.fp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.fp-row:last-child { border-bottom: none; }
+.fp-row:hover { background: var(--bg-hover); }
+.fp-row.selected { background: rgba(2, 132, 199, 0.18); color: var(--accent-text); }
+
+/* RustDesk Internet Mode & Diagnostics */
+.rd-mode-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.rd-mode-btn {
+  background: var(--bg-darker);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.rd-mode-btn.active {
+  background: rgba(2, 132, 199, 0.2);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+.rd-warn-box {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+  border-radius: 4px;
+  padding: 7px 10px;
+  font-size: 11px;
+  margin-bottom: 8px;
+}
+.rd-check-box {
+  background: var(--bg-darker);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+.rd-check-row {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--border);
+}
+.rd-check-row:last-child { border-bottom: none; }

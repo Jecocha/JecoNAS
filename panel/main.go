@@ -51,6 +51,7 @@ func main() {
 	}
 	authInit()
 	devLogInit()
+	ddnsInit()
 	go cpuSampler()
 	go applySavedSpindown()
 	go alertMonitorLoop()
@@ -69,6 +70,7 @@ func main() {
 	go startDLNAService()
 	go initRouterOnBoot()
 	go initInstalledAppsOnBoot()
+	go ddnsLoop()
 
 	mux := buildAppMux()
 	h := logMW(secHeadersMW(authMW(mux)))
@@ -214,6 +216,10 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/network/router/forward/add", api(postRouterForwardAdd))
 	m.HandleFunc("POST /api/network/router/forward/delete", api(postRouterForwardDel))
 	m.HandleFunc("GET /api/network/router/clients", api(getRouterClients))
+	m.HandleFunc("GET /api/network/ddns", api(getDDNS))
+	m.HandleFunc("POST /api/network/ddns", api(postDDNS))
+	m.HandleFunc("POST /api/network/ddns/update", api(postDDNSUpdate))
+	m.HandleFunc("GET /api/network/public-ip", api(getPublicIP))
 	// WIREGUARD
 	m.HandleFunc("GET /api/wg", api(getWG))
 	m.HandleFunc("GET /api/wg/live", api(getWGLive))
@@ -260,6 +266,7 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/apps/rustdesk/action", api(postRustDeskAction))
 	m.HandleFunc("GET /api/apps/rustdesk/client-config", api(getRustDeskClientConfig))
 	m.HandleFunc("GET /api/apps/rustdesk/client-setup.exe", handleRustDeskWinSetupDownload)
+	m.HandleFunc("POST /api/apps/rustdesk/check", api(postRustDeskCheck))
 	m.HandleFunc("GET /api/apps/airdcpp", api(getAirDCPP))
 	m.HandleFunc("POST /api/apps/airdcpp", api(postAirDCPP))
 	m.HandleFunc("POST /api/apps/airdcpp/action", api(postAirDCPPAction))
@@ -371,6 +378,9 @@ func validRequestHost(hostHeader string) bool {
 		return true
 	}
 	hn := strings.ToLower(getHostname())
+	if isAllowedDDNSRequestHost(h) {
+		return true
+	}
 	if h == "localhost" || h == hn || h == hn+".local" ||
 		strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") || strings.HasSuffix(h, ".home") ||
 		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".box") || strings.HasSuffix(h, ".arpa") {

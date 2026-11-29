@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -334,9 +335,54 @@ func readRustDeskStatus() RustDeskStatus {
 	return st
 }
 
+func currentWGInfo() (endpointHost, tunnelIP string) {
+	wgMu.Lock()
+	defer wgMu.Unlock()
+	wgLoad()
+	for _, w := range wg.Interfaces {
+		if w.Disabled {
+			continue
+		}
+		addr := strings.TrimSpace(strings.Split(w.Address, ",")[0])
+		if slash := strings.IndexByte(addr, '/'); slash > 0 {
+			addr = addr[:slash]
+		}
+		addr = strings.TrimSpace(addr)
+		if net.ParseIP(addr) != nil {
+			tunnelIP = addr
+			break
+		}
+	}
+	for _, p := range wg.Peers {
+		if p.Disabled {
+			continue
+		}
+		ep := strings.TrimSpace(p.ClientEndpoint)
+		if ep == "" {
+			continue
+		}
+		if h, _, err := net.SplitHostPort(ep); err == nil {
+			ep = h
+		}
+		ep = strings.Trim(ep, "[]")
+		if ep != "" {
+			endpointHost = ep
+			break
+		}
+	}
+	return endpointHost, tunnelIP
+}
+
 func rustDeskPublicView() H {
 	c := loadRustDeskConfig()
-	return H{"config": c, "status": readRustDeskStatus()}
+	wgEp, wgTun := currentWGInfo()
+	return H{
+		"config":       c,
+		"status":       readRustDeskStatus(),
+		"ddnsHostname": currentDDNSHost(),
+		"wgEndpoint":   wgEp,
+		"wgTunnelIP":   wgTun,
+	}
 }
 
 func getRustDesk(r *http.Request) (any, error) {
@@ -432,6 +478,7 @@ func applyRustDesk(cfg RustDeskConfig) error {
 }
 
 func postRustDesk(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	rdMu.Lock()
 	defer rdMu.Unlock()
 
@@ -452,6 +499,7 @@ func postRustDesk(r *http.Request) (any, error) {
 }
 
 func postRustDeskAction(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	rdMu.Lock()
 	defer rdMu.Unlock()
 
@@ -677,6 +725,8 @@ func getRustDeskClientConfig(r *http.Request) (any, error) {
 		"configString":  rc.ConfigString,
 		"qr":            rc.QRDataURI,
 		"winSetupReady": rc.WinSetupReady,
+		"isPrivateHost": isPrivateIPv4OrLAN(rc.Host),
+		"ddnsHostname":  currentDDNSHost(),
 	}, nil
 }
 
@@ -739,4 +789,232 @@ func handleRustDeskWinSetupDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.Copy(w, f)
 	_, _ = w.Write(trailer)
+}
+
+
+func isPrivateIPv4OrLAN(host string) bool {
+	h := strings.TrimSpace(strings.Trim(host, "[]"))
+	if pHost, _, err := net.SplitHostPort(host); err == nil {
+		h = strings.Trim(pHost, "[]")
+	}
+	low := strings.ToLower(h)
+	if low == "" || low == "localhost" || strings.HasSuffix(low, ".local") ||
+		strings.HasSuffix(low, ".lan") || strings.HasSuffix(low, ".home") ||
+		strings.HasSuffix(low, ".internal") || strings.HasSuffix(low, ".arpa") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		return true
+	}
+	return false
+}
+
+var rdTCPDialFn = func(addr string, timeout time.Duration) bool {
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func detectSuspectedDoubleNATorCGNAT(wanIP string) (cgnat bool, detail string) {
+	if wanIP == "" {
+		return false, ""
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false, ""
+	}
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if !strings.HasPrefix(ifc.Name, "ppp") && !strings.HasPrefix(ifc.Name, "eth") && !strings.HasPrefix(ifc.Name, "br") {
+			continue
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			v4 := ipNet.IP.To4()
+			if v4 == nil {
+				continue
+			}
+			if v4.String() == wanIP {
+				return false, "IP pública directa en interfaz " + ifc.Name
+			}
+			if strings.HasPrefix(ifc.Name, "ppp") && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+				return true, fmt.Sprintf("Interfaz %s tiene IP CGNAT %s (distinta a WAN %s): el ISP bloquea puertos entrantes", ifc.Name, v4.String(), wanIP)
+			}
+		}
+	}
+	return false, ""
+}
+
+func postRustDeskCheck(r *http.Request) (any, error) {
+	var req struct {
+		Host string `json:"host"`
+		Mode string `json:"mode"` // internet | vpn | lan
+	}
+	_ = readJSON(r, &req)
+	cfg := loadRustDeskConfig()
+	host := strings.TrimSpace(strings.Trim(req.Host, "[]"))
+	if host == "" {
+		host = strings.TrimSpace(cfg.RelayHost)
+	}
+	if host == "" {
+		host = currentDDNSHost()
+	}
+	if host == "" {
+		host = rustDeskPrimaryLANIP()
+	}
+	if host == "" || !validRustDeskHost(host) {
+		return nil, bad("indica una IP o dominio DDNS válido para comprobar")
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		if isPrivateIPv4OrLAN(host) {
+			mode = "lan"
+		} else {
+			mode = "internet"
+		}
+	}
+
+	checks := make([]H, 0, 6)
+	isPriv := isPrivateIPv4OrLAN(host)
+	wanIP, wanErr := detectPublicIP(false)
+
+	var resolvedIPs []string
+	dnsMatchesWan := false
+	if ip := net.ParseIP(host); ip != nil {
+		resolvedIPs = []string{ip.String()}
+		if wanIP != "" && ip.String() == wanIP {
+			dnsMatchesWan = true
+		}
+	} else if !mock {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		addrs, err := net.DefaultResolver.LookupHost(ctx, host)
+		cancel()
+		if err == nil && len(addrs) > 0 {
+			resolvedIPs = addrs
+			for _, a := range addrs {
+				if wanIP != "" && a == wanIP {
+					dnsMatchesWan = true
+				}
+			}
+			msg := fmt.Sprintf("%s → %s", host, strings.Join(addrs, ", "))
+			if mode == "internet" && wanIP != "" {
+				if dnsMatchesWan {
+					msg += " (coincide con tu IP WAN " + wanIP + ")"
+				} else {
+					msg += " (AVISO: tu IP WAN actual es " + wanIP + "; actualiza DDNS)"
+				}
+			}
+			checks = append(checks, H{"name": "Resolución DNS", "ok": mode != "internet" || wanIP == "" || dnsMatchesWan, "warn": mode == "internet" && wanIP != "" && !dnsMatchesWan, "detail": msg})
+		} else {
+			checks = append(checks, H{"name": "Resolución DNS", "ok": false, "warn": false, "detail": "No se pudo resolver " + host})
+		}
+	} else {
+		resolvedIPs = []string{host}
+		if wanIP != "" {
+			dnsMatchesWan = !isPriv
+			checks = append(checks, H{"name": "Resolución DNS", "ok": !isPriv, "warn": isPriv, "detail": fmt.Sprintf("%s → %s (simulado)", host, wanIP)})
+		}
+	}
+
+	if mode == "internet" && isPriv {
+		checks = append(checks, H{
+			"name":   "Modo Internet vs IP privada",
+			"ok":     false,
+			"warn":   true,
+			"detail": fmt.Sprintf("'%s' es una IP/dominio de red local: no funcionará fuera de casa sin VPN.", host),
+		})
+	}
+
+	st := readRustDeskStatus()
+	idNatPort := cfg.IDPort - 1
+	natLocalOK := st.HBBSRunning && (mock || rdTCPDialFn(net.JoinHostPort("127.0.0.1", strconv.Itoa(idNatPort)), time.Second))
+	idLocalOK := st.HBBSRunning && (mock || rdTCPDialFn(net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.IDPort)), time.Second))
+	relLocalOK := st.HBBRRunning && (mock || rdTCPDialFn(net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.RelayPort)), time.Second))
+	checks = append(checks, H{
+		"name":   "Servicios locales NAS (hbbs + hbbr)",
+		"ok":     natLocalOK && idLocalOK && relLocalOK,
+		"warn":   false,
+		"detail": fmt.Sprintf("TCP %d: %v · TCP %d: %v · Relay %d: %v", idNatPort, natLocalOK, cfg.IDPort, idLocalOK, cfg.RelayPort, relLocalOK),
+	})
+
+	var extIDOK, extRelOK bool
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		extIDOK = rdTCPDialFn(net.JoinHostPort(host, strconv.Itoa(cfg.IDPort)), 2500*time.Millisecond)
+	}()
+	go func() {
+		defer wg.Done()
+		extRelOK = rdTCPDialFn(net.JoinHostPort(host, strconv.Itoa(cfg.RelayPort)), 2500*time.Millisecond)
+	}()
+	wg.Wait()
+
+	extDetail := fmt.Sprintf("ID :%d %s · Relay :%d %s",
+		cfg.IDPort, map[bool]string{true: "OK", false: "cerrado/timeout"}[extIDOK],
+		cfg.RelayPort, map[bool]string{true: "OK", false: "cerrado/timeout"}[extRelOK],
+	)
+	extWarn := false
+	if (!extIDOK || !extRelOK) && mode == "internet" && idLocalOK && relLocalOK {
+		extWarn = true
+		extDetail += " — Abre TCP " + strconv.Itoa(idNatPort) + "," + strconv.Itoa(cfg.IDPort) + "," + strconv.Itoa(cfg.RelayPort) + " + UDP " + strconv.Itoa(cfg.IDPort) + " en tu router. Nota: muchos routers no soportan NAT Hairpinning al probar el dominio público desde dentro de casa; verifícalo con datos móviles."
+	}
+	checks = append(checks, H{
+		"name":   "Conectividad TCP hacia " + host,
+		"ok":     extIDOK && extRelOK,
+		"warn":   extWarn,
+		"detail": extDetail,
+	})
+
+	cgnat, cgnatDetail := detectSuspectedDoubleNATorCGNAT(wanIP)
+	if cgnat {
+		checks = append(checks, H{"name": "Posible CGNAT detectado", "ok": false, "warn": true, "detail": cgnatDetail})
+	} else if wanErr != nil && mode == "internet" {
+		checks = append(checks, H{"name": "IP pública WAN", "ok": false, "warn": true, "detail": "No se pudo consultar IP WAN (" + wanErr.Error() + ")"})
+	}
+
+	relaySynced := strings.EqualFold(strings.TrimSpace(cfg.RelayHost), host)
+	if mode == "internet" && !relaySynced {
+		checks = append(checks, H{
+			"name":   "Parámetro hbbs -r (Relay Host)",
+			"ok":     false,
+			"warn":   true,
+			"detail": fmt.Sprintf("En configuración del servidor falta fijar '%s' en 'Dominio/IP pública Relay' y guardar para anunciar el relay a clientes externos.", host),
+		})
+	}
+
+	return H{
+		"ok":              idLocalOK && relLocalOK && (mode != "internet" || (!isPriv && extIDOK && extRelOK)),
+		"host":            host,
+		"mode":            mode,
+		"wanIP":           wanIP,
+		"resolvedIPs":     resolvedIPs,
+		"dnsMatchesWan":   dnsMatchesWan,
+		"isPrivateHost":   isPriv,
+		"cgnatSuspected":  cgnat,
+		"localPorts":      H{"nat": natLocalOK, "id": idLocalOK, "relay": relLocalOK},
+		"externalTCP":     H{"id": extIDOK, "relay": extRelOK},
+		"relayHostSynced": relaySynced,
+		"checks":          checks,
+	}, nil
 }

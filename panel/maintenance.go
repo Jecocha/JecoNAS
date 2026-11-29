@@ -227,7 +227,7 @@ func getActiveSessions(r *http.Request) (any, error) {
 	if mock {
 		list = []ActiveSession{
 			{Proto: "SMB", User: "admin", Client: "192.168.1.100", Detail: "SMB3_11 (AES-128-GCM)", Since: "Activo"},
-			{Proto: "Drive", User: "PC-Sobremesa", Client: "192.168.1.100", Detail: "JecoBackUp Drive", Since: time.Now().Format("15:04:05")},
+			{Proto: "Drive", User: "PC-Sobremesa", Client: "192.168.1.100", Detail: "JecoNAS Sync", Since: time.Now().Format("15:04:05")},
 		}
 		return H{"sessions": list}, nil
 	}
@@ -281,7 +281,7 @@ func getActiveSessions(r *http.Request) (any, error) {
 		}
 	}
 
-	// 3. Dispositivos JecoBackUp Drive activos en los últimos 10 min
+	// 3. Dispositivos JecoNAS Sync activos en los últimos 10 min
 	driveMu.Lock()
 	dcfg := loadDriveConfigLocked()
 	driveMu.Unlock()
@@ -296,7 +296,7 @@ func getActiveSessions(r *http.Request) (any, error) {
 					Proto:  "Drive",
 					User:   d.Name,
 					Client: d.LastIP,
-					Detail: "JecoBackUp Drive",
+					Detail: "JecoNAS Sync",
 					Since:  d.LastSeen,
 				})
 			}

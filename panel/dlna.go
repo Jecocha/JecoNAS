@@ -1,6 +1,6 @@
 package main
 
-// JecoDLNA — Servidor multimedia DLNA / UPnP AV 1.0 ultraligero en Go puro (0 dependencias APT/ffmpeg).
+// JecoNAS DLNA — Servidor multimedia DLNA / UPnP AV 1.0 ultraligero en Go puro (0 dependencias APT/ffmpeg).
 // Permite reproducir películas, series, música y fotos desde Smart TVs (LG, Samsung, Sony, VLC, Kodi).
 
 import (
@@ -142,7 +142,7 @@ func restartDLNAService() {
 
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
-		log.Printf("JecoDLNA: error listen :%d: %v", cfg.Port, err)
+		log.Printf("JecoNAS DLNA: error listen :%d: %v", cfg.Port, err)
 		cancel()
 		dlnaCancel = nil
 		dlnaMu.Unlock()
@@ -154,7 +154,7 @@ func restartDLNAService() {
 	dlnaMu.Unlock()
 
 	go func() {
-		log.Printf("JecoDLNA activo en :%d (%s)", cfg.Port, cfg.FriendlyName)
+		log.Printf("JecoNAS DLNA activo en :%d (%s)", cfg.Port, cfg.FriendlyName)
 		_ = srv.Serve(ln)
 	}()
 	go dlnaSSDPLoop(ctx, cfg)
@@ -187,7 +187,7 @@ func dlnaSSDPLoop(ctx context.Context, cfg DLNAConfig) {
 		}
 		loc := fmt.Sprintf("http://%s:%d/dlna/device.xml", ip.String(), cfg.Port)
 		for _, nt := range []string{"upnp:rootdevice", udn, "urn:schemas-upnp-org:device:MediaServer:1", "urn:schemas-upnp-org:service:ContentDirectory:1"} {
-			msg := fmt.Sprintf("NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nCACHE-CONTROL: max-age=1800\r\nLOCATION: %s\r\nNT: %s\r\nNTS: ssdp:alive\r\nSERVER: Linux/6.18 UPnP/1.0 JecoDLNA/1.0\r\nUSN: %s::%s\r\n\r\n", loc, nt, udn, nt)
+			msg := fmt.Sprintf("NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nCACHE-CONTROL: max-age=1800\r\nLOCATION: %s\r\nNT: %s\r\nNTS: ssdp:alive\r\nSERVER: Linux/6.18 UPnP/1.0 JecoNAS-DLNA/1.0\r\nUSN: %s::%s\r\n\r\n", loc, nt, udn, nt)
 			_, _ = conn.WriteToUDP([]byte(msg), addr)
 		}
 	}
@@ -227,7 +227,7 @@ func dlnaSSDPLoop(ctx context.Context, cfg DLNAConfig) {
 			continue
 		}
 		loc := fmt.Sprintf("http://%s:%d/dlna/device.xml", ip.String(), cfg.Port)
-		resp := fmt.Sprintf("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\nLOCATION: %s\r\nSERVER: Linux/6.18 UPnP/1.0 JecoDLNA/1.0\r\nST: urn:schemas-upnp-org:device:MediaServer:1\r\nUSN: %s::urn:schemas-upnp-org:device:MediaServer:1\r\n\r\n", loc, udn)
+		resp := fmt.Sprintf("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\nLOCATION: %s\r\nSERVER: Linux/6.18 UPnP/1.0 JecoNAS-DLNA/1.0\r\nST: urn:schemas-upnp-org:device:MediaServer:1\r\nUSN: %s::urn:schemas-upnp-org:device:MediaServer:1\r\n\r\n", loc, udn)
 		_, _ = conn.WriteToUDP([]byte(resp), src)
 	}
 }
@@ -248,7 +248,7 @@ func dlnaDeviceXML(w http.ResponseWriter, r *http.Request) {
     <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
     <friendlyName>%s</friendlyName>
     <manufacturer>JecoNAS</manufacturer>
-    <modelName>JecoDLNA ReadyNAS 104</modelName>
+    <modelName>JecoNAS DLNA</modelName>
     <UDN>%s</UDN>
     <serviceList>
       <service>

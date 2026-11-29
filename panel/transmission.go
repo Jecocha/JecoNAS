@@ -581,6 +581,7 @@ func validateTransmissionConfig(req *TransmissionConfig, rawPass string, passCha
 }
 
 func postTransmission(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	trMu.Lock()
 	defer trMu.Unlock()
 
@@ -608,6 +609,7 @@ func postTransmission(r *http.Request) (any, error) {
 }
 
 func postTransmissionAction(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	trMu.Lock()
 	defer trMu.Unlock()
 

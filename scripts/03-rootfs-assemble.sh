@@ -20,19 +20,19 @@ echo "[rootfs] Modulos instalados y verificados para release: $KREL"
 cp -f "$TOP/panel/jeconas-panel-arm" "$ROOTFS/usr/local/bin/jeconas-panel"
 chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
-# Instalador cliente Windows JecoBackUp Drive (servido en streaming desde disco bajo /api/apps/drive/client/windows)
-WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoBackUpDrive-Setup.exe"
-WIN_DRV_SHA="3040c03353a5bacd1d5d6a475f3207c540dac75db698ef610e0069935efde8a8"
+# Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
+WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
+WIN_DRV_SHA="23cd543b1827b5595ac7091d18d6dbe1769e639f34d4558853444e1c0b32a683"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
-cp -f "$WIN_DRV_EXE" "$ROOTFS/usr/share/jeconas/JecoBackUpDrive-Setup.exe"
-chmod 644 "$ROOTFS/usr/share/jeconas/JecoBackUpDrive-Setup.exe"
-echo "[rootfs] JecoBackUpDrive-Setup.exe incluido (SHA256 OK)"
+cp -f "$WIN_DRV_EXE" "$ROOTFS/usr/share/jeconas/JecoNAS-Sync-Setup.exe"
+chmod 644 "$ROOTFS/usr/share/jeconas/JecoNAS-Sync-Setup.exe"
+echo "[rootfs] JecoNAS-Sync-Setup.exe incluido (SHA256 OK)"
 
 # Auto-configurador Windows RustDesk (personalizado al vuelo con IP y clave publica al descargar)
 WIN_RD_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-RustDesk-Setup.exe"
-WIN_RD_SHA="77853cf51ec53eaefd5d4ce6a7291d7a259a2f68eef20a756fb8a4dc0dac6bb1"
+WIN_RD_SHA="f58ebf0ecb46674dedf9c9f6dfa1e6a043147b0843d3c9a3acb7c37a3ac2447d"
 [ -f "$WIN_RD_EXE" ] || { echo "ERROR: falta $WIN_RD_EXE"; exit 1; }
 echo "${WIN_RD_SHA}  ${WIN_RD_EXE}" | sha256sum -c -
 cp -f "$WIN_RD_EXE" "$ROOTFS/usr/share/jeconas/JecoNAS-RustDesk-Setup.exe"

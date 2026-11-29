@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.11.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Optimización CPU RN104, Cliente DDNS Nativo, Diagnóstico Internet RustDesk, Selector Visual de Carpetas, Historial de Avisos y Unificación de Marca JecoNAS |
 | **1.10.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Asistente de Configuración Inicial, Modo Desarrollo, Auto-Configurador RustDesk + QR, App JecoBackUp Drive nativa y corrección Factory Reset RN104 |
 | **1.9.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | Correcciones de arranque SMB/Almacenamiento, puertos externos, gráficas con ejes e IOPS, iconos Windows y Ping en Finder |
 | **1.9.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-28 | JecoNAS Finder LAN, Kernel 6.18.65-rn104, Asistente de discos nuevos en initrd y mejoras UI |
@@ -30,6 +31,16 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.11.0 — Optimización CPU RN104, Cliente DDNS Nativo, Diagnóstico Internet RustDesk, Selector Visual de Carpetas, Historial de Avisos y Unificación de Marca JecoNAS (2026-11-29)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Optimización drástica de CPU en RN104 (hasta ~76% -> ~3-5% en reposo con el panel abierto): consultas systemctl unificadas en una sola llamada, caché en memoria de 25 s para bahías/puertos/apps invalidada en tiempo real, lectura única lsblk(), smartctl en segundo plano con TTL de 180 s (sin picos cada 60 s) y sondeo ligero al ver INICIO -> Procesos.
+- Cliente DDNS nativo ligero en RED -> DDNS (DuckDNS, Cloudflare DNS, Dynu, No-IP y Webhook HTTPS) con detección de IP pública WAN bajo demanda, aceptación automática del dominio DDNS en HTTPS (421) y rellenado en 1 clic en RustDesk, WireGuard y JecoNAS Mirror.
+- RustDesk preparado para Internet: selector de modo de acceso (Internet DDNS / WireGuard VPN / LAN), aviso automático de IP privada, diagnóstico «Comprobar acceso externo» (DNS vs WAN, puertos 21115-21117, alerta CGNAT y nota NAT Hairpinning) y test TCP en directo desde JecoNAS-RustDesk-Setup.exe.
+- Selector visual de carpetas del NAS (📂 Examinar) reutilizable en JecoNAS Sync (Ruta en el NAS), JecoNAS DLNA, Shares, Copias de Seguridad, Botón USB y Apps (navegación por volúmenes y creación de carpetas).
+- Nuevo historial persistente de notificaciones (🔔 Avisos en barra superior con contador por severidad y filtros) y agrupación automática de toasts consecutivos idénticos (×N), además de «Ocultar 0% CPU» activo por defecto en el monitor de procesos.
+- Corrección del error JS «Cannot set properties of null» en la vista previa del LCD frontal y limpieza de versiones residuales.
+- Unificación completa de marca: JecoNAS OS, JecoNAS Finder, JecoNAS Sync (con migración transparente de configuraciones previas de Windows), JecoNAS Mirror y JecoNAS DLNA.
 
 ## v1.10.0 — Asistente de Configuración Inicial, Modo Desarrollo, Auto-Configurador RustDesk + QR, App JecoBackUp Drive nativa y corrección Factory Reset RN104 (2026-11-29)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

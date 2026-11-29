@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,5 +50,26 @@ func TestNormalizeServerURLAndExcludes(t *testing.T) {
 	}
 	if matchesExclude("sub/doc.pdf", []string{"*.mkv", ".tmp"}) {
 		t.Fatalf("doc.pdf should not be excluded")
+	}
+}
+
+func TestMigrateLegacyConfigDir(t *testing.T) {
+	base := t.TempDir()
+	oldDir := filepath.Join(base, "JecoBackUpDrive")
+	newDir := filepath.Join(base, "JecoNASSync")
+	if err := os.MkdirAll(oldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(oldDir, "config.json"), []byte(`{"serverUrl":"https://nas.local"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(oldDir, "state.json"), []byte(`{"pairs":{}}`), 0o600)
+	_ = os.MkdirAll(newDir, 0o700)
+
+	migrateLegacyConfigDir(base, newDir)
+	got, err := os.ReadFile(filepath.Join(newDir, "config.json"))
+	if err != nil || !strings.Contains(string(got), "nas.local") {
+		t.Fatalf("expected migrated config.json, got err=%v body=%s", err, string(got))
+	}
+	if _, err := os.Stat(filepath.Join(newDir, "state.json")); err != nil {
+		t.Fatalf("expected migrated state.json: %v", err)
 	}
 }

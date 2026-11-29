@@ -79,7 +79,9 @@ func truthy(v any) bool {
 	return false
 }
 
-// ---------------------------------------------------------------- SMART (cache 60 s)
+// ---------------------------------------------------------------- SMART (cache 180 s + stale-while-revalidate)
+
+const smartCacheTTL = 180 * time.Second
 
 type smartRes struct {
 	at   time.Time
@@ -89,24 +91,50 @@ type smartRes struct {
 
 var smartCache = struct {
 	sync.Mutex
-	m map[string]smartRes
-}{m: map[string]smartRes{}}
+	m          map[string]smartRes
+	refreshing map[string]bool
+}{
+	m:          map[string]smartRes{},
+	refreshing: map[string]bool{},
+}
+
+var smartProbeFn = func(dev string) map[string]any {
+	out, _ := run("smartctl", "-n", "standby", "-j", "-a", "/dev/"+dev)
+	var m map[string]any
+	_ = json.Unmarshal([]byte(out), &m)
+	if m == nil {
+		m = map[string]any{}
+	}
+	return m
+}
 
 func smart(dev string, force bool) map[string]any {
 	smartCache.Lock()
 	c, ok := smartCache.m[dev]
-	smartCache.Unlock()
-	if ok && !force && time.Since(c.at) < 60*time.Second {
+	if ok && !force {
+		if time.Since(c.at) < smartCacheTTL {
+			smartCache.Unlock()
+			return c.raw
+		}
+		if !smartCache.refreshing[dev] {
+			smartCache.refreshing[dev] = true
+			go func(d string) {
+				m := smartProbeFn(d)
+				smartCache.Lock()
+				smartCache.m[d] = smartRes{at: time.Now(), raw: m}
+				delete(smartCache.refreshing, d)
+				smartCache.Unlock()
+			}(dev)
+		}
+		smartCache.Unlock()
 		return c.raw
 	}
-	out, _ := run("smartctl", "-n", "standby", "-j", "-a", "/dev/"+dev)
-	var m map[string]any
-	json.Unmarshal([]byte(out), &m)
-	if m == nil {
-		m = map[string]any{}
-	}
+	smartCache.Unlock()
+
+	m := smartProbeFn(dev)
 	smartCache.Lock()
 	smartCache.m[dev] = smartRes{at: time.Now(), raw: m}
+	delete(smartCache.refreshing, dev)
 	smartCache.Unlock()
 	return m
 }
@@ -192,10 +220,14 @@ func isSystemDisk(devName string) bool {
 }
 
 func disks() []Disk {
+	return disksFrom(lsblk())
+}
+
+func disksFrom(allDevs []lsblkDev) []Disk {
 	var ds []Disk
 	md := parseMdstat()
 	sp := loadSpindownMap()
-	for _, d := range lsblk() {
+	for _, d := range allDevs {
 		if d.Type != "disk" || !isBlockDiskName(d.Name) {
 			continue
 		}
@@ -246,7 +278,11 @@ func hctlKey(h string) string {
 }
 
 func baySummary() []H {
-	ds := disks()
+	return baySummaryFrom(lsblk())
+}
+
+func baySummaryFrom(allDevs []lsblkDev) []H {
+	ds := disksFrom(allDevs)
 	slots := 4
 	if !mock && runtime.GOARCH != "arm" {
 		slots = len(ds)
@@ -562,6 +598,13 @@ func freeDevices() []H {
 
 func externalPortsSummary() []H {
 	if mock {
+		return externalPortsSummaryFrom(nil)
+	}
+	return externalPortsSummaryFrom(lsblk())
+}
+
+func externalPortsSummaryFrom(allDevs []lsblkDev) []H {
+	if mock {
 		return []H{
 			{"id": "esata", "label": "eSATA (Trasero)", "connected": false, "status": "Libre"},
 			{"id": "usb2_front", "label": "USB 2.0 (Frontal)", "connected": false, "status": "Libre"},
@@ -574,7 +617,6 @@ func externalPortsSummary() []H {
 		dev  string
 		size int64
 	}
-	allDevs := lsblk()
 	usbDisks := map[string]usbStorageInfo{}
 	var esataDisks []H
 	sataCount := 0
@@ -856,6 +898,7 @@ func mountExistingVolumeInternal(vol *Volume, name string) (string, error) {
 }
 
 func postMount(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct{ Dev, Name string }
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
@@ -1093,6 +1136,7 @@ func ensureBtrfsMountsOnBoot() {
 }
 
 func postUmount(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct{ Mount string }
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
@@ -1220,6 +1264,7 @@ func createVolumeInternal(name, level string, devices []string) ([]string, error
 
 // postCreateVolume: mdadm (si >1 dispositivo) + mkfs.btrfs + fstab. Destructivo.
 func postCreateVolume(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		Name    string   `json:"name"`
 		Level   string   `json:"level"`
@@ -1244,6 +1289,7 @@ func postCreateVolume(r *http.Request) (any, error) {
 
 // postDeleteVolume: desmonta y borra un volumen Btrfs (incluidos JBOD y Single)
 func postDeleteVolume(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		UUID    string `json:"uuid"`
 		Label   string `json:"label"`
@@ -1301,6 +1347,7 @@ func postDeleteVolume(r *http.Request) (any, error) {
 
 // postDeleteArray: desmonta volumen asociado, para mdadm, limpia superbloques y fstab.
 func postDeleteArray(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		Name    string `json:"name"`
 		Confirm string `json:"confirm"`
@@ -1359,6 +1406,7 @@ func postDeleteArray(r *http.Request) (any, error) {
 
 // postArrayMember: fail / remove / add / check / repair en un array RAID
 func postArrayMember(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		Array  string `json:"array"`
 		Device string `json:"device"`
@@ -1398,6 +1446,7 @@ func postArrayMember(r *http.Request) (any, error) {
 
 // postDiskWipe: limpia firmas de sistema de archivos y superbloque RAID de un disco libre
 func postDiskWipe(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		Dev     string `json:"dev"`
 		Confirm string `json:"confirm"`

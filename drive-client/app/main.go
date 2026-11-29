@@ -200,7 +200,7 @@ func startLocalUI() {
 		if !checkCSRF(w, r) {
 			return
 		}
-		p := pickFolderNative("Selecciona la carpeta local para JecoBackUp Drive")
+		p := pickFolderNative("Selecciona la carpeta local para JecoNAS Sync")
 		writeJSON(w, 200, map[string]string{"path": p})
 	})
 	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, r *http.Request) {

@@ -95,7 +95,7 @@ type notifyIconDataW struct {
 var trayNID notifyIconDataW
 
 func ensureSingleInstance() bool {
-	name, _ := syscall.UTF16PtrFromString("Local\\JecoBackUpDriveSingleInstance")
+	name, _ := syscall.UTF16PtrFromString("Local\\JecoNASSyncSingleInstance")
 	h, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(name)))
 	if h == 0 {
 		return true
@@ -116,7 +116,7 @@ func driveAppProfileDir() string {
 	if base == "" {
 		base = os.TempDir()
 	}
-	dir := filepath.Join(base, "JecoBackUpDrive", "edge-app")
+	dir := filepath.Join(base, "JecoNASSync", "edge-app")
 	_ = os.MkdirAll(dir, 0o700)
 	return dir
 }
@@ -165,7 +165,7 @@ func showTrayMenu(hwnd syscall.Handle) {
 		p, _ := syscall.UTF16PtrFromString(text)
 		procAppendMenuW.Call(menu, mfString, id, uintptr(unsafe.Pointer(p)))
 	}
-	addItem(menuOpenUI, "Abrir JecoBackUp Drive")
+	addItem(menuOpenUI, "Abrir JecoNAS Sync")
 	addItem(menuSyncNow, "Sincronizar ahora")
 	if isPaused() {
 		addItem(menuTogglePause, "Reanudar sincronizacion")
@@ -216,7 +216,7 @@ func trayWndProc(hwnd syscall.Handle, umsg uint32, wParam, lParam uintptr) uintp
 
 func runTrayLoop() {
 	hInst, _, _ := procGetModuleHandleW.Call(0)
-	clsName, _ := syscall.UTF16PtrFromString("JecoBackUpDriveTrayClass")
+	clsName, _ := syscall.UTF16PtrFromString("JecoNASSyncTrayClass")
 	icon, _, _ := procLoadIconW.Call(hInst, 1)
 	if icon == 0 {
 		icon, _, _ = procLoadIconW.Call(0, idiApplication)
@@ -231,7 +231,7 @@ func runTrayLoop() {
 		CbSize: uint32(unsafe.Sizeof(notifyIconDataW{})), Hwnd: syscall.Handle(hwnd),
 		UID: 1, UFlags: nifMessage | nifIcon | nifTip, UCallbackMessage: wmTrayCallback, HIcon: syscall.Handle(icon),
 	}
-	tip, _ := syscall.UTF16FromString("JecoBackUp Drive - Sincronizacion JecoNAS")
+	tip, _ := syscall.UTF16FromString("JecoNAS Sync - Sincronizacion JecoNAS")
 	copy(trayNID.SzTip[:], tip)
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&trayNID)))
 	var m msg

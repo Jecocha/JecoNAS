@@ -1,0 +1,278 @@
+#!/bin/bash
+# JecoNAS OS — Auditoría automatizada en 4 bloques previa a compilación/release.
+set -euo pipefail
+
+TOP="$(cd "$(dirname "$0")/.." && pwd)"
+. "$TOP/config.env"
+
+FAILS=0
+WARNS=0
+
+pass() { echo "  [PASS] $*"; }
+warn() { echo "  [WARN] $*"; WARNS=$((WARNS + 1)); }
+fail() { echo "  [FAIL] $*"; FAILS=$((FAILS + 1)); }
+
+echo "================================================================="
+echo " JecoNAS OS Release Audit (v${JN_VERSION}) — $TOP"
+echo "================================================================="
+
+echo ""
+echo "=== [Bloque 1/4] Código Go, Tests (-race), Seguridad y Frontend ==="
+
+for mod in "$TOP/panel" "$TOP/drive-client/app" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder"; do
+  rel="${mod#$TOP/}"
+  if (cd "$mod" && go vet ./...); then
+    pass "go vet ($rel)"
+  else
+    fail "go vet ($rel)"
+  fi
+done
+
+for mod in "$TOP/drive-client/app" "$TOP/drive-client/installer" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder"; do
+  rel="${mod#$TOP/}"
+  if (cd "$mod" && GOOS=windows GOARCH=amd64 go vet ./...); then
+    pass "GOOS=windows GOARCH=amd64 go vet ($rel)"
+  else
+    fail "GOOS=windows GOARCH=amd64 go vet ($rel)"
+  fi
+done
+
+for mod in "$TOP/panel" "$TOP/drive-client/app" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder"; do
+  rel="${mod#$TOP/}"
+  if (cd "$mod" && go test -count=1 -race ./... >/tmp/jn_test.log 2>&1); then
+    pass "go test -count=1 -race ($rel)"
+  else
+    fail "go test -count=1 -race ($rel)"
+    tail -n 20 /tmp/jn_test.log || true
+  fi
+done
+
+if command -v node >/dev/null 2>&1; then
+  if node --check "$TOP/panel/web/app.js" 2>/tmp/jn_js.log; then
+    pass "node --check panel/web/app.js"
+  else
+    fail "node --check panel/web/app.js"
+    cat /tmp/jn_js.log || true
+  fi
+else
+  warn "node no instalado; omitiendo sintaxis JS"
+fi
+
+if python3 - "$TOP" <<'PY'
+import re, sys
+from pathlib import Path
+from html.parser import HTMLParser
+
+top = Path(sys.argv[1])
+html_text = (top / "panel/web/index.html").read_text(encoding="utf-8")
+js_text = (top / "panel/web/app.js").read_text(encoding="utf-8")
+
+# Recoger todos los IDs estáticos en index.html y dinámicos creados en app.js
+html_ids = set(re.findall(r'\bid=["\']([A-Za-z0-9_-]+)["\']', html_text))
+dyn_ids = set(re.findall(r'\bid=["\']([A-Za-z0-9_-]+)["\']', js_text))
+dyn_ids.update(re.findall(r'\bid=([A-Za-z0-9_-]+)', js_text))
+dyn_ids.update(re.findall(r'\.id\s*=\s*["\']([A-Za-z0-9_-]+)["\']', js_text))
+all_ids = html_ids | dyn_ids
+
+# Buscar document.getElementById('...') literales sin interpolación usados sin ? ni guarda
+missing = []
+for m in re.finditer(r"document\.getElementById\(\s*(['\"])([A-Za-z0-9_-]+)\1\s*\)", js_text):
+    ident = m.group(2)
+    if ident not in all_ids:
+        after = js_text[m.end():m.end()+4]
+        before = js_text[max(0, m.start()-40):m.start()]
+        # Permitir comprobaciones opcionales (const el = getElementById(...); if (el) ...)
+        if re.search(r'(?:const|let|var)\s+\w+\s*=\s*$', before) or after.startswith("?."):
+            continue
+        line = js_text.count("\n", 0, m.start()) + 1
+        missing.append(f"L{line}: #{ident}")
+
+if missing:
+    print("IDs huérfanos en app.js:", ", ".join(missing))
+    sys.exit(1)
+
+class SanityParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.void = {"meta","link","input","br","hr","img","source","area","base","col","embed","param","track","wbr"}
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.void:
+            self.stack.append(tag)
+    def handle_endtag(self, tag):
+        if tag in self.void:
+            return
+        if tag in self.stack:
+            while self.stack:
+                t = self.stack.pop()
+                if t == tag:
+                    break
+
+p = SanityParser()
+p.feed(html_text)
+if p.stack:
+    print("Etiquetas HTML sin cerrar:", p.stack)
+    sys.exit(1)
+PY
+then
+  pass "Integridad DOM getElementById + balance HTML (panel/web/)"
+else
+  fail "Integridad DOM / HTML en panel/web/"
+fi
+
+# Privacidad: cero rastros personales en archivos trackeados
+if git -C "$TOP" grep -nI -E 'COSAS_JESUS|PELICULAS_Y_SERIES|NAS_18TB|Movil-Phenom|jeronas|192\.168\.2\.' -- . ':!build' ':!build-amd64' ':!*.exe' ':!*.ico' ':!*.syso' ':!scripts/audit-release.sh' >/tmp/jn_priv.log 2>/dev/null; then
+  fail "Se encontraron posibles datos personales en archivos trackeados:"
+  cat /tmp/jn_priv.log
+else
+  pass "Escaneo de privacidad limpio (0 referencias personales)"
+fi
+
+# SAST rápido en Go
+if grep -rnE 'exec\.Command\(\s*"sh"\s*,\s*"-c"' "$TOP/panel" "$TOP/drive-client" "$TOP/tools" 2>/dev/null | grep -v '_test\.go:' | grep -v 'updater_other' >/tmp/jn_sast.log; then
+  warn "Revisar llamadas sh -c en Go:"
+  cat /tmp/jn_sast.log
+else
+  pass "SAST Go: sin exec.Command(\"sh\", \"-c\") en handlers"
+fi
+
+if grep -qE 'HttpOnly:\s*true' "$TOP/panel/util.go" && grep -qE 'SameSite:\s*http\.SameSite(Strict|Lax)Mode' "$TOP/panel/util.go"; then
+  pass "Cookies de sesión con HttpOnly y SameSite Strict/Lax"
+else
+  fail "Faltan flags HttpOnly/SameSite en panel/util.go"
+fi
+
+echo ""
+echo "=== [Bloque 2/4] Scripts, Python e Initrd BusyBox ==="
+
+sh_fail=0
+for f in "$TOP/build.sh" "$TOP/build-amd64.sh" "$TOP"/scripts/*.sh; do
+  [ -f "$f" ] || continue
+  if grep -q $'\r' "$f"; then
+    fail "CRLF detectado en ${f#$TOP/}"
+    sh_fail=1
+  fi
+  if ! bash -n "$f"; then
+    fail "Error de sintaxis bash -n en ${f#$TOP/}"
+    sh_fail=1
+  fi
+done
+[ "$sh_fail" -eq 0 ] && pass "bash -n y finales LF correctos en todos los scripts"
+
+if python3 -m py_compile "$TOP"/scripts/*.py; then
+  rm -rf "$TOP/scripts/__pycache__"
+  pass "py_compile en scripts/*.py"
+else
+  rm -rf "$TOP/scripts/__pycache__"
+  fail "py_compile en scripts/*.py"
+fi
+
+if [ -f "$TOP/build/initrd/init" ]; then
+  if command -v busybox >/dev/null 2>&1; then
+    if busybox ash -n "$TOP/build/initrd/init"; then
+      pass "busybox ash -n build/initrd/init"
+    else
+      fail "busybox ash -n build/initrd/init"
+    fi
+  else
+    warn "busybox no disponible para ash -n"
+  fi
+else
+  warn "build/initrd/init aún no generado (se omite ash -n)"
+fi
+
+echo ""
+echo "=== [Bloque 3/4] RootFS ensamblado y Binarios ==="
+
+if [ -d "$ROOTFS" ] && [ -f "$ROOTFS/usr/local/bin/jeconas-panel" ]; then
+  ft=$(file -b "$ROOTFS/usr/local/bin/jeconas-panel" || true)
+  if echo "$ft" | grep -q "ELF 32-bit LSB executable, ARM"; then
+    pass "RootFS ARMv7 jeconas-panel ($ft)"
+  else
+    fail "RootFS jeconas-panel arquitectura inesperada: $ft"
+  fi
+  if [ -f "$ROOTFS/usr/share/jeconas/JecoNAS-Sync-Setup.exe" ] && [ -f "$ROOTFS/usr/share/jeconas/JecoNAS-RustDesk-Setup.exe" ]; then
+    pass "Instaladores Windows embebidos en RootFS ARM (/usr/share/jeconas/)"
+  else
+    fail "Faltan instaladores Windows en $ROOTFS/usr/share/jeconas/"
+  fi
+else
+  warn "RootFS no ensamblado todavía (ejecutar scripts/03-rootfs-assemble.sh)"
+fi
+
+echo ""
+echo "=== [Bloque 4/4] Límites NAND RN104 y Checksums de Release ==="
+
+if [ -d "$PAYLOAD" ]; then
+  check_limit() {
+    local path="$1" max="$2" label="$3"
+    if [ -f "$path" ]; then
+      local sz
+      sz=$(stat -c%s "$path")
+      if [ "$sz" -le "$max" ]; then
+        pass "$label: $((sz / 1024)) KiB <= $((max / 1024)) KiB"
+      else
+        fail "$label EXCEDE límite NAND: $sz > $max bytes"
+      fi
+    fi
+  }
+  check_limit "$PAYLOAD/uImage" "$KERNEL_MAX" "uImage"
+  check_limit "$PAYLOAD/initrd.gz" "$INITRD_MAX" "initrd.gz"
+  check_limit "$PAYLOAD/root.tlz" "$ROOTTLZ_MAX" "root.tlz"
+else
+  warn "build/payload aún no generado"
+fi
+
+FW_DIR="/mnt/j/Google Antigravity/JecoNAS OS/firmware"
+APP_WIN_DIR="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows"
+if [ -f "$FW_DIR/SHA256SUMS.txt" ]; then
+  if python3 - "$FW_DIR" "$APP_WIN_DIR" <<'PY' >/tmp/jn_sha.log 2>&1
+import hashlib, sys
+from pathlib import Path
+
+fw_dir = Path(sys.argv[1])
+app_dir = Path(sys.argv[2])
+bad = False
+for raw in (fw_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line:
+        continue
+    parts = line.split(None, 1)
+    if len(parts) != 2:
+        continue
+    expected, fname = parts[0].lower(), parts[1].strip().lstrip("*")
+    cand = fw_dir / fname
+    if not cand.is_file() and (app_dir / fname).is_file():
+        cand = app_dir / fname
+    if not cand.is_file():
+        print(f"{fname}: MISSING")
+        bad = True
+        continue
+    h = hashlib.sha256()
+    with cand.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    got = h.hexdigest().lower()
+    if got != expected:
+        print(f"{fname}: MISMATCH (got {got}, expected {expected})")
+        bad = True
+    else:
+        print(f"{fname}: OK")
+sys.exit(1 if bad else 0)
+PY
+  then
+    pass "SHA256SUMS.txt verificado al 100%"
+  else
+    fail "Fallo verificando SHA256SUMS.txt:"
+    cat /tmp/jn_sha.log || true
+  fi
+else
+  warn "No existe $FW_DIR/SHA256SUMS.txt"
+fi
+
+echo ""
+echo "================================================================="
+echo " RESULTADO AUDITORÍA: $FAILS fallo(s), $WARNS aviso(s)"
+echo "================================================================="
+rm -f /tmp/jn_test.log /tmp/jn_js.log /tmp/jn_priv.log /tmp/jn_sast.log /tmp/jn_sha.log
+[ "$FAILS" -eq 0 ]

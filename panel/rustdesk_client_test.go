@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRustDeskClientConfigAndWinSetupDownload(t *testing.T) {
@@ -94,5 +95,51 @@ func TestRustDeskClientConfigAndWinSetupDownload(t *testing.T) {
 	}
 	if parsed.Host != "192.168.1.50" || parsed.Key != pubVal || parsed.ConfigString == "" {
 		t.Fatalf("unexpected trailer JSON: %#v", parsed)
+	}
+}
+
+func TestRustDeskPrivateIPCheckAndExternalCheck(t *testing.T) {
+	if !isPrivateIPv4OrLAN("192.168.1.50") || !isPrivateIPv4OrLAN("10.0.0.5") || !isPrivateIPv4OrLAN("100.64.5.1") || !isPrivateIPv4OrLAN("jeconas.local") {
+		t.Fatalf("debería detectar IPs privadas / CGNAT / .local")
+	}
+	if isPrivateIPv4OrLAN("203.0.113.42") || isPrivateIPv4OrLAN("mi-nas.duckdns.org") {
+		t.Fatalf("no debería marcar IP pública ni dominio DDNS como IP privada")
+	}
+
+	prevDial := rdTCPDialFn
+	prevData, prevMock, prevRoot := dataDir, mock, fsRoot
+	defer func() {
+		rdTCPDialFn = prevDial
+		dataDir, mock, fsRoot = prevData, prevMock, prevRoot
+	}()
+	tmp := t.TempDir()
+	dataDir = tmp
+	mock = true
+	fsRoot = tmp
+	mockInit()
+	_ = saveJSON("rustdesk.json", RustDeskConfig{
+		Enabled:   true,
+		DataDir:   "/data/rustdesk",
+		RelayHost: "mi-nas.duckdns.org",
+		IDPort:    21116,
+		RelayPort: 21117,
+	})
+
+	rdTCPDialFn = func(addr string, _ time.Duration) bool {
+		return strings.HasPrefix(addr, "mi-nas.duckdns.org:")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/apps/rustdesk/check", strings.NewReader(`{"host":"mi-nas.duckdns.org","mode":"internet"}`))
+	out, err := postRustDeskCheck(req)
+	if err != nil {
+		t.Fatalf("postRustDeskCheck falló: %v", err)
+	}
+	m := out.(H)
+	if m["relayHostSynced"] != true || m["isPrivateHost"] != false {
+		t.Fatalf("diagnóstico inesperado: %#v", m)
+	}
+	ext := m["externalTCP"].(H)
+	if ext["id"] != true || ext["relay"] != true {
+		t.Fatalf("esperaba TCP externo OK en stub: %#v", ext)
 	}
 }

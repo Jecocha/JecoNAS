@@ -160,6 +160,7 @@ func cleanupPPPoEVlanFiles() {
 }
 
 func postPPPoE(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	pppoeMu.Lock()
 	defer pppoeMu.Unlock()
 
@@ -847,6 +848,7 @@ func applyAirDCPP(req AirDCPPConfig, rawPass string, passChanged bool) error {
 }
 
 func postAirDCPP(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	airMu.Lock()
 	defer airMu.Unlock()
 
@@ -910,6 +912,7 @@ func postAirDCPP(r *http.Request) (any, error) {
 }
 
 func postAirDCPPAction(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	airMu.Lock()
 	defer airMu.Unlock()
 

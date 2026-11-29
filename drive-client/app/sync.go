@@ -84,13 +84,42 @@ var (
 	lastPeerFP    string
 )
 
+func migrateLegacyConfigDir(base, newDir string) {
+	if base == "" || newDir == "" {
+		return
+	}
+	newCfg := filepath.Join(newDir, "config.json")
+	if _, err := os.Stat(newCfg); err == nil {
+		return
+	}
+	legacyDirs := []string{filepath.Join(base, "JecoBackUpDrive")}
+	if appData := os.Getenv("APPDATA"); appData != "" && appData != base {
+		legacyDirs = append(legacyDirs, filepath.Join(appData, "JecoBackUpDrive"))
+	}
+	for _, oldDir := range legacyDirs {
+		oldCfg := filepath.Join(oldDir, "config.json")
+		data, err := os.ReadFile(oldCfg)
+		if err != nil {
+			continue
+		}
+		_ = os.MkdirAll(newDir, 0o700)
+		if err := os.WriteFile(newCfg, data, 0o600); err == nil {
+			if stData, err2 := os.ReadFile(filepath.Join(oldDir, "state.json")); err2 == nil {
+				_ = os.WriteFile(filepath.Join(newDir, "state.json"), stData, 0o600)
+			}
+		}
+		break
+	}
+}
+
 func appDataDir() string {
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		base, _ = os.UserConfigDir()
 	}
-	dir := filepath.Join(base, "JecoBackUpDrive")
+	dir := filepath.Join(base, "JecoNASSync")
 	_ = os.MkdirAll(dir, 0o700)
+	migrateLegacyConfigDir(base, dir)
 	return dir
 }
 

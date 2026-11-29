@@ -20,6 +20,7 @@ var (
 const (
 	mbOK              = 0x00000000
 	mbIconError       = 0x00000010
+	mbIconWarning     = 0x00000030
 	mbIconInformation = 0x00000040
 	mbTopMost         = 0x00040000
 	createNoWindow    = 0x08000000
@@ -76,4 +77,11 @@ func runElevatedInstaller(exePath, params string) error {
 		time.Sleep(1 * time.Second)
 	}
 	return nil
+}
+
+func showWarningBox(title, text string) {
+	tPtr, _ := syscall.UTF16PtrFromString(title)
+	mPtr, _ := syscall.UTF16PtrFromString(text)
+	flags := uintptr(mbOK | mbTopMost | mbIconWarning)
+	_, _, _ = procMsgBoxW.Call(0, uintptr(unsafe.Pointer(mPtr)), uintptr(unsafe.Pointer(tPtr)), flags)
 }

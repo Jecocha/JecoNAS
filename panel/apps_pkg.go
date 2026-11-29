@@ -959,6 +959,7 @@ func getPackages(r *http.Request) (any, error) {
 }
 
 func postPackageInstall(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		ID     string `json:"id"`
 		Volume string `json:"volume"`
@@ -1194,6 +1195,7 @@ func handlePackageUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func postPackageUninstall(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		ID        string `json:"id"`
 		PurgeData bool   `json:"purgeData"`

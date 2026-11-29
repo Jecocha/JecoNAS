@@ -87,6 +87,7 @@ func getServices(r *http.Request) (any, error) {
 }
 
 func postService(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req struct {
 		Name   string `json:"name"`
 		Action string `json:"action"` // start, stop, restart, enable, disable
@@ -420,7 +421,7 @@ func verifyPCUpdateArchive(tgzPath, extractDir string) (*pcUpdateManifest, []str
 				return nil, nil, bad("manifest.json inválido: %v", err)
 			}
 			man = &m
-		case "jeconas-panel", "JecoBackUpDrive-Setup.exe", "JecoNAS-RustDesk-Setup.exe":
+		case "jeconas-panel", "JecoNAS-Sync-Setup.exe", "JecoBackUpDrive-Setup.exe", "JecoNAS-RustDesk-Setup.exe":
 			h := sha256.New()
 			var dst *os.File
 			if extractDir != "" {
@@ -472,7 +473,7 @@ func verifyPCUpdateArchive(tgzPath, extractDir string) (*pcUpdateManifest, []str
 				hasPanel = true
 				panelHead = head[:hn]
 				panelSha = sum
-			case "JecoBackUpDrive-Setup.exe":
+			case "JecoNAS-Sync-Setup.exe", "JecoBackUpDrive-Setup.exe":
 				exeSha = sum
 			case "JecoNAS-RustDesk-Setup.exe":
 				rdExeSha = sum
@@ -509,7 +510,7 @@ func verifyPCUpdateArchive(tgzPath, extractDir string) (*pcUpdateManifest, []str
 		return nil, nil, bad("SHA-256 de jeconas-panel inválido: esperado=%s, calculado=%s", man.PanelSha256, panelSha)
 	}
 	if man.WinDriveSha256 != "" && exeSha != "" && !strings.EqualFold(exeSha, man.WinDriveSha256) {
-		return nil, nil, bad("SHA-256 de JecoBackUpDrive-Setup.exe inválido")
+		return nil, nil, bad("SHA-256 de JecoNAS-Sync-Setup.exe inválido")
 	}
 	if man.WinRustDeskSha256 != "" && rdExeSha != "" && !strings.EqualFold(rdExeSha, man.WinRustDeskSha256) {
 		return nil, nil, bad("SHA-256 de JecoNAS-RustDesk-Setup.exe inválido")
@@ -999,11 +1000,15 @@ func postFWApply(r *http.Request) (any, error) {
 		if err := atomicInstallFile(filepath.Join(exDir, "jeconas-panel"), "/usr/local/bin/jeconas-panel", 0o755); err != nil {
 			return nil, fmt.Errorf("error instalando jeconas-panel: %w", err)
 		}
-		exeSrc := filepath.Join(exDir, "JecoBackUpDrive-Setup.exe")
-		if _, err := os.Stat(exeSrc); err == nil {
-			_ = os.MkdirAll("/usr/share/jeconas", 0o755)
-			if err := atomicInstallFile(exeSrc, "/usr/share/jeconas/JecoBackUpDrive-Setup.exe", 0o644); err != nil {
-				return nil, fmt.Errorf("error actualizando JecoBackUpDrive-Setup.exe: %w", err)
+		for _, candidate := range []string{"JecoNAS-Sync-Setup.exe", "JecoBackUpDrive-Setup.exe"} {
+			exeSrc := filepath.Join(exDir, candidate)
+			if _, err := os.Stat(exeSrc); err == nil {
+				_ = os.MkdirAll("/usr/share/jeconas", 0o755)
+				if err := atomicInstallFile(exeSrc, "/usr/share/jeconas/JecoNAS-Sync-Setup.exe", 0o644); err != nil {
+					return nil, fmt.Errorf("error actualizando JecoNAS-Sync-Setup.exe: %w", err)
+				}
+				_ = os.Remove("/usr/share/jeconas/JecoBackUpDrive-Setup.exe")
+				break
 			}
 		}
 		rdSrc := filepath.Join(exDir, "JecoNAS-RustDesk-Setup.exe")

@@ -654,6 +654,7 @@ func initRouterOnBoot() {
 }
 
 func postBridge(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req BridgeConf
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
@@ -779,6 +780,7 @@ func postBridge(r *http.Request) (any, error) {
 }
 
 func postRouter(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
 	var req RouterConf
 	if err := readJSON(r, &req); err != nil {
 		return nil, err

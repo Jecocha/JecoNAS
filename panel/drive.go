@@ -1,6 +1,6 @@
 package main
 
-// JecoBackUp Drive — servidor ligero de sincronización estilo Synology Drive / ShareSync
+// JecoNAS Sync — servidor ligero de sincronización estilo Synology Drive / ShareSync
 // Integrado en jeconas-panel (0 MB extra en NAND, ~3-5 MB RAM, HTTPS + Bearer token + SHA-256).
 
 import (
@@ -202,7 +202,7 @@ func postDriveToggle(r *http.Request) (any, error) {
 	if err := saveDriveConfigLocked(cfg); err != nil {
 		return nil, err
 	}
-	logCmd(fmt.Sprintf("JecoBackUp Drive %s", map[bool]string{true: "activado", false: "desactivado"}[req.Enabled]))
+	logCmd(fmt.Sprintf("JecoNAS Sync %s", map[bool]string{true: "activado", false: "desactivado"}[req.Enabled]))
 	return H{"ok": true, "enabled": cfg.Enabled}, nil
 }
 
@@ -324,7 +324,7 @@ func postDriveDeviceCreate(r *http.Request) (any, error) {
 	if err := saveDriveConfigLocked(cfg); err != nil {
 		return nil, err
 	}
-	logCmd("JecoBackUp Drive: nuevo dispositivo vinculado: " + req.Name)
+	logCmd("JecoNAS Sync: nuevo dispositivo vinculado: " + req.Name)
 	return H{
 		"ok":          true,
 		"id":          dev.ID,
@@ -418,7 +418,7 @@ func authenticateDriveClient(w http.ResponseWriter, r *http.Request) (*DriveDevi
 	cfg := loadDriveConfigLocked()
 	if !cfg.Enabled {
 		driveMu.Unlock()
-		writeJSON(w, 503, H{"error": "JecoBackUp Drive está desactivado en el NAS"})
+		writeJSON(w, 503, H{"error": "JecoNAS Sync está desactivado en el NAS"})
 		return nil, DriveConfig{}, false
 	}
 	var matched *DriveDevice
@@ -546,7 +546,7 @@ func handleDriveSyncInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, H{
 		"ok":       true,
-		"product":  "JecoBackUp Drive",
+		"product":  "JecoNAS Sync",
 		"version":  Version,
 		"hostname": getHostname(),
 		"device":   dev.Name,
@@ -982,37 +982,55 @@ func postDriveVersionDelete(r *http.Request) (any, error) {
 	return H{"ok": true}, nil
 }
 
-const driveWinClientPath = "/usr/share/jeconas/JecoBackUpDrive-Setup.exe"
+const (
+	driveWinClientPath       = "/usr/share/jeconas/JecoNAS-Sync-Setup.exe"
+	driveWinClientLegacyPath = "/usr/share/jeconas/JecoBackUpDrive-Setup.exe"
+)
 
 var (
 	driveWinOnce sync.Once
 	driveWinMeta H
 )
 
+func resolveDriveWinClientFile() string {
+	for _, p := range []string{driveWinClientPath, driveWinClientLegacyPath} {
+		info, err := os.Lstat(p)
+		if err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
 func driveWinClientInfo() H {
 	driveWinOnce.Do(func() {
 		if mock {
 			driveWinMeta = H{
 				"available": true,
-				"filename":  "JecoBackUpDrive-Setup.exe",
-				"size":      int64(8575488),
-				"sha256":    "553c63d3023aa610da4f5c037230226214ec8d6dca9e7516be583fe5a2f8d679",
+				"filename":  "JecoNAS-Sync-Setup.exe",
+				"size":      int64(8681472),
+				"sha256":    "mock-sha256",
 			}
 			return
 		}
-		info, err := os.Lstat(driveWinClientPath)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		p := resolveDriveWinClientFile()
+		if p == "" {
 			driveWinMeta = H{"available": false}
 			return
 		}
-		sum, err := fileSHA256(driveWinClientPath)
+		info, err := os.Lstat(p)
+		if err != nil {
+			driveWinMeta = H{"available": false}
+			return
+		}
+		sum, err := fileSHA256(p)
 		if err != nil {
 			driveWinMeta = H{"available": false}
 			return
 		}
 		driveWinMeta = H{
 			"available": true,
-			"filename":  "JecoBackUpDrive-Setup.exe",
+			"filename":  "JecoNAS-Sync-Setup.exe",
 			"size":      info.Size(),
 			"sha256":    sum,
 		}
@@ -1023,26 +1041,31 @@ func driveWinClientInfo() H {
 func handleDriveWinClientDownload(w http.ResponseWriter, r *http.Request) {
 	if mock {
 		w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
-		w.Header().Set("Content-Disposition", `attachment; filename="JecoBackUpDrive-Setup.exe"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="JecoNAS-Sync-Setup.exe"`)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte("MZ-mock-JecoBackUpDrive-Setup"))
+		_, _ = w.Write([]byte("MZ-mock-JecoNAS-Sync-Setup"))
 		return
 	}
-	info, err := os.Lstat(driveWinClientPath)
+	p := resolveDriveWinClientFile()
+	if p == "" {
+		writeJSON(w, 404, H{"error": "instalador Windows no disponible en el firmware"})
+		return
+	}
+	info, err := os.Lstat(p)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		writeJSON(w, 404, H{"error": "instalador Windows no disponible en el firmware"})
 		return
 	}
-	f, err := os.Open(driveWinClientPath)
+	f, err := os.Open(p)
 	if err != nil {
 		writeJSON(w, 404, H{"error": "no se pudo abrir instalador Windows"})
 		return
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
-	w.Header().Set("Content-Disposition", `attachment; filename="JecoBackUpDrive-Setup.exe"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="JecoNAS-Sync-Setup.exe"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, "JecoBackUpDrive-Setup.exe", info.ModTime(), f)
+	http.ServeContent(w, r, "JecoNAS-Sync-Setup.exe", info.ModTime(), f)
 }
