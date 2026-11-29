@@ -22,7 +22,7 @@ func TestRustDeskClientConfigAndWinSetupDownload(t *testing.T) {
 	mockInit()
 	t.Cleanup(func() { dataDir = prevData; mock = prevMock; fsRoot = prevRoot })
 
-	pubVal := "32TZPlfbpO5oZPWMuF6YQgsUlNkHCBQvtKYA8xDimRc="
+	pubVal := "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/ABCD="
 	if err := os.WriteFile(filepath.Join(fsRoot, "data", "rustdesk", "id_ed25519.pub"), []byte(pubVal+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

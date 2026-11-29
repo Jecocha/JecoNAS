@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../config.env"
 
-STOCK_P="/home/phenom/rn104-fw/payload"
+STOCK_P="${STOCK_P:-$(dirname "$TOP")/rn104-fw/payload}"
 mkdir -p "$PAYLOAD" "$INITRD_DIR"
 
 echo "=== [1/5] Verificando SHA256 de binarios stock Netgear y preparando payload ==="
@@ -312,7 +312,7 @@ if grep -Eq '(^|[[:space:]])(reason=)?factory([[:space:]]|$)' /proc/cmdline 2>/d
 fi
 
 if [ "$FACTORY_DONE" -eq 0 ]; then
-# Fase 2: Busqueda y agrupacion por Array UUID de particiones sistema /dev/md0 (sd*1); NUNCA tocar NAS_18TB (sd*3)
+# Fase 2: Busqueda y agrupacion por Array UUID de particiones sistema /dev/md0 (sd*1); NUNCA tocar particiones de datos (sd*3)
 lcd_msg "Buscando discos" "Escaneando SATA"
 rm -f /tmp/md0_parts.tsv
 wait_for_sata_disks

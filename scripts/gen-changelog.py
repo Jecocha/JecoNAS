@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-SRC = Path("/home/phenom/jeconas-1.0.0/panel/web/changelog.json")
+SRC = Path(__file__).resolve().parents[1] / "panel/web/changelog.json"
 DST = Path("/mnt/j/Google Antigravity/JecoNAS OS/CHANGELOG.md")
 
 TYPE_LABELS = {

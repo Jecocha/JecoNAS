@@ -78,19 +78,19 @@ func TestDriveExcludesAndVersioning(t *testing.T) {
 
 func TestShareSyncSSRFAndHTTPS(t *testing.T) {
 	badURLs := []string{
-		"http://192.168.2.231",
+		"http://192.168.1.51",
 		"https://127.0.0.1",
 		"https://localhost:443",
 		"https://169.254.169.254",
 		"https://[::1]:443",
-		"ftp://192.168.2.231",
+		"ftp://192.168.1.51",
 	}
 	for _, u := range badURLs {
 		if _, err := validPeerURL(u); err == nil {
 			t.Fatalf("validPeerURL should reject %q", u)
 		}
 	}
-	if _, err := validPeerURL("https://192.168.2.231"); err != nil {
+	if _, err := validPeerURL("https://192.168.1.51"); err != nil {
 		t.Fatalf("validPeerURL should accept LAN HTTPS: %v", err)
 	}
 	for _, ipStr := range []string{"127.0.0.1", "169.254.22.1", "::1", "0.0.0.0"} {
@@ -98,8 +98,8 @@ func TestShareSyncSSRFAndHTTPS(t *testing.T) {
 			t.Fatalf("expected IP %s to be blocked", ipStr)
 		}
 	}
-	if isDisallowedPeerIP(net.ParseIP("192.168.2.231")) {
-		t.Fatalf("LAN IP 192.168.2.231 should be allowed")
+	if isDisallowedPeerIP(net.ParseIP("192.168.1.51")) {
+		t.Fatalf("LAN IP 192.168.1.51 should be allowed")
 	}
 }
 
@@ -124,7 +124,7 @@ func TestDriveSyncHTTPAuthAndExcludes(t *testing.T) {
 
 	// 1. Missing token -> 401
 	req := httptest.NewRequest("GET", "/api/drive/sync/info", nil)
-	req.RemoteAddr = "192.168.2.50:12345"
+	req.RemoteAddr = "192.168.1.60:12345"
 	w := httptest.NewRecorder()
 	handleDriveSyncInfo(w, req)
 	if w.Code != 401 {
@@ -133,7 +133,7 @@ func TestDriveSyncHTTPAuthAndExcludes(t *testing.T) {
 
 	// 2. Excluded file GET -> 403
 	req2 := httptest.NewRequest("GET", "/api/drive/sync/file?folder=f1&rel=secret.tmp", nil)
-	req2.RemoteAddr = "192.168.2.51:12345"
+	req2.RemoteAddr = "192.168.1.61:12345"
 	req2.Header.Set("Authorization", "Bearer "+tok)
 	w2 := httptest.NewRecorder()
 	handleDriveSyncFileGet(w2, req2)
@@ -143,7 +143,7 @@ func TestDriveSyncHTTPAuthAndExcludes(t *testing.T) {
 
 	// 3. Valid file PUT -> 200
 	req3 := httptest.NewRequest("PUT", "/api/drive/sync/file?folder=f1&rel=new.txt", bytes.NewBufferString("content"))
-	req3.RemoteAddr = "192.168.2.51:12345"
+	req3.RemoteAddr = "192.168.1.61:12345"
 	req3.Header.Set("Authorization", "Bearer "+tok)
 	w3 := httptest.NewRecorder()
 	handleDriveSyncFilePut(w3, req3)
@@ -153,7 +153,7 @@ func TestDriveSyncHTTPAuthAndExcludes(t *testing.T) {
 
 	// 4. Excluded file DELETE -> 403
 	req4 := httptest.NewRequest("DELETE", "/api/drive/sync/file?folder=f1&rel=secret.tmp", nil)
-	req4.RemoteAddr = "192.168.2.51:12345"
+	req4.RemoteAddr = "192.168.1.61:12345"
 	req4.Header.Set("Authorization", "Bearer "+tok)
 	w4 := httptest.NewRecorder()
 	handleDriveSyncFileDelete(w4, req4)
@@ -164,7 +164,7 @@ func TestDriveSyncHTTPAuthAndExcludes(t *testing.T) {
 	// 5. Brute-force rate limit -> 429 on 16th attempt
 	for i := 0; i < 16; i++ {
 		rb := httptest.NewRequest("GET", "/api/drive/sync/info", nil)
-		rb.RemoteAddr = "192.168.2.99:55555"
+		rb.RemoteAddr = "192.168.1.99:55555"
 		rb.Header.Set("Authorization", "Bearer jb_wrongtoken0000000000000000")
 		wb := httptest.NewRecorder()
 		handleDriveSyncInfo(wb, rb)
@@ -665,7 +665,7 @@ func TestAdminRedirectAndNetwork709Defaults(t *testing.T) {
 	}
 
 	// 3. postIface con ipv6=false escribe DHCP=ipv4 / LinkLocalAddressing=no; con ipv6=true escribe DHCP=yes / LinkLocalAddressing=ipv6
-	reqOff := httptest.NewRequest("POST", "/api/network/iface", bytes.NewBufferString(`{"iface":"eth0","mode":"static","address":"192.168.2.230","netmask":"255.255.255.0","gateway":"192.168.2.1","ipv6":false}`))
+	reqOff := httptest.NewRequest("POST", "/api/network/iface", bytes.NewBufferString(`{"iface":"eth0","mode":"static","address":"192.168.1.50","netmask":"255.255.255.0","gateway":"192.168.1.1","ipv6":false}`))
 	if _, err := postIface(reqOff); err != nil {
 		t.Fatalf("postIface static ipv6=false failed: %v", err)
 	}
@@ -678,7 +678,7 @@ func TestAdminRedirectAndNetwork709Defaults(t *testing.T) {
 	if _, err := postBond(reqBondOff); err != nil {
 		t.Fatalf("postBond disable failed: %v", err)
 	}
-	if txt := readSys(networkFile("eth0")); !strings.Contains(txt, "Address=192.168.2.230/24") {
+	if txt := readSys(networkFile("eth0")); !strings.Contains(txt, "Address=192.168.1.50/24") {
 		t.Fatalf("postBond disable overwrote static eth0 config:\n%s", txt)
 	}
 
@@ -711,7 +711,7 @@ func TestAdminRedirectAndNetwork709Defaults(t *testing.T) {
 	procSample := strings.Join([]string{
 		"/dev/md0 / btrfs rw,relatime 0 0",
 		"proc /proc proc rw 0 0",
-		"/dev/md127 /NAS_18TB btrfs rw,relatime 0 0",
+		"/dev/md127 /datos btrfs rw,relatime 0 0",
 		`/dev/sdb1 /mnt/Mi\040Disco ext4 rw 0 0`,
 		"/dev/sdc1 /mnt/usb-backup ext4 rw 0 0",
 		"/dev/sdd1 /etc/secret ext4 rw 0 0",
@@ -719,18 +719,18 @@ func TestAdminRedirectAndNetwork709Defaults(t *testing.T) {
 		"/dev/mmcblk0p1 /boot vfat rw 0 0",
 	}, "\n")
 	mounts := parseDataMountsFromProc(procSample)
-	if len(mounts) != 2 || mounts[0] != "/NAS_18TB" || mounts[1] != "/mnt/Mi Disco" {
+	if len(mounts) != 2 || mounts[0] != "/datos" || mounts[1] != "/mnt/Mi Disco" {
 		t.Fatalf("unexpected parseDataMountsFromProc result: %#v", mounts)
 	}
 	// postBond preserve saved static settings when disabled
-	reqBoStatic := httptest.NewRequest("POST", "/api/network/bond", bytes.NewBufferString(`{"enabled":true,"mode":"active-backup","dhcp":false,"address":"192.168.2.230","netmask":"255.255.255.0","gateway":"192.168.2.1","ipv6":false}`))
+	reqBoStatic := httptest.NewRequest("POST", "/api/network/bond", bytes.NewBufferString(`{"enabled":true,"mode":"active-backup","dhcp":false,"address":"192.168.1.50","netmask":"255.255.255.0","gateway":"192.168.1.1","ipv6":false}`))
 	if _, err := postBond(reqBoStatic); err != nil {
 		t.Fatalf("postBond static failed: %v", err)
 	}
 	if _, err := postBond(httptest.NewRequest("POST", "/api/network/bond", bytes.NewBufferString(`{"enabled":false}`))); err != nil {
 		t.Fatalf("postBond disable failed: %v", err)
 	}
-	if bc := loadBondConf(); bc.Enabled || bc.Address != "192.168.2.230" || bc.Mode != "active-backup" {
+	if bc := loadBondConf(); bc.Enabled || bc.Address != "192.168.1.50" || bc.Mode != "active-backup" {
 		t.Fatalf("postBond disable wiped saved bond settings: %+v", bc)
 	}
 
@@ -832,19 +832,19 @@ func TestFstabAddUpdatesStaleEntry(t *testing.T) {
 	defer func() { dataDir, fsRoot, mock = origData, origRoot, origMock }()
 
 	_ = os.MkdirAll(fsRoot+"/etc", 0o755)
-	_ = writeSys("/etc/fstab", "# comment UUID=old-u /NAS_18TB btrfs\nUUID=old-u /NAS_18TB btrfs defaults 0 0\n", 0o644)
+	_ = writeSys("/etc/fstab", "# comment UUID=old-u /datos btrfs\nUUID=old-u /datos btrfs defaults 0 0\n", 0o644)
 
-	if err := fstabAdd("new-uuid-123", "/NAS_18TB"); err != nil {
+	if err := fstabAdd("new-uuid-123", "/datos"); err != nil {
 		t.Fatalf("fstabAdd failed: %v", err)
 	}
 	got := readSys("/etc/fstab")
-	if strings.Contains(got, "UUID=old-u /NAS_18TB btrfs defaults 0 0") {
+	if strings.Contains(got, "UUID=old-u /datos btrfs defaults 0 0") {
 		t.Fatalf("stale fstab entry was not replaced: %s", got)
 	}
-	if !strings.Contains(got, "UUID=new-uuid-123 /NAS_18TB btrfs") || !strings.Contains(got, "x-systemd.device-timeout=60s") {
+	if !strings.Contains(got, "UUID=new-uuid-123 /datos btrfs") || !strings.Contains(got, "x-systemd.device-timeout=60s") {
 		t.Fatalf("expected updated UUID and 60s timeout in fstab: %s", got)
 	}
-	if saved := loadSavedMounts(); saved["new-uuid-123"] != "/NAS_18TB" {
+	if saved := loadSavedMounts(); saved["new-uuid-123"] != "/datos" {
 		t.Fatalf("expected mounts.json persistence, got %#v", saved)
 	}
 }
@@ -888,8 +888,8 @@ func TestAirDCPPBootXMLAndLanguageDir(t *testing.T) {
 	mock = true
 	defer func() { fsRoot, mock = origRoot, origMock }()
 
-	binDir := "/NAS_18TB/.jeconas-apps/airdcpp/bin"
-	cfgDir := "/NAS_18TB/airdcpp/config"
+	binDir := "/datos/.jeconas-apps/airdcpp/bin"
+	cfgDir := "/datos/airdcpp/config"
 	if err := os.MkdirAll(sysPath(binDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -903,9 +903,9 @@ func TestAirDCPPBootXMLAndLanguageDir(t *testing.T) {
 	txt := string(b)
 	for _, want := range []string{
 		"<LocalMode>0</LocalMode>",
-		"<ConfigPath>/NAS_18TB/airdcpp/config/</ConfigPath>",
-		"<ResourcePath>/NAS_18TB/airdcpp/config/</ResourcePath>",
-		"<TempPath>/NAS_18TB/airdcpp/config/tmp/</TempPath>",
+		"<ConfigPath>/datos/airdcpp/config/</ConfigPath>",
+		"<ResourcePath>/datos/airdcpp/config/</ResourcePath>",
+		"<TempPath>/datos/airdcpp/config/tmp/</TempPath>",
 	} {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("dcppboot.xml missing %q: %s", want, txt)

@@ -26,7 +26,7 @@ var reUsername = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 func listSmbUsers() map[string]bool {
 	m := map[string]bool{}
 	if mock {
-		m["phenom"] = true
+		m["usuario"] = true
 		m["media"] = true
 		return m
 	}
@@ -95,7 +95,7 @@ func getUsers(r *http.Request) (any, error) {
 
 func isUserInGroup(username, groupname string) bool {
 	if mock {
-		return username == "admin" || username == "phenom"
+		return username == "admin" || username == "usuario"
 	}
 	grpFile := sysPath("/etc/group")
 	f, err := os.Open(grpFile)

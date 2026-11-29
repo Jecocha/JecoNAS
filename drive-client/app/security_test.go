@@ -37,11 +37,11 @@ func TestSafeLocalSyncPathSecurity(t *testing.T) {
 }
 
 func TestNormalizeServerURLAndExcludes(t *testing.T) {
-	if _, err := normalizeServerURL("http://192.168.2.230"); err == nil {
+	if _, err := normalizeServerURL("http://192.168.1.50"); err == nil {
 		t.Fatalf("cleartext http:// must be rejected")
 	}
-	u, err := normalizeServerURL("https://192.168.2.230/")
-	if err != nil || u != "https://192.168.2.230" {
+	u, err := normalizeServerURL("https://192.168.1.50/")
+	if err != nil || u != "https://192.168.1.50" {
 		t.Fatalf("expected clean https URL, got %q err=%v", u, err)
 	}
 	if !matchesExclude("sub/video.MKV", []string{"*.mkv", ".tmp"}) {

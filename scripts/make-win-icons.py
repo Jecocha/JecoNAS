@@ -6,7 +6,7 @@ import struct
 import zlib
 from pathlib import Path
 
-ROOT = Path("/home/phenom/jeconas-1.0.0")
+ROOT = Path(__file__).resolve().parents[1]
 
 SIZES = [16, 32, 48, 64, 256]
 

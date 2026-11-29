@@ -6,7 +6,7 @@ import (
 )
 
 func TestFinderIPValidation(t *testing.T) {
-	for _, okIP := range []string{"192.168.2.231", "10.0.0.5", "172.16.1.9", "169.254.1.2"} {
+	for _, okIP := range []string{"192.168.1.51", "10.0.0.5", "172.16.1.9", "169.254.1.2"} {
 		if _, ok := isValidPrivateIPv4(okIP); !ok {
 			t.Fatalf("expected %s valid", okIP)
 		}
@@ -35,7 +35,7 @@ func TestParseMDNSJeconasResponse(t *testing.T) {
 		}
 		pkt = append(pkt, 0)
 	}
-	_ = net.IPv4(192, 168, 2, 10)
+	_ = net.IPv4(192, 168, 1, 10)
 	addName("_jeconas._tcp.local")
 	pkt = append(pkt, 0, 12, 0, 1, 0, 0, 0, 120)
 	inst := encodeDNSBytes("nas1._jeconas._tcp.local")
@@ -49,10 +49,10 @@ func TestParseMDNSJeconasResponse(t *testing.T) {
 	pkt = append(pkt, txt...)
 
 	addName("nas1.local")
-	pkt = append(pkt, 0, 1, 0x80, 1, 0, 0, 0, 120, 0, 4, 192, 168, 2, 231)
+	pkt = append(pkt, 0, 1, 0x80, 1, 0, 0, 0, 120, 0, 4, 192, 168, 1, 51)
 
-	d := parseMDNSResponse(pkt, "192.168.2.231")
-	if d == nil || d.Hostname != "nas1" || d.FullVersion != "1.9.0+armhf" || d.IP != "192.168.2.231" {
+	d := parseMDNSResponse(pkt, "192.168.1.51")
+	if d == nil || d.Hostname != "nas1" || d.FullVersion != "1.9.0+armhf" || d.IP != "192.168.1.51" {
 		t.Fatalf("unexpected parsed mDNS device: %+v", d)
 	}
 }
@@ -91,9 +91,9 @@ func TestPingLatencyRegex(t *testing.T) {
 		lt  bool
 		val string
 	}{
-		{"Respuesta desde 192.168.2.228: bytes=32 tiempo<1ms TTL=64", true, "1"},
-		{"Respuesta desde 192.168.2.228: bytes=32 tiempo=2ms TTL=64", false, "2"},
-		{"64 bytes from 192.168.2.228: icmp_seq=1 ttl=64 time=0.84 ms", false, "0.84"},
+		{"Respuesta desde 192.168.1.52: bytes=32 tiempo<1ms TTL=64", true, "1"},
+		{"Respuesta desde 192.168.1.52: bytes=32 tiempo=2ms TTL=64", false, "2"},
+		{"64 bytes from 192.168.1.52: icmp_seq=1 ttl=64 time=0.84 ms", false, "0.84"},
 	}
 	for _, tc := range cases {
 		m := rePingTime.FindStringSubmatch(tc.out)

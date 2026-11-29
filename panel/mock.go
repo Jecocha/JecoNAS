@@ -98,7 +98,7 @@ var mockLEDState = []LEDInfo{
 
 var mockUserList = []UserInfo{
 	{Username: "admin", UID: 0, GID: 0, Home: "/root", Shell: "/bin/bash", SmbUser: true, Admin: true},
-	{Username: "phenom", UID: 1000, GID: 1000, Home: "/home/phenom", Shell: "/bin/bash", SmbUser: true, Admin: true},
+	{Username: "usuario", UID: 1000, GID: 1000, Home: "/home/usuario", Shell: "/bin/bash", SmbUser: true, Admin: true},
 	{Username: "media", UID: 1001, GID: 1001, Home: "/home/media", Shell: "/bin/bash", SmbUser: true, Admin: false},
 	{Username: "backup", UID: 1002, GID: 1002, Home: "/home/backup", Shell: "/usr/sbin/nologin", SmbUser: false, Admin: false},
 }
@@ -589,8 +589,8 @@ func mockSetUserSmb(username string, enable bool) {
 }
 
 var mockGroupList = []GroupInfo{
-	{Name: "users", GID: 100, Members: []string{"admin", "phenom", "media"}, System: true},
-	{Name: "familia", GID: 1001, Members: []string{"phenom"}, System: false},
+	{Name: "users", GID: 100, Members: []string{"admin", "usuario", "media"}, System: true},
+	{Name: "familia", GID: 1001, Members: []string{"usuario"}, System: false},
 	{Name: "media", GID: 1002, Members: []string{"media"}, System: false},
 }
 

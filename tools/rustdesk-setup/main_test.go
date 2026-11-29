@@ -19,7 +19,7 @@ func TestTrailerParseRoundTrip(t *testing.T) {
 }
 
 func TestEncodeAndValidateConfig(t *testing.T) {
-	cfg := EmbeddedConfig{Host: "nas.midominio.com:21120", Key: "32TZPlfbpO5oZPWMuF6YQgsUlNkHCBQvtKYA8xDimRc="}
+	cfg := EmbeddedConfig{Host: "nas.midominio.com:21120", Key: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/ABCD="}
 	if err := validateConfig(&cfg); err != nil {
 		t.Fatalf("validateConfig valid failed: %v", err)
 	}

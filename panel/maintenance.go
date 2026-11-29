@@ -226,8 +226,8 @@ func getActiveSessions(r *http.Request) (any, error) {
 	var list []ActiveSession
 	if mock {
 		list = []ActiveSession{
-			{Proto: "SMB", User: "admin", Client: "192.168.2.100", Detail: "SMB3_11 (AES-128-GCM)", Since: "Activo"},
-			{Proto: "Drive", User: "PC-Sobremesa", Client: "192.168.2.100", Detail: "JecoBackUp Drive", Since: time.Now().Format("15:04:05")},
+			{Proto: "SMB", User: "admin", Client: "192.168.1.100", Detail: "SMB3_11 (AES-128-GCM)", Since: "Activo"},
+			{Proto: "Drive", User: "PC-Sobremesa", Client: "192.168.1.100", Detail: "JecoBackUp Drive", Since: time.Now().Format("15:04:05")},
 		}
 		return H{"sessions": list}, nil
 	}

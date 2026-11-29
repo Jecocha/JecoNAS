@@ -167,7 +167,7 @@ func certSHA256Colon(cert *x509.Certificate) string {
 func normalizeServerURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", errors.New("la URL del NAS debe usar https:// (ej: https://192.168.2.230)")
+		return "", errors.New("la URL del NAS debe usar https:// (ej: https://192.168.1.50)")
 	}
 	return strings.TrimRight(u.Scheme+"://"+u.Host, "/"), nil
 }

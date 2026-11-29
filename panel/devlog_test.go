@@ -72,7 +72,7 @@ func TestDevLogSanitizeAndCmd(t *testing.T) {
 	if got := sanitizeCmdForDevLog("/usr/sbin/chpasswd", []string{"-c", "SHA512"}); got != "chpasswd [ARGS REDACTED]" {
 		t.Fatalf("chpasswd not redacted: %s", got)
 	}
-	if got := sanitizeCmdForDevLog("smbpasswd", []string{"-a", "jesus"}); got != "smbpasswd [ARGS REDACTED]" {
+	if got := sanitizeCmdForDevLog("smbpasswd", []string{"-a", "usuario"}); got != "smbpasswd [ARGS REDACTED]" {
 		t.Fatalf("smbpasswd not redacted: %s", got)
 	}
 	ssl := sanitizeCmdForDevLog("openssl", []string{"pkcs12", "-passout", "pass:s3cr3t", "-in", "cert.pem"})

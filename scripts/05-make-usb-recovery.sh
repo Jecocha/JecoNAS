@@ -240,7 +240,7 @@ initrd-recovery.gz oficial con soporte JecoNAS y proteccion de U-Boot /dev/mtd0)
 NOTA DE SEGURIDAD PARA LOS DATOS:
 Esta recuperacion USB flashea UNICAMENTE la memoria NAND interna (mtd2 kernel,
 mtd3 initrd y mtd4/UBIFS root.tlz) sin tocar los discos duros ni tu volumen de
-datos JBOD (NAS_18TB).
+datos JBOD (/data).
 
 --------------------------------------------------------------------------------
 1. CONTENIDO OFICIAL EN ESTA CARPETA

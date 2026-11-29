@@ -22,7 +22,7 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 <div style="display:flex;gap:8px;align-items:center"><span id="st-badge" class="tag ok">Listo</span><span id="st-last" style="font-size:11px;color:#8b949e"></span>
 <button class="btn pri" onclick="doAct('sync')">↻ Sincronizar ahora</button><button class="btn" id="btn-pause" onclick="doAct('pause')">Pausar</button></div></div>
 <div class="card"><div class="card-h"><span>1. Conexión con JecoNAS</span></div><div class="card-b">
-<div class="row"><div class="fg"><label>URL del NAS:</label><input id="c-url" placeholder="https://192.168.2.230"></div>
+<div class="row"><div class="fg"><label>URL del NAS:</label><input id="c-url" placeholder="https://192.168.1.50"></div>
 <div class="fg"><label>Token de vinculación (JecoNAS → APPS):</label><input id="c-tok" type="password" placeholder="jb_..."></div>
 <div class="fg" style="max-width:120px"><label>Intervalo (seg):</label><input id="c-int" type="number" min="5" value="15"></div></div>
 <div class="row"><div class="fg"><label>Huella TLS SHA-256 (se detecta y fija al probar):</label><input id="c-fp" placeholder="Opcional en primera conexión"></div></div>
@@ -51,7 +51,7 @@ function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'
 async function api(u,o={}){o.headers=Object.assign({'X-JBD':CSRF,'Content-Type':'application/json'},o.headers||{});const r=await fetch(u,o);const d=await r.json();if(!r.ok)throw new Error(d.error||'Error');return d;}
 function modeLabel(m){return m==='backup'?'Solo copia (PC → NAS)':(m==='download'?'Solo descarga (NAS → PC)':'Bidireccional (PC ↔ NAS)');}
 async function loadState(fill){const s=await api('/api/state');
-if(fill&&s.config){document.getElementById('c-url').value=s.config.serverURL||'https://192.168.2.230';const tk=document.getElementById('c-tok');tk.value='';tk.placeholder=s.hasToken?'•••••••• (token guardado — dejar vacío para mantener)':'jb_...';document.getElementById('c-fp').value=s.config.fingerprint||'';document.getElementById('c-int').value=s.config.intervalSec||15;}
+if(fill&&s.config){document.getElementById('c-url').value=s.config.serverURL||'';const tk=document.getElementById('c-tok');tk.value='';tk.placeholder=s.hasToken?'•••••••• (token guardado — dejar vacío para mantener)':'jb_...';document.getElementById('c-fp').value=s.config.fingerprint||'';document.getElementById('c-int').value=s.config.intervalSec||15;}
 const st=document.getElementById('st-badge');st.innerText=s.status||'Listo';st.className='tag '+(s.paused?'warn':'ok');
 document.getElementById('btn-pause').innerText=s.paused?'Reanudar':'Pausar';document.getElementById('st-last').innerText=s.lastRun?('Última: '+s.lastRun):'';
 const pairs=(s.config&&s.config.pairs)||[];

@@ -23,7 +23,7 @@ import (
 
 type RustDeskConfig struct {
 	Enabled    bool   `json:"enabled"`
-	DataDir    string `json:"dataDir"`    // ej. /NAS_18TB/rustdesk o /data/rustdesk
+	DataDir    string `json:"dataDir"`    // ej. /data/rustdesk
 	RelayHost  string `json:"relayHost"`  // opcional: dominio DDNS o IP WAN para anunciar relay (-r)
 	IDPort     int    `json:"idPort"`     // por defecto 21116 (usa 21115 TCP, 21116 TCP/UDP, 21118 WS)
 	RelayPort  int    `json:"relayPort"`  // por defecto 21117 (usa 21117 TCP, 21119 WS)

@@ -247,7 +247,7 @@ func drivePeerHTTPClient(pinnedFP string) (*http.Client, func() string, func()) 
 func validPeerURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", bad("la URL del NAS remoto debe usar https:// (ej: https://192.168.2.231)")
+		return "", bad("la URL del NAS remoto debe usar https:// (ej: https://192.168.1.50)")
 	}
 	host := u.Hostname()
 	if strings.EqualFold(host, "localhost") {

@@ -604,7 +604,7 @@
               <div id="maint-scrub-wrap" style="display:none; flex:2; gap:8px; flex-wrap:wrap; align-items:flex-end;">
                 <div class="form-group" style="max-width:110px; margin:0;"><label>Día mes (1-28):</label><input type="number" id="maint-scrub-day" class="form-control" min="1" max="28" value="1"></div>
                 <div class="form-group" style="max-width:110px; margin:0;"><label>Hora:</label><input type="time" id="maint-scrub-hour" class="form-control" value="04:00"></div>
-                <div class="form-group" style="max-width:190px; margin:0;"><label>Volumen (vacío=todos):</label><input type="text" id="maint-scrub-mount" class="form-control" placeholder="/NAS_18TB"></div>
+                <div class="form-group" style="max-width:190px; margin:0;"><label>Volumen (vacío=todos):</label><input type="text" id="maint-scrub-mount" class="form-control" placeholder="/data"></div>
               </div>
               <div class="form-group" style="flex:1; font-size:11px; color:var(--text-dim);" id="maint-scrub-last">Último Scrub: Nunca</div>
               <div class="form-group" style="flex:0 0 auto;"><button type="submit" class="wb-btn primary">Guardar Mantenimiento</button></div>
@@ -1486,7 +1486,7 @@
                 </div>
                 <div class="form-group" style="margin:0; flex:2; min-width:200px;">
                   <label>Ruta en el NAS:</label>
-                  <input type="text" id="drv-fld-path" class="form-control" placeholder="/NAS_18TB/COSAS_JESUS" required>
+                  <input type="text" id="drv-fld-path" class="form-control" placeholder="/data/documentos" required>
                 </div>
                 <div class="form-group" style="margin:0; max-width:115px;">
                   <label>Versiones (0=off):</label>
@@ -1541,7 +1541,7 @@
             <form onsubmit="saveDrivePeer(event)" style="margin-bottom:8px;">
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:6px;">
                 <div class="form-group" style="margin:0; flex:1; min-width:130px;"><label>Nombre tarea:</label><input type="text" id="drv-peer-name" class="form-control" placeholder="NAS-Oficina" required></div>
-                <div class="form-group" style="margin:0; flex:1; min-width:180px;"><label>URL NAS remoto:</label><input type="text" id="drv-peer-url" class="form-control" placeholder="https://192.168.2.231" required></div>
+                <div class="form-group" style="margin:0; flex:1; min-width:180px;"><label>URL NAS remoto:</label><input type="text" id="drv-peer-url" class="form-control" placeholder="https://192.168.1.50" required></div>
                 <div class="form-group" style="margin:0; flex:1; min-width:160px;"><label>Token del NAS remoto:</label><input type="password" id="drv-peer-tok" class="form-control" placeholder="jb_..." required></div>
                 <div class="form-group" style="margin:0; flex:1; min-width:150px;"><label>Huella TLS (auto al probar):</label><input type="text" id="drv-peer-fp" class="form-control" placeholder="Opcional"></div>
                 <button type="button" class="wb-btn" onclick="testDrivePeer()">Probar y cargar carpetas</button>
@@ -1597,7 +1597,7 @@
               <div class="form-row" style="align-items:flex-end;">
                 <div class="form-group" style="max-width:200px;"><label>Nombre visible en TV:</label><input type="text" id="dlna-name" class="form-control" value="JecoNAS Media"></div>
                 <div class="form-group" style="max-width:110px;"><label>Puerto HTTP:</label><input type="number" id="dlna-port" class="form-control" min="1024" max="65535" value="8200"></div>
-                <div class="form-group" style="flex:1; min-width:240px;"><label>Carpetas multimedia (separadas por coma):</label><input type="text" id="dlna-folders" class="form-control" placeholder="/NAS_18TB/PELICULAS_Y_SERIES"></div>
+                <div class="form-group" style="flex:1; min-width:240px;"><label>Carpetas multimedia (separadas por coma):</label><input type="text" id="dlna-folders" class="form-control" placeholder="/data/multimedia"></div>
               </div>
               <div style="font-size:11px; color:var(--text-dim);">Compatible con Smart TVs LG, Samsung, Android TV, VLC y Kodi para reproducir vídeos (.mp4, .mkv, .avi), música y fotos.</div>
             </div>
@@ -2517,7 +2517,7 @@
             </div>
             <div class="form-group">
               <label>Nombre identificativo:</label>
-              <input type="text" id="wg-peer-name" class="form-control" placeholder="Movil-Phenom" required>
+              <input type="text" id="wg-peer-name" class="form-control" placeholder="Movil-Usuario" required>
             </div>
           </div>
           <div class="form-group">
@@ -2632,7 +2632,7 @@
               <label class="form-check"><input type="checkbox" id="share-smb-tm"> Compatible Apple Time Machine</label>
             </div>
             <div class="form-group" style="margin-top:6px;">
-              <label>Usuarios SMB permitidos (vacío = todos, ej: admin phenom):</label>
+              <label>Usuarios SMB permitidos (vacío = todos, ej: admin usuario):</label>
               <input type="text" id="share-smb-users" class="form-control" placeholder="Opcional">
             </div>
             <div style="font-weight:600; margin:8px 0 6px 0;">NFS / FTP / Rsync:</div>
@@ -2898,7 +2898,7 @@
             <div class="form-row">
               <div class="form-group">
                 <label>Nombre del NAS (Hostname):</label>
-                <input type="text" id="wiz-hostname" class="form-control" value="jeconas" placeholder="ej: jeronas">
+                <input type="text" id="wiz-hostname" class="form-control" value="jeconas" placeholder="ej: jeconas">
               </div>
               <div class="form-group">
                 <label>Zona Horaria:</label>
