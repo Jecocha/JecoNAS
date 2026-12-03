@@ -37,9 +37,17 @@ func validEntryName(name string) (string, error) {
 	return name, nil
 }
 
-// resolveSafeDataPath garantiza que la ruta pertenezca a un volumen de datos montado en dataMounts(),
-// no contenga traversal/symlinks y no escape fuera del punto de montaje mediante enlaces previos.
 func resolveSafeDataPath(raw string, allowMountRoot bool) (logicalClean, hostPath string, err error) {
+	return resolveSafeDataPathInMounts(raw, allowMountRoot, dataMounts())
+}
+
+func resolveSafeReadableDataPath(raw string, allowMountRoot bool) (logicalClean, hostPath string, err error) {
+	return resolveSafeDataPathInMounts(raw, allowMountRoot, readableDataMounts())
+}
+
+// resolveSafeDataPathInMounts garantiza que la ruta pertenezca a un volumen de datos montado en mounts,
+// no contenga traversal/symlinks y no escape fuera del punto de montaje mediante enlaces previos.
+func resolveSafeDataPathInMounts(raw string, allowMountRoot bool, mounts []string) (logicalClean, hostPath string, err error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsAny(raw, "\r\n\x00") || !filepath.IsAbs(raw) {
 		return "", "", bad("ruta inválida")
@@ -48,23 +56,24 @@ func resolveSafeDataPath(raw string, allowMountRoot bool) (logicalClean, hostPat
 	if clean == "/" || strings.Contains(clean, "..") || hasSnapshotsSegment(clean) {
 		return "", "", bad("ruta no permitida")
 	}
-	if !isUnderDataMount(clean, allowMountRoot) {
-		if allowMountRoot {
-			return "", "", bad("la ruta '%s' debe estar dentro de un volumen de datos montado", clean)
-		}
-		return "", "", bad("no se permite esta operación sobre la raíz del volumen")
-	}
 
 	var matchedMount string
-	for _, m := range dataMounts() {
+	for _, m := range mounts {
 		cm := filepath.Clean(m)
-		if clean == cm || strings.HasPrefix(clean, cm+"/") {
+		if allowMountRoot && clean == cm {
+			matchedMount = cm
+			break
+		}
+		if strings.HasPrefix(clean, cm+"/") {
 			matchedMount = cm
 			break
 		}
 	}
 	if matchedMount == "" {
-		return "", "", bad("volumen no encontrado")
+		if allowMountRoot {
+			return "", "", bad("la ruta '%s' debe estar dentro de un volumen de datos montado", clean)
+		}
+		return "", "", bad("no se permite esta operación sobre la raíz del volumen")
 	}
 
 	hostPath = sysPath(clean)
@@ -93,7 +102,7 @@ func resolveSafeDataPath(raw string, allowMountRoot bool) (logicalClean, hostPat
 }
 
 func getFilesList(r *http.Request) (any, error) {
-	mounts := dataMounts()
+	mounts := readableDataMounts()
 	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
 	if reqPath == "" {
 		if len(mounts) == 0 {
@@ -102,9 +111,17 @@ func getFilesList(r *http.Request) (any, error) {
 		reqPath = mounts[0]
 	}
 
-	clean, hostDir, err := resolveSafeDataPath(reqPath, true)
+	clean, hostDir, err := resolveSafeReadableDataPath(reqPath, true)
 	if err != nil {
 		return nil, err
+	}
+	readOnly := true
+	for _, rw := range dataMounts() {
+		cm := filepath.Clean(rw)
+		if clean == cm || strings.HasPrefix(clean, cm+"/") {
+			readOnly = false
+			break
+		}
 	}
 	fi, err := os.Lstat(hostDir)
 	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
@@ -144,7 +161,7 @@ func getFilesList(r *http.Request) (any, error) {
 		}
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
-	return H{"mounts": mounts, "current": clean, "entries": entries}, nil
+	return H{"mounts": mounts, "current": clean, "readOnly": readOnly, "entries": entries}, nil
 }
 
 func postFilesMkdir(r *http.Request) (any, error) {
@@ -332,7 +349,7 @@ func handleFilesUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleFilesDownload(w http.ResponseWriter, r *http.Request) {
-	_, hostPath, err := resolveSafeDataPath(r.URL.Query().Get("path"), false)
+	_, hostPath, err := resolveSafeReadableDataPath(r.URL.Query().Get("path"), false)
 	if err != nil {
 		writeJSON(w, 400, H{"error": err.Error()})
 		return
@@ -430,7 +447,7 @@ func validateBackupJob(j *BackupJob) error {
 	if len(j.Name) < 1 || len(j.Name) > 48 || strings.ContainsAny(j.Name, "\r\n\x00") {
 		return bad("nombre de tarea inválido (1-48 caracteres)")
 	}
-	srcClean, _, err := resolveSafeDataPath(j.Src, true)
+	srcClean, _, err := resolveSafeReadableDataPath(j.Src, true)
 	if err != nil {
 		return bad("origen inválido: %v", err)
 	}

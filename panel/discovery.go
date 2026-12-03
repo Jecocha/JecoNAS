@@ -588,6 +588,7 @@ func runMDNSServer() {
 		if needTM {
 			tmShares = timeMachineSharesList()
 		}
+		pCfg := loadPanelPorts()
 
 		var ans bytes.Buffer
 		var ansCount uint16
@@ -620,14 +621,14 @@ func runMDNSServer() {
 			case "_https._tcp.local":
 				if qtype == 12 || qtype == 255 {
 					appendRR(&ans, "_https._tcp.local", 12, 1, 120, encodeDNSName(instHTTPS))
-					appendRR(&ans, instHTTPS, 33, 0x8001, 120, encodeSRVRecord(443, hostFQDN))
+					appendRR(&ans, instHTTPS, 33, 0x8001, 120, encodeSRVRecord(uint16(pCfg.HTTPSPort), hostFQDN))
 					appendRR(&ans, hostFQDN, 1, 0x8001, 120, ip)
 					ansCount += 3
 				}
 			case "_jeconas._tcp.local":
 				if qtype == 12 || qtype == 255 {
 					appendRR(&ans, "_jeconas._tcp.local", 12, 1, 120, encodeDNSName(instJN))
-					appendRR(&ans, instJN, 33, 0x8001, 120, encodeSRVRecord(443, hostFQDN))
+					appendRR(&ans, instJN, 33, 0x8001, 120, encodeSRVRecord(uint16(pCfg.HTTPSPort), hostFQDN))
 					appendRR(&ans, instJN, 16, 0x8001, 120, encodeTXTRecord([]string{
 						"ver=" + fullVersion(),
 						"model=" + model(),
@@ -678,6 +679,7 @@ func buildDiscoveryBeaconJSON() ([]byte, error) {
 	if ifc != nil && len(ifc.HardwareAddr) > 0 {
 		macStr = ifc.HardwareAddr.String()
 	}
+	pCfg := loadPanelPorts()
 	payload := map[string]any{
 		"product":     "JecoNAS",
 		"version":     Version,
@@ -688,8 +690,8 @@ func buildDiscoveryBeaconJSON() ([]byte, error) {
 		"arch":        runtime.GOARCH,
 		"ip":          ipStr,
 		"mac":         macStr,
-		"httpPort":    80,
-		"httpsPort":   443,
+		"httpPort":    pCfg.HTTPPort,
+		"httpsPort":   pCfg.HTTPSPort,
 		"mode":        "panel",
 		"status":      "Listo",
 	}

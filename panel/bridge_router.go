@@ -405,7 +405,7 @@ func anyActiveWGNat() bool {
 }
 
 func expandProtos(p string) []string {
-	if p == "both" {
+	if p == "both" || p == "tcpudp" {
 		return []string{"tcp", "udp"}
 	}
 	return []string{p}

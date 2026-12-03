@@ -748,7 +748,7 @@ func TestAdminRedirectAndNetwork709Defaults(t *testing.T) {
 
 func TestChangelogEndpoint760(t *testing.T) {
 	origVer := Version
-	Version = "1.12.0"
+	Version = "1.13.0"
 	defer func() { Version = origVer }()
 
 	req := httptest.NewRequest("GET", "/api/changelog", nil)
@@ -757,7 +757,7 @@ func TestChangelogEndpoint760(t *testing.T) {
 		t.Fatalf("getChangelog failed: %v", err)
 	}
 	doc, ok := res.(map[string]any)
-	if !ok || doc["current"] != "1.12.0" {
+	if !ok || doc["current"] != "1.13.0" {
 		t.Fatalf("unexpected changelog root: %#v", res)
 	}
 	rels, ok := doc["releases"].([]any)
@@ -765,8 +765,8 @@ func TestChangelogEndpoint760(t *testing.T) {
 		t.Fatalf("expected >= 10 changelog releases, got %T len=%d", doc["releases"], len(rels))
 	}
 	first, _ := rels[0].(map[string]any)
-	if first["version"] != "1.12.0" || first["type"] != "minor" {
-		t.Fatalf("expected newest release 1.12.0 (minor), got %#v", first)
+	if first["version"] != "1.13.0" || first["type"] != "minor" {
+		t.Fatalf("expected newest release 1.13.0 (minor), got %#v", first)
 	}
 }
 

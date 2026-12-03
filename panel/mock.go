@@ -56,6 +56,8 @@ var mockVols = []Volume{
 		Dev:     "md127",
 		Label:   "jeconas:data",
 		UUID:    "e74e4c29-37e4-41d3-9bc2-4c8d5a1352a1",
+		Fstype:  "btrfs",
+		IsBtrfs: true,
 		Size:    12002361901056,
 		Used:    2613000000000,
 		Avail:   9389361901056,
@@ -228,17 +230,69 @@ func mockSetBalance(mount string, running bool) {
 }
 
 func mockMountVolume(dev, mount string, doMount bool) {
+	mockMountVolumeMode(dev, mount, doMount, false)
+}
+
+func mockMountVolumeMode(dev, mount string, doMount, readOnly bool) {
 	mockMu.Lock()
 	defer mockMu.Unlock()
 	for i := range mockVols {
 		if doMount && mockVols[i].Dev == dev {
 			mockVols[i].Mounted = true
 			mockVols[i].Mount = mount
+			mockVols[i].ReadOnly = readOnly
 		} else if !doMount && mockVols[i].Mount == mount {
 			mockVols[i].Mounted = false
 			mockVols[i].Mount = ""
+			mockVols[i].ReadOnly = false
 		}
 	}
+}
+
+func mockVolumeAddDisk(mount, dev, profile string) []string {
+	mockMu.Lock()
+	defer mockMu.Unlock()
+	for i := range mockVols {
+		if mockVols[i].Mount == mount {
+			mockVols[i].Size += 4000787030016
+			mockVols[i].Avail += 4000787030016
+			if !strings.Contains(mockVols[i].Source, dev) {
+				mockVols[i].Source += "+" + dev
+			}
+			mockVolMembers[mockVols[i].UUID] = append(mockVolMembers[mockVols[i].UUID], dev)
+		}
+	}
+	steps := []string{"btrfs device add /dev/" + dev + " " + mount}
+	if profile != "" && profile != "none" {
+		steps = append(steps, "balance ("+profile+")")
+	}
+	return steps
+}
+
+func mockArrayGrow(array, action, targetLevel, device string) []string {
+	mockMu.Lock()
+	defer mockMu.Unlock()
+	for i := range mockArrays {
+		if mockArrays[i].Name != array {
+			continue
+		}
+		if action == "expand" {
+			mockArrays[i].Blocks += 1000000000
+			return []string{"mdadm --grow /dev/" + array + " --size=max", "btrfs filesystem resize max"}
+		}
+		if device != "" {
+			mockArrays[i].Devices = append(mockArrays[i].Devices, MdDev{
+				Name: device,
+				Role: fmt.Sprintf("%d", len(mockArrays[i].Devices)),
+			})
+		}
+		if targetLevel != "" {
+			mockArrays[i].Level = targetLevel
+		}
+		mockArrays[i].Action = "reshape"
+		return []string{"mdadm --grow /dev/" + array + " -> " + strings.ToUpper(mockArrays[i].Level)}
+	}
+	return nil
 }
 
 var mockVolMembers = map[string][]string{} // vol.UUID -> []diskName para JBOD/Single
@@ -296,6 +350,8 @@ func mockCreateVolume(name, level string, devices []string) error {
 		Dev:     devName,
 		Label:   "jeconas:" + name,
 		UUID:    uuid,
+		Fstype:  "btrfs",
+		IsBtrfs: true,
 		Size:    uint64(usable),
 		Used:    134217728,
 		Avail:   uint64(usable) - 134217728,

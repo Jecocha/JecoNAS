@@ -69,19 +69,25 @@ func main() {
 	go ensureBtrfsMountsOnBoot()
 	go startDLNAService()
 	go initRouterOnBoot()
+	go initFirewallOnBoot()
 	go initInstalledAppsOnBoot()
 	go ddnsLoop()
+	go recyclePurgeLoop()
+	go cloudBackupSchedulerLoop()
+	go acmeRenewalLoop()
+	go startOrReloadWebDAV()
 
 	mux := buildAppMux()
 	h := logMW(secHeadersMW(authMW(mux)))
+	httpAddr, tlsAddr := effectivePanelListenAddrs(*flagListen, *flagTLS)
 
 	tlsActive := false
-	if *flagTLS != "" {
+	if tlsAddr != "" {
 		cert, err := loadOrCreateCert()
 		if err != nil {
 			log.Printf("TLS desactivado: %v", err)
-		} else if ln, err := net.Listen("tcp", *flagTLS); err != nil {
-			log.Printf("TLS desactivado (listen %s): %v", *flagTLS, err)
+		} else if ln, err := net.Listen("tcp", tlsAddr); err != nil {
+			log.Printf("TLS desactivado (listen %s): %v", tlsAddr, err)
 		} else {
 			tlsActive = true
 			tlsSrv := &http.Server{
@@ -92,7 +98,7 @@ func main() {
 				MaxHeaderBytes:    1 << 16,
 			}
 			go func() {
-				log.Printf("HTTPS en %s", *flagTLS)
+				log.Printf("HTTPS en %s", tlsAddr)
 				log.Printf("HTTPS: %v", tlsSrv.ServeTLS(ln, "", ""))
 			}()
 		}
@@ -100,9 +106,12 @@ func main() {
 
 	httpHandler := h
 	if tlsActive && !mock && !*flagAllowHTTP {
-		// En hardware real redirigir :80 -> HTTPS :443 para evitar tráfico en claro y fuga de jnsid a :5600
-		_, tlsPort, _ := net.SplitHostPort(*flagTLS)
+		// En hardware real redirigir HTTP -> HTTPS (permitiendo antes el reto ACME http-01)
+		_, tlsPort, _ := net.SplitHostPort(tlsAddr)
 		httpHandler = secHeadersMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if handleACMEChallenge(w, r) {
+				return
+			}
 			host := r.Host
 			if hOnly, _, err := net.SplitHostPort(host); err == nil {
 				host = hOnly
@@ -115,12 +124,12 @@ func main() {
 			}
 			http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
 		}))
-		log.Printf("HTTP en %s redirigiendo a HTTPS (%s)", *flagListen, *flagTLS)
+		log.Printf("HTTP en %s redirigiendo a HTTPS (%s)", httpAddr, tlsAddr)
 	} else {
-		log.Printf("JecoNAS panel %s escuchando en %s (mock=%v)", Version, *flagListen, mock)
+		log.Printf("JecoNAS panel %s escuchando en %s (mock=%v)", Version, httpAddr, mock)
 	}
 	srv := &http.Server{
-		Addr:              *flagListen,
+		Addr:              httpAddr,
 		Handler:           httpHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -132,6 +141,13 @@ func main() {
 func buildAppMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	routes(mux)
+	mux.HandleFunc("GET /.well-known/acme-challenge/{token}", func(w http.ResponseWriter, r *http.Request) {
+		if !handleACMEChallenge(w, r) {
+			http.NotFound(w, r)
+		}
+	})
+	mux.HandleFunc("GET /s/{token}", handlePublicShareLink)
+	mux.HandleFunc("POST /s/{token}", handlePublicShareLink)
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
 	})
@@ -154,6 +170,10 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/logout", handleLogout)
 	m.HandleFunc("GET /api/session", api(getSession))
 	m.HandleFunc("POST /api/auth/password", api(postAdminPassword))
+	m.HandleFunc("GET /api/auth/2fa", api(get2FAStatus))
+	m.HandleFunc("POST /api/auth/2fa/setup", api(post2FASetup))
+	m.HandleFunc("POST /api/auth/2fa/enable", api(post2FAEnable))
+	m.HandleFunc("POST /api/auth/2fa/disable", api(post2FADisable))
 	m.HandleFunc("POST /api/session/timeout", api(postSessionTimeout))
 	m.HandleFunc("POST /api/session/ping", api(postSessionPing))
 	m.HandleFunc("GET /api/tasks/progress", api(getTaskProgress))
@@ -186,9 +206,14 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/storage/mount", api(postMount))
 	m.HandleFunc("POST /api/storage/umount", api(postUmount))
 	m.HandleFunc("POST /api/storage/volume", api(postCreateVolume))
+	m.HandleFunc("POST /api/storage/volume/add-disk", api(postVolumeAddDisk))
 	m.HandleFunc("POST /api/storage/volume/delete", api(postDeleteVolume))
 	m.HandleFunc("POST /api/storage/array/delete", api(postDeleteArray))
 	m.HandleFunc("POST /api/storage/array/member", api(postArrayMember))
+	m.HandleFunc("POST /api/storage/array/grow", api(postArrayGrow))
+	m.HandleFunc("GET /api/storage/quotas", api(getQuotas))
+	m.HandleFunc("POST /api/storage/quotas/toggle", api(postQuotasToggle))
+	m.HandleFunc("POST /api/storage/quotas/set", api(postQuotaSet))
 	m.HandleFunc("POST /api/storage/disk/wipe", api(postDiskWipe))
 	m.HandleFunc("POST /api/storage/disk/spindown", api(postDiskSpindown))
 	m.HandleFunc("GET /api/storage/snapshots", api(getSnapshots))
@@ -201,6 +226,14 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/backups/save", api(postBackupSave))
 	m.HandleFunc("POST /api/backups/delete", api(postBackupDelete))
 	m.HandleFunc("POST /api/backups/run", api(postBackupRun))
+	m.HandleFunc("GET /api/backups/cloud", api(getCloudBackups))
+	m.HandleFunc("POST /api/backups/cloud/install-rclone", api(postCloudInstallRclone))
+	m.HandleFunc("POST /api/backups/cloud/remote/save", api(postCloudRemoteSave))
+	m.HandleFunc("POST /api/backups/cloud/remote/delete", api(postCloudRemoteDelete))
+	m.HandleFunc("POST /api/backups/cloud/remote/test", api(postCloudRemoteTest))
+	m.HandleFunc("POST /api/backups/cloud/job/save", api(postCloudJobSave))
+	m.HandleFunc("POST /api/backups/cloud/job/delete", api(postCloudJobDelete))
+	m.HandleFunc("POST /api/backups/cloud/job/run", api(postCloudJobRun))
 	// RED
 	m.HandleFunc("GET /api/network", api(getNetwork))
 	m.HandleFunc("POST /api/network/iface", api(postIface))
@@ -221,6 +254,12 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/network/ddns", api(postDDNS))
 	m.HandleFunc("POST /api/network/ddns/update", api(postDDNSUpdate))
 	m.HandleFunc("GET /api/network/public-ip", api(getPublicIP))
+	m.HandleFunc("GET /api/network/firewall", api(getFirewall))
+	m.HandleFunc("POST /api/network/firewall/config", api(postFirewallConfig))
+	m.HandleFunc("POST /api/network/firewall/rule/save", api(postFirewallRuleSave))
+	m.HandleFunc("POST /api/network/firewall/rule/delete", api(postFirewallRuleDelete))
+	m.HandleFunc("POST /api/network/firewall/block", api(postFirewallBlockIP))
+	m.HandleFunc("POST /api/network/firewall/unblock", api(postFirewallUnblockIP))
 	// WIREGUARD
 	m.HandleFunc("GET /api/wg", api(getWG))
 	m.HandleFunc("GET /api/wg/live", api(getWGLive))
@@ -250,6 +289,13 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/shares/rsync", api(postRsyncConfig))
 	m.HandleFunc("GET /api/sessions/active", api(getActiveSessions))
 	m.HandleFunc("POST /api/shares/recycle/empty", api(postShareRecycleEmpty))
+	m.HandleFunc("GET /api/shares/recycle/policy", api(getRecyclePolicy))
+	m.HandleFunc("POST /api/shares/recycle/policy", api(postRecyclePolicy))
+	m.HandleFunc("POST /api/shares/recycle/purge", api(postRecyclePurge))
+	m.HandleFunc("GET /api/shares/webdav", api(getWebDAV))
+	m.HandleFunc("POST /api/shares/webdav", api(postWebDAV))
+	m.HandleFunc("GET /api/shares/sftp", api(getSFTP))
+	m.HandleFunc("POST /api/shares/sftp", api(postSFTP))
 	m.HandleFunc("GET /api/shares/discovery", api(getDiscovery))
 	m.HandleFunc("POST /api/shares/discovery", api(postDiscovery))
 	m.HandleFunc("GET /api/files/list", api(getFilesList))
@@ -258,6 +304,10 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/files/delete", api(postFilesDelete))
 	m.HandleFunc("POST /api/files/upload", handleFilesUpload)
 	m.HandleFunc("GET /api/files/download", handleFilesDownload)
+	m.HandleFunc("GET /api/files/links", api(getPublicLinks))
+	m.HandleFunc("POST /api/files/links/create", api(postPublicLinkCreate))
+	m.HandleFunc("POST /api/files/links/delete", api(postPublicLinkDelete))
+	m.HandleFunc("POST /api/files/links/prune", api(postPublicLinkPrune))
 	m.HandleFunc("GET /api/apps/packages", api(getPackages))
 	m.HandleFunc("POST /api/apps/packages/install", api(postPackageInstall))
 	m.HandleFunc("POST /api/apps/packages/upload", handlePackageUpload)
@@ -323,6 +373,12 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/system/reset", api(postSystemReset))
 	m.HandleFunc("GET /api/system/ca.crt", handleDownloadCA)
 	m.HandleFunc("POST /api/system/cert/regen", api(postRegenCert))
+	m.HandleFunc("GET /api/system/ports", api(getPanelPorts))
+	m.HandleFunc("POST /api/system/ports", api(postPanelPorts))
+	m.HandleFunc("GET /api/system/acme", api(getACMEStatus))
+	m.HandleFunc("POST /api/system/acme", api(postACMEConfig))
+	m.HandleFunc("POST /api/system/acme/issue", api(postACMEIssue))
+	m.HandleFunc("POST /api/system/acme/disable", api(postACMEDisable))
 	// ENERGIA
 	m.HandleFunc("GET /api/power", api(getPower))
 	m.HandleFunc("POST /api/power/action", api(postPowerAction))
@@ -379,7 +435,7 @@ func validRequestHost(hostHeader string) bool {
 		return true
 	}
 	hn := strings.ToLower(getHostname())
-	if isAllowedDDNSRequestHost(h) {
+	if isAllowedDDNSRequestHost(h) || isAllowedACMERequestHost(h) {
 		return true
 	}
 	if h == "localhost" || h == hn || h == hn+".local" ||

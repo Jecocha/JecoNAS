@@ -529,29 +529,31 @@ function loadTabData(tab) {
 }
 
 function switchAdvSubtab(sub) {
-  if (!['console', 'updates', 'services', 'sys'].includes(sub)) sub = 'console';
+  if (!['console', 'updates', 'services', 'sec', 'sys'].includes(sub)) sub = 'console';
   activeAdvSubtab = sub;
-  ['console', 'updates', 'services', 'sys'].forEach(s => {
+  ['console', 'updates', 'services', 'sec', 'sys'].forEach(s => {
     document.getElementById('adv-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('adv-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
   });
   if (sub === 'updates') { loadUpdates(); loadFWStatus(); loadChangelog(); }
   else if (sub === 'console') initLogs();
+  else if (sub === 'sec') { loadPanelPorts(); loadACME(); load2FA(); }
   else if (sub === 'sys') { loadTimezone(); loadAlerts(); syncSessionTimeoutUI(); if (typeof refreshDevModeUI === 'function') refreshDevModeUI(); }
   else loadServices();
 }
 
 function switchNetSubtab(sub) {
-  if (!['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'diag'].includes(sub)) sub = 'ifaces';
+  if (!['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'fw', 'diag'].includes(sub)) sub = 'ifaces';
   activeNetSubtab = sub;
-  ['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'diag'].forEach(s => {
+  ['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'fw', 'diag'].forEach(s => {
     document.getElementById('net-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('net-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
   });
   if (sub === 'wg') loadWG();
   else if (sub === 'ddns') loadDDNS();
+  else if (sub === 'fw') loadFirewall();
   else loadNetwork();
 }
 
@@ -760,15 +762,22 @@ async function submitLogin(e) {
   e.preventDefault();
   const u = document.getElementById('login-user').value;
   const p = document.getElementById('login-pass').value;
+  const totpEl = document.getElementById('login-totp');
+  const totpWrap = document.getElementById('login-totp-wrap');
+  const totp = totpEl ? totpEl.value.trim() : '';
   const errDiv = document.getElementById('login-error');
   errDiv.style.display = 'none';
   try {
     let r = await fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-JN': '1' },
-      body: JSON.stringify({ user: u, password: p })
+      body: JSON.stringify({ user: u, password: p, totp })
     });
     let data = await r.json().catch(() => ({}));
+    if (r.status === 401 && data && data.totpRequired) {
+      if (totpWrap) totpWrap.style.display = 'block';
+      if (totpEl) setTimeout(() => totpEl.focus(), 50);
+    }
     if (r.status === 409 && data && data.conflict) {
       const ok = await uiConfirm(
         'Sesión activa en otro dispositivo',
@@ -782,7 +791,7 @@ async function submitLogin(e) {
       r = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-JN': '1' },
-        body: JSON.stringify({ user: u, password: p, force: true })
+        body: JSON.stringify({ user: u, password: p, totp, force: true })
       });
       data = await r.json().catch(() => ({}));
     }
@@ -791,6 +800,8 @@ async function submitLogin(e) {
     }
     errDiv.style.display = 'none';
     document.getElementById('login-pass').value = '';
+    if (totpEl) totpEl.value = '';
+    if (totpWrap) totpWrap.style.display = 'none';
     idleLoggingOut = false;
     lastIdlePingAt = Date.now();
     idleMark();
@@ -1565,6 +1576,8 @@ async function loadStorage() {
           <div class="btn-group">
             <button class="wb-btn" data-act="arr-members" data-arr="${an}">Miembros</button>
             <button class="wb-btn" data-act="arr-check" data-arr="${an}">Check</button>
+            ${!isSys && (a.level === 'raid1' || a.level === 'raid5') ? `<button class="wb-btn" data-act="arr-migrate" data-arr="${an}">Migrar / Crecer</button>` : ''}
+            ${!isSys ? `<button class="wb-btn" data-act="arr-expand" data-arr="${an}">Expandir</button>` : ''}
             ${!isSys ? `<button class="wb-btn danger" data-act="arr-del" data-arr="${an}">Eliminar</button>` : ''}
           </div>
         </td>
@@ -1604,41 +1617,50 @@ async function loadStorage() {
       }
     }
 
-    // Volúmenes Btrfs
+    // Volúmenes (Btrfs + NTFS / ext4 / exFAT / FAT32)
     document.querySelector('#table-volumes tbody').innerHTML = (s.volumes || []).map(v => {
       const pct = v.size > 0 ? Math.min(100, Math.max(0, v.used / v.size * 100)).toFixed(1) : '0';
       const vm = esc(v.mount);
       const vd = esc(v.dev);
+      const fs = String(v.fstype || (v.isBtrfs !== false ? 'btrfs' : '')).toUpperCase();
+      const isBtrfs = v.isBtrfs !== false && (!v.fstype || v.fstype === 'btrfs');
       const vlbl = esc((v.mount || v.dev || '').replace(/^\//, ''));
+      const roTag = v.mounted && v.readOnly ? ' <span class="status-tag status-yellow">RO</span>' : '';
+      const usbTag = v.removable ? ' <span class="badge-flag">USB</span>' : '';
       return `<tr>
-        <td><code>${esc(v.source)}</code></td>
-        <td><b>${esc(v.label || '-')}</b></td>
-        <td><b>${v.mounted ? vm : '<span style="color:var(--warning);">(Desmontado)</span>'}</b></td>
+        <td><code>${esc(v.source)}</code>${usbTag}</td>
+        <td><b>${esc(v.label || '-')}</b> <span class="badge-flag ${isBtrfs ? 'flag-r' : ''}">${esc(fs || 'BTRFS')}</span></td>
+        <td><b>${v.mounted ? vm + roTag : '<span style="color:var(--warning);">(Desmontado)</span>'}</b></td>
         <td>${formatBytes(v.size)}</td>
-        <td>${formatBytes(v.used)}</td>
-        <td>${formatBytes(v.avail)}</td>
+        <td>${v.mounted ? formatBytes(v.used) : '-'}</td>
+        <td>${v.mounted ? formatBytes(v.avail) : '-'}</td>
         <td width="110">
           <div class="prog-bar"><div class="prog-fill green" style="width:${pct}%;"></div></div>
-          <div style="font-size:9px; text-align:center;">${pct}%</div>
+          <div style="font-size:9px; text-align:center;">${v.mounted ? pct + '%' : '-'}</div>
         </td>
-        <td><span style="font-size:10px;">${esc(v.scrub || '-')}</span></td>
-        <td><span style="font-size:10px;">${esc(v.balance || '-')}</span></td>
+        <td><span style="font-size:10px;">${isBtrfs ? esc(v.scrub || '-') : '-'}</span></td>
+        <td><span style="font-size:10px;">${isBtrfs ? esc(v.balance || '-') : '-'}</span></td>
         <td>
           <div class="btn-group">
             ${v.mounted ? (
-              (v.scrubRunning
-                ? `<button class="wb-btn danger" data-act="scrub-cancel" data-mount="${vm}">Parar Scrub</button>`
-                : `<button class="wb-btn" data-act="scrub-start" data-mount="${vm}">Scrub</button>`) +
-              (v.balanceRunning
-                ? `<button class="wb-btn danger" data-act="bal-cancel" data-mount="${vm}">Parar Balance</button>`
-                : `<button class="wb-btn" data-act="bal-start" data-mount="${vm}">Balance</button>`) +
+              `<button class="wb-btn primary" data-act="vol-explore" data-mount="${vm}">📂 Explorar</button>` +
+              (isBtrfs ? (
+                `<button class="wb-btn" data-act="vol-add-disk" data-mount="${vm}">+ Añadir disco</button>` +
+                (v.scrubRunning
+                  ? `<button class="wb-btn danger" data-act="scrub-cancel" data-mount="${vm}">Parar Scrub</button>`
+                  : `<button class="wb-btn" data-act="scrub-start" data-mount="${vm}">Scrub</button>`) +
+                (v.balanceRunning
+                  ? `<button class="wb-btn danger" data-act="bal-cancel" data-mount="${vm}">Parar Balance</button>`
+                  : `<button class="wb-btn" data-act="bal-start" data-mount="${vm}">Balance</button>`)
+              ) : '') +
               `<button class="wb-btn" data-act="umount" data-mount="${vm}">Desmontar</button>`
             ) : `<button class="wb-btn primary" data-act="mount" data-dev="${vd}">Montar</button>`}
-            ${!(v.dev || '').startsWith('md') ? `<button class="wb-btn danger" data-act="vol-del" data-uuid="${esc(v.uuid)}" data-label="${vlbl}">Eliminar</button>` : ''}
+            ${isBtrfs && !(v.dev || '').startsWith('md') ? `<button class="wb-btn danger" data-act="vol-del" data-uuid="${esc(v.uuid)}" data-label="${vlbl}">Eliminar</button>` : ''}
           </div>
         </td>
       </tr>`;
-    }).join('') || '<tr><td colspan="10">No hay volúmenes Btrfs formateados</td></tr>';
+    }).join('') || '<tr><td colspan="10">No hay volúmenes detectados</td></tr>';
+    loadQuotas();
 
     // Snapshots Btrfs
     document.querySelector('#table-snapshots tbody').innerHTML = (s.snapshots || []).map(sn => `
@@ -1720,13 +1742,34 @@ async function btrfsBalance(mount, action) {
 }
 
 async function mountVolume(dev) {
-  const name = await uiPrompt('Montar Volumen Btrfs', `Nombre del punto de montaje para /dev/${dev} (se montará en /<nombre>):`, 'data');
-  if (!name) return;
+  const v = (storageCache.volumes || []).find(x => x.dev === dev) || {};
+  const isBtrfs = v.isBtrfs !== false && (!v.fstype || v.fstype === 'btrfs');
+  document.getElementById('mnt-dev').value = dev;
+  document.getElementById('mnt-is-btrfs').value = isBtrfs ? '1' : '0';
+  document.getElementById('mnt-info').innerText = `Dispositivo /dev/${dev} (${String(v.fstype || 'btrfs').toUpperCase()})`;
+  document.getElementById('mnt-name').value = isBtrfs ? 'data' : ('disco_' + dev.replace(/[^a-zA-Z0-9]/g, ''));
+  document.getElementById('mnt-nonbtrfs-opts').style.display = isBtrfs ? 'none' : 'block';
+  document.getElementById('mnt-ro').value = 'true';
+  document.getElementById('mnt-persist').checked = false;
+  showModal('modal-mount-vol');
+}
+
+async function submitMountVol(e) {
+  e.preventDefault();
+  const dev = document.getElementById('mnt-dev').value;
+  const isBtrfs = document.getElementById('mnt-is-btrfs').value === '1';
+  const name = document.getElementById('mnt-name').value.trim();
+  const payload = { dev, name };
+  if (!isBtrfs) {
+    payload.readOnly = document.getElementById('mnt-ro').value === 'true';
+    payload.persist = document.getElementById('mnt-persist').checked;
+  }
   try {
-    await req('/api/storage/mount', { method: 'POST', body: JSON.stringify({ dev, name }) });
+    await req('/api/storage/mount', { method: 'POST', body: JSON.stringify(payload) });
+    closeModal('modal-mount-vol');
     toast(`Volumen montado en /${name}`, 'ok');
     loadStorage();
-  } catch (e) { toast(e.message, 'err'); }
+  } catch (err) { toast(err.message, 'err'); }
 }
 
 async function umountVolume(mount) {
@@ -1921,6 +1964,7 @@ function switchStorageSubtab(sub) {
 }
 
 async function loadBackups() {
+  loadCloudBackups();
   try {
     const r = await req('/api/backups');
     backupsCache = r.jobs || [];
@@ -2095,6 +2139,8 @@ function syncNetSelects(phys) {
   }
 }
 
+let netPrevIPs = {};
+
 async function loadNetwork() {
   try {
     const net = await req('/api/network');
@@ -2121,6 +2167,8 @@ async function loadNetwork() {
     syncNetSelects(phys);
 
     (net.ifaces || []).forEach(ifc => {
+      const v4 = (ifc.addrs || []).map(a => String(a).split('/')[0]).find(a => a && !a.includes(':') && !a.startsWith('169.254.')) || '';
+      if (v4) netPrevIPs[ifc.name] = v4;
       if (!document.getElementById('card-' + ifc.name)) return;
       const tag = document.getElementById(ifc.name + '-carrier');
       tag.className = 'status-tag ' + (ifc.carrier ? 'status-green' : 'status-red');
@@ -2244,6 +2292,17 @@ function renderLinkMode(bond, br) {
   toggleLinkModeInputs();
 }
 
+function maybeRedirectOnNewIP(newIP, prevIP) {
+  const curHost = (location.hostname || '').trim();
+  if (!newIP || newIP === curHost) return false;
+  if (prevIP && prevIP !== curHost) return false;
+  const port = location.port ? ':' + location.port : '';
+  const target = `${location.protocol}//${newIP}${port}/`;
+  toast(`IP cambiada a ${newIP}. Redirigiendo a ${target}...`, 'ok');
+  setTimeout(() => { location.href = target; }, 2200);
+  return true;
+}
+
 async function saveIface(e, iface) {
   e.preventDefault();
   const mode = document.getElementById(iface + '-mode').value;
@@ -2264,11 +2323,22 @@ async function saveIface(e, iface) {
     const fbEl = document.getElementById(iface + '-fallback');
     payload.fallbackIP = fbEl ? fbEl.value.trim() : '';
   }
+  const prevIP = netPrevIPs[iface] || '';
+  const changingActiveIP = mode === 'static' && payload.address && prevIP === location.hostname && payload.address !== prevIP;
   try {
-    await req('/api/network/iface', { method: 'POST', body: JSON.stringify(payload) });
+    const r = await req('/api/network/iface', { method: 'POST', body: JSON.stringify(payload) });
+    const srvPrev = (r && r.prevIP) || prevIP;
+    const srvNew = (r && r.newIP) || payload.address;
+    if (mode === 'static' && maybeRedirectOnNewIP(srvNew, srvPrev)) return;
     toast('Configuración guardada para ' + iface, 'ok');
     loadNetwork();
-  } catch (err) { toast(err.message, 'err'); }
+  } catch (err) {
+    if (changingActiveIP && /fetch|network|aborted|load failed/i.test(String(err.message || err))) {
+      maybeRedirectOnNewIP(payload.address, prevIP);
+      return;
+    }
+    toast(err.message, 'err');
+  }
 }
 
 async function saveLinkMode(e) {
@@ -2286,6 +2356,7 @@ async function saveLinkMode(e) {
         gateway: document.getElementById('bond-gw').value.trim(),
       };
       await req('/api/network/bond', { method: 'POST', body: JSON.stringify(payload) });
+      if (!payload.dhcp && maybeRedirectOnNewIP(payload.address, location.hostname)) return;
       toast(`Bonding ${payload.mode} configurado en bond0`, 'ok');
     } else if (mode === 'bridge') {
       const dnsVal = document.getElementById('br-dns').value.trim();
@@ -2300,6 +2371,7 @@ async function saveLinkMode(e) {
         dns: dnsVal ? dnsVal.split(/\s+/) : [],
       };
       await req('/api/network/bridge', { method: 'POST', body: JSON.stringify(payload) });
+      if (!payload.dhcp && maybeRedirectOnNewIP(payload.address, location.hostname)) return;
       toast('Modo Bridge (br0) activado', 'ok');
     } else {
       if (currentLinkMode === 'bridge') {
@@ -3095,20 +3167,22 @@ async function deleteGroup(name) {
 
 // ---------------------------------------------------------------- 5. COMPARTIDO
 function switchSharesSubtab(sub) {
-  if (!['shares', 'ftprsync', 'sessions'].includes(sub)) sub = 'shares';
+  if (!['shares', 'ftprsync', 'webdav', 'sessions'].includes(sub)) sub = 'shares';
   activeShrSubtab = sub;
-  ['shares', 'ftprsync', 'sessions'].forEach(s => {
+  ['shares', 'ftprsync', 'webdav', 'sessions'].forEach(s => {
     document.getElementById('shr-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('shr-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
   });
   if (sub === 'sessions') loadActiveSessions();
+  else if (sub === 'webdav') { loadWebDAV(); loadSFTP(); }
   else loadShares();
 }
 
 async function loadShares() {
   loadRsyncConfig();
   loadActiveSessions();
+  loadRecyclePolicy();
   try {
     const res = await req('/api/shares');
     sharesCache = res.shares || [];
@@ -3149,7 +3223,8 @@ async function loadShares() {
       const smbUsers = s.smb.users ? ' (' + esc(s.smb.users) + ')' : '';
       const smbTags = [];
       if (s.smb.recycle) smbTags.push('<span class="badge-flag">Papelera</span>');
-      if (s.smb.timeMachine) smbTags.push('<span class="badge-flag flag-r">Time Machine</span>');
+      if (s.smb.timeMachine) smbTags.push('<span class="badge-flag flag-r">🍎 Time Machine' + (s.smb.timeMachineMaxSizeGB ? ' (' + s.smb.timeMachineMaxSizeGB + ' GB)' : '') + '</span>');
+      if (s.quotaGB > 0) smbTags.push(`<span class="badge-flag">${Number(s.quotaGB)} GB máx.</span>`);
       return `<tr>
         <td><b>${sn}</b></td>
         <td><code>${esc(s.path)}</code></td>
@@ -3204,10 +3279,15 @@ async function emptyShareRecycle(name) {
 }
 
 async function loadFiles(dirPath = '') {
+  loadPublicLinks();
   try {
     const q = dirPath ? '?path=' + encodeURIComponent(dirPath) : '';
     const res = await req('/api/files/list' + q);
     currentFilesDir = res.current || '';
+    const isRO = !!res.readOnly;
+    const roBadge = document.getElementById('files-ro-badge'); if (roBadge) roBadge.style.display = isRO ? 'inline-block' : 'none';
+    const btnMk = document.getElementById('files-btn-mkdir'); if (btnMk) btnMk.style.display = isRO ? 'none' : '';
+    const btnUp = document.getElementById('files-btn-upload'); if (btnUp) btnUp.style.display = isRO ? 'none' : '';
     const mounts = res.mounts || [];
     const volSel = document.getElementById('files-vol-sel');
     volSel.innerHTML = mounts.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('') || '<option value="">(Sin volúmenes)</option>';
@@ -3245,8 +3325,9 @@ async function loadFiles(dirPath = '') {
         <td>
           <div class="btn-group">
             ${!en.isDir ? `<button class="wb-btn" data-act="file-dl" data-path="${ep}">Descargar</button>` : ''}
-            <button class="wb-btn" data-act="file-ren" data-path="${ep}" data-name="${nm}">Renombrar</button>
-            <button class="wb-btn danger" data-act="file-del" data-path="${ep}" data-name="${nm}">Borrar</button>
+            <button class="wb-btn" data-act="file-share" data-path="${ep}" title="Crear enlace temporal de descarga">🔗</button>
+            ${!isRO ? `<button class="wb-btn" data-act="file-ren" data-path="${ep}" data-name="${nm}">Renombrar</button>
+            <button class="wb-btn danger" data-act="file-del" data-path="${ep}" data-name="${nm}">Borrar</button>` : ''}
           </div>
         </td>
       </tr>`;
@@ -3919,6 +4000,9 @@ function openAddShareModal() {
   document.getElementById('share-smb-ro').checked = false;
   document.getElementById('share-smb-recycle').checked = false;
   document.getElementById('share-smb-tm').checked = false;
+  document.getElementById('share-quota-gb').value = 0;
+  document.getElementById('share-tm-maxgb').value = 0;
+  document.getElementById('share-tm-maxgb-wrap').style.display = 'none';
   document.getElementById('share-smb-users').value = '';
   document.getElementById('share-nfs-en').checked = false;
   document.getElementById('share-nfs-ro').checked = false;
@@ -3942,6 +4026,9 @@ function openEditShareModal(name) {
   document.getElementById('share-smb-ro').checked = !!s.smb.readOnly;
   document.getElementById('share-smb-recycle').checked = !!s.smb.recycle;
   document.getElementById('share-smb-tm').checked = !!s.smb.timeMachine;
+  document.getElementById('share-quota-gb').value = s.quotaGB || 0;
+  document.getElementById('share-tm-maxgb').value = s.smb.timeMachineMaxSizeGB || 0;
+  document.getElementById('share-tm-maxgb-wrap').style.display = s.smb.timeMachine ? 'block' : 'none';
   document.getElementById('share-smb-users').value = s.smb.users || '';
   document.getElementById('share-nfs-en').checked = !!s.nfs.enabled;
   document.getElementById('share-nfs-ro').checked = !!s.nfs.readOnly;
@@ -3957,12 +4044,14 @@ async function submitShare(e) {
     name: document.getElementById('share-name').value.trim(),
     path: document.getElementById('share-path').value.trim(),
     comment: document.getElementById('share-comment').value.trim(),
+    quotaGB: parseInt(document.getElementById('share-quota-gb').value, 10) || 0,
     smb: {
       enabled: document.getElementById('share-smb-en').checked,
       guestOk: document.getElementById('share-smb-guest').checked,
       readOnly: document.getElementById('share-smb-ro').checked,
       recycle: document.getElementById('share-smb-recycle').checked,
       timeMachine: document.getElementById('share-smb-tm').checked,
+      timeMachineMaxSizeGB: parseInt(document.getElementById('share-tm-maxgb').value, 10) || 0,
       users: document.getElementById('share-smb-users').value.trim(),
     },
     nfs: {
@@ -5087,6 +5176,8 @@ function initDelegatedActions() {
         case 'arr-check': arrayAction(actEl.dataset.arr, '', 'check'); break;
         case 'arr-repair': arrayAction(actEl.dataset.arr, '', 'repair'); break;
         case 'arr-del': deleteArray(actEl.dataset.arr); break;
+        case 'arr-migrate': openArrayGrowModal(actEl.dataset.arr, 'migrate'); break;
+        case 'arr-expand': openArrayGrowModal(actEl.dataset.arr, 'expand'); break;
         case 'arr-fail': arrayAction(actEl.dataset.arr, actEl.dataset.dev, 'fail'); break;
         case 'arr-remove': arrayAction(actEl.dataset.arr, actEl.dataset.dev, 'remove'); break;
         case 'arr-add': {
@@ -5122,6 +5213,8 @@ function initDelegatedActions() {
         case 'bal-cancel': btrfsBalance(actEl.dataset.mount, 'cancel'); break;
         case 'umount': umountVolume(actEl.dataset.mount); break;
         case 'mount': mountVolume(actEl.dataset.dev); break;
+        case 'vol-explore': currentFilesDir = actEl.dataset.mount; switchStorageSubtab('files'); break;
+        case 'vol-add-disk': openBtrfsAddDiskModal(actEl.dataset.mount); break;
         case 'vol-del': deleteVolume(actEl.dataset.uuid, actEl.dataset.label); break;
         case 'snap-del': deleteSnapshot(actEl.dataset.mount, actEl.dataset.name); break;
         case 'bk-run': runBackupJob(actEl.dataset.id); break;
@@ -5147,8 +5240,22 @@ function initDelegatedActions() {
         case 'share-del': deleteShare(actEl.dataset.name); break;
         case 'file-cd': e.preventDefault(); loadFiles(actEl.dataset.path); break;
         case 'file-dl': downloadFile(actEl.dataset.path); break;
+        case 'file-share': openShareLinkModal(actEl.dataset.path); break;
         case 'file-ren': renameFilePrompt(actEl.dataset.path, actEl.dataset.name); break;
         case 'file-del': deleteFileConfirm(actEl.dataset.path, actEl.dataset.name); break;
+        case 'qgroup-toggle': toggleBtrfsQuota(actEl.dataset.mount, actEl.dataset.enable === 'true'); break;
+        case 'quota-set': setShareQuotaPrompt(actEl.dataset.name, actEl.dataset.q); break;
+        case 'clrem-test': testCloudRemote(actEl.dataset.id); break;
+        case 'clrem-edit': openCloudRemoteModal(actEl.dataset.id); break;
+        case 'clrem-del': deleteCloudRemote(actEl.dataset.id); break;
+        case 'cljob-run': runCloudJob(actEl.dataset.id); break;
+        case 'cljob-edit': openCloudJobModal(actEl.dataset.id); break;
+        case 'cljob-del': deleteCloudJob(actEl.dataset.id); break;
+        case 'fw-rule-edit': openFWRuleModal(actEl.dataset.id); break;
+        case 'fw-rule-del': deleteFWRule(actEl.dataset.id); break;
+        case 'fw-unblock': unblockIP(actEl.dataset.ip); break;
+        case 'plink-copy': copyPublicLinkById(actEl.dataset.id); break;
+        case 'plink-del': deletePublicLink(actEl.dataset.id); break;
         case 'svc-act': serviceAction(actEl.dataset.svc, actEl.dataset.op); break;
         case 'wol-toggle': toggleWOL(actEl.dataset.iface, actEl.dataset.enable === 'true'); break;
         case 'led-set': setLED(actEl.dataset.name, parseInt(actEl.dataset.br, 10) || 0, actEl.dataset.trig); break;
@@ -5218,9 +5325,31 @@ const TASK_LABELS = {
   '/api/storage/mount': 'Montar volumen Btrfs',
   '/api/storage/umount': 'Desmontar volumen Btrfs',
   '/api/storage/volume': 'Crear volumen / RAID',
+  '/api/storage/volume/add-disk': 'Añadir disco a volumen Btrfs',
   '/api/storage/volume/delete': 'Eliminar volumen Btrfs',
   '/api/storage/array/delete': 'Eliminar array RAID',
   '/api/storage/array/member': 'Modificar miembro RAID',
+  '/api/storage/array/grow': 'Migrar o expandir array RAID',
+  '/api/storage/quotas/toggle': 'Activar/desactivar cuotas Btrfs',
+  '/api/storage/quotas/set': 'Guardar cuota de carpeta',
+  '/api/backups/cloud/install-rclone': 'Instalar rclone para copias nube',
+  '/api/backups/cloud/remote/save': 'Guardar destino nube rclone',
+  '/api/backups/cloud/remote/test': 'Probar conexión nube',
+  '/api/backups/cloud/job/save': 'Guardar tarea nube',
+  '/api/backups/cloud/job/run': 'Ejecutar backup a la nube',
+  '/api/network/firewall/config': 'Configurar Firewall nftables',
+  '/api/network/firewall/rule/save': 'Guardar regla de Firewall',
+  '/api/network/firewall/block': 'Bloquear IP en Firewall',
+  '/api/network/firewall/unblock': 'Desbloquear IP',
+  '/api/shares/recycle/policy': 'Guardar purga automática papelera',
+  '/api/shares/recycle/purge': 'Purgar papelera SMB',
+  '/api/shares/webdav': 'Configurar servidor WebDAV',
+  '/api/shares/sftp': 'Configurar servidor SFTP',
+  '/api/files/links/create': 'Crear enlace temporal público',
+  '/api/system/ports': 'Cambiar puertos HTTP/HTTPS',
+  '/api/system/acme/issue': 'Emitir certificado Let\'s Encrypt',
+  '/api/auth/2fa/enable': 'Activar autenticación 2FA',
+  '/api/auth/2fa/disable': 'Desactivar autenticación 2FA',
   '/api/storage/scrub': 'Btrfs Scrub',
   '/api/storage/balance': 'Btrfs Balance',
   '/api/storage/smarttest': 'Test SMART disco',
@@ -7374,4 +7503,809 @@ function confirmFolderPicker() {
     }
   }
   closeModal('modal-folder-picker');
+}
+
+// ================================================================ v1.13.0 MODULOS UI
+
+// --- Punto 3: Añadir disco a volumen Btrfs ---
+function openBtrfsAddDiskModal(mount) {
+  const free = storageCache.free || [];
+  if (!free.length) { toast('No hay discos libres disponibles para añadir', 'warn'); return; }
+  document.getElementById('badd-mount').value = mount;
+  document.getElementById('badd-mount-lbl').innerText = mount;
+  document.getElementById('badd-dev').innerHTML = free.map(f =>
+    `<option value="${esc(f.name)}">/dev/${esc(f.name)} (${formatBytes(f.size)}${f.model ? ' · ' + esc(f.model) : ''})</option>`
+  ).join('');
+  document.getElementById('badd-profile').value = 'meta-raid1';
+  document.getElementById('badd-confirm').value = '';
+  showModal('modal-btrfs-add-disk');
+}
+
+async function submitBtrfsAddDisk(e) {
+  e.preventDefault();
+  const payload = {
+    mount: document.getElementById('badd-mount').value,
+    device: document.getElementById('badd-dev').value,
+    profile: document.getElementById('badd-profile').value,
+    confirm: document.getElementById('badd-confirm').value.trim(),
+  };
+  try {
+    const r = await req('/api/storage/volume/add-disk', { method: 'POST', body: JSON.stringify(payload) });
+    closeModal('modal-btrfs-add-disk');
+    toast('Disco añadido a ' + payload.mount + (r.steps ? ': ' + r.steps.join(' · ') : ''), 'ok');
+    loadStorage();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// --- Punto 4: Migración / Expansión RAID mdadm ---
+function openArrayGrowModal(arrName, action) {
+  const arr = (storageCache.arrays || []).find(a => a.name === arrName);
+  if (!arr) return;
+  document.getElementById('rgrow-array').value = arrName;
+  document.getElementById('rgrow-action').value = action;
+  document.getElementById('rgrow-confirm').value = '';
+  document.getElementById('rgrow-title').innerText = action === 'expand'
+    ? `Expandir Capacidad: /dev/${arrName}`
+    : `Migrar / Crecer Array: /dev/${arrName} (${String(arr.level || '').toUpperCase()})`;
+  const migWrap = document.getElementById('rgrow-migrate-wrap');
+  const expMsg = document.getElementById('rgrow-expand-msg');
+  if (action === 'expand') {
+    migWrap.style.display = 'none';
+    expMsg.style.display = 'block';
+  } else {
+    migWrap.style.display = 'block';
+    expMsg.style.display = 'none';
+    const cur = String(arr.level || '').toLowerCase();
+    const opts = [];
+    if (cur === 'raid1') {
+      opts.push({ v: 'raid1', l: 'Ampliar espejo RAID 1 (más miembros)' });
+      opts.push({ v: 'raid5', l: 'Migrar RAID 1 → RAID 5 (mín. 3 discos)' });
+    } else if (cur === 'raid5') {
+      opts.push({ v: 'raid5', l: 'Expandir RAID 5 (añadir disco + crecer)' });
+      opts.push({ v: 'raid6', l: 'Migrar RAID 5 → RAID 6 (mín. 4 discos)' });
+    }
+    document.getElementById('rgrow-level').innerHTML = opts.map(o => `<option value="${o.v}">${o.l}</option>`).join('');
+    const free = storageCache.free || [];
+    document.getElementById('rgrow-dev').innerHTML = '<option value="">(Ninguno — usar miembros/spare actuales)</option>' +
+      free.map(f => `<option value="${esc(f.name)}">/dev/${esc(f.name)} (${formatBytes(f.size)})</option>`).join('');
+  }
+  showModal('modal-raid-grow');
+}
+
+async function submitArrayGrow(e) {
+  e.preventDefault();
+  const action = document.getElementById('rgrow-action').value;
+  const payload = {
+    array: document.getElementById('rgrow-array').value,
+    action,
+    targetLevel: action === 'migrate' ? document.getElementById('rgrow-level').value : '',
+    device: action === 'migrate' ? document.getElementById('rgrow-dev').value : '',
+    confirm: document.getElementById('rgrow-confirm').value.trim(),
+  };
+  try {
+    const r = await req('/api/storage/array/grow', { method: 'POST', body: JSON.stringify(payload) });
+    closeModal('modal-raid-grow');
+    toast(`Operación ${action} completada en /dev/${payload.array}`, 'ok');
+    loadStorage();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// --- Punto 5: Cuotas Btrfs / SMB + Purga Automática Papelera ---
+async function loadQuotas() {
+  const bar = document.getElementById('quotas-vols-bar');
+  const tbody = document.querySelector('#table-quotas tbody');
+  if (!bar || !tbody) return;
+  try {
+    const r = await req('/api/storage/quotas');
+    bar.innerHTML = (r.volumes || []).map(v => `
+      <div style="display:flex; gap:8px; align-items:center; background:var(--bg-subpanel); border:1px solid var(--border); padding:6px 10px; border-radius:4px;">
+        <span><b>${esc(v.mount)}</b></span>
+        <span class="status-tag ${v.enabled ? 'status-green' : ''}">${v.enabled ? 'QGROUPS ACTIVOS' : 'DESACTIVADOS'}</span>
+        <button type="button" class="wb-btn" data-act="qgroup-toggle" data-mount="${esc(v.mount)}" data-enable="${!v.enabled}">${v.enabled ? 'Desactivar' : 'Activar qgroups'}</button>
+      </div>`).join('') || '<span style="color:var(--text-dim); font-size:11px;">Sin volúmenes Btrfs montados</span>';
+    tbody.innerHTML = (r.shares || []).map(s => `<tr>
+      <td><b>${esc(s.name)}</b></td>
+      <td><code>${esc(s.path)}</code></td>
+      <td>${Number(s.usedMB || 0)} MB</td>
+      <td>${s.quotaGB > 0 ? `<span class="status-tag status-green">${Number(s.quotaGB)} GB</span>` : '<span style="color:var(--text-dim);">Sin límite</span>'}</td>
+      <td><button type="button" class="wb-btn" data-act="quota-set" data-name="${esc(s.name)}" data-q="${Number(s.quotaGB || 0)}">Ajustar Cuota</button></td>
+    </tr>`).join('') || '<tr><td colspan="5">No hay carpetas compartidas</td></tr>';
+  } catch (_) {}
+}
+
+async function toggleBtrfsQuota(mount, enabled) {
+  try {
+    await req('/api/storage/quotas/toggle', { method: 'POST', body: JSON.stringify({ mount, enabled }) });
+    toast(`Cuotas Btrfs ${enabled ? 'activadas' : 'desactivadas'} en ${mount}`, 'ok');
+    loadQuotas();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function setShareQuotaPrompt(name, cur) {
+  const val = await uiPrompt('Cuota de Carpeta Compartida', `Límite máximo en GB para "${name}" (0 = sin límite):`, String(cur || 0));
+  if (val === null) return;
+  const q = parseInt(val, 10);
+  if (isNaN(q) || q < 0) return toast('Valor de cuota inválido', 'err');
+  try {
+    await req('/api/storage/quotas/set', { method: 'POST', body: JSON.stringify({ shareName: name, quotaGB: q }) });
+    toast(`Cuota actualizada para '${name}'`, 'ok');
+    loadQuotas();
+    loadShares();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function loadRecyclePolicy() {
+  try {
+    const r = await req('/api/shares/recycle/policy');
+    const p = r.policy || {};
+    const enEl = document.getElementById('rec-pol-enabled');
+    if (enEl) enEl.checked = !!p.enabled;
+    const dEl = document.getElementById('rec-pol-days');
+    if (dEl) dEl.value = p.maxAgeDays || 30;
+    const mEl = document.getElementById('rec-pol-maxmb');
+    if (mEl) mEl.value = p.maxSizeMB || 0;
+    const st = document.getElementById('rec-pol-status');
+    if (st) { st.className = 'status-tag ' + (p.enabled ? 'status-green' : ''); st.innerText = p.enabled ? 'ACTIVA' : 'DESACTIVADA'; }
+    const last = document.getElementById('rec-pol-last');
+    if (last) last.innerText = p.lastRun ? `Última purga: ${p.lastRun} (${p.lastPurgedFiles || 0} archivos, ${formatBytes(p.lastFreedBytes || 0)})` : '';
+  } catch (_) {}
+}
+
+async function saveRecyclePolicy(e) {
+  e.preventDefault();
+  const payload = {
+    enabled: document.getElementById('rec-pol-enabled').checked,
+    maxAgeDays: parseInt(document.getElementById('rec-pol-days').value, 10) || 30,
+    maxSizeMB: parseInt(document.getElementById('rec-pol-maxmb').value, 10) || 0,
+  };
+  try {
+    await req('/api/shares/recycle/policy', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Política de purga automática guardada', 'ok');
+    loadRecyclePolicy();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function purgeRecycleNow() {
+  const ok = await uiConfirm('Purgar Papelera SMB', '¿Ejecutar ahora la limpieza de archivos antiguos/excedentes en todas las papeleras .recycle?', true);
+  if (!ok) return;
+  try {
+    const r = await req('/api/shares/recycle/purge', { method: 'POST', body: '{}' });
+    const p = r.policy || {};
+    toast(`Purga completada: ${p.lastPurgedFiles || 0} archivos liberados (${formatBytes(p.lastFreedBytes || 0)})`, 'ok');
+    loadRecyclePolicy();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// --- Punto 6: Copias a la Nube Encriptadas (rclone) ---
+let cloudCache = { remotes: [], jobs: [], mounts: [] };
+
+async function loadCloudBackups() {
+  try {
+    const r = await req('/api/backups/cloud');
+    cloudCache = r;
+    const tag = document.getElementById('rclone-status-tag');
+    const btnInst = document.getElementById('btn-install-rclone');
+    if (tag) {
+      tag.className = 'status-tag ' + (r.installed ? 'status-green' : 'status-yellow');
+      tag.innerText = r.installed ? (r.version || 'RCLONE INSTALADO') : 'NO INSTALADO';
+    }
+    if (btnInst) btnInst.style.display = r.installed ? 'none' : 'inline-flex';
+    document.querySelector('#table-cloud-remotes tbody').innerHTML = (r.remotes || []).map(rem => {
+      const id = esc(rem.id);
+      return `<tr>
+        <td><b>${esc(rem.name)}</b></td>
+        <td><span class="badge-flag">${esc(String(rem.provider || '').toUpperCase())}</span></td>
+        <td><code>${esc(rem.bucket || rem.host || 'OAuth')}</code></td>
+        <td>${rem.cryptEnabled ? '<span class="status-tag status-green">AES Crypt</span>' : '<span class="status-tag">Plano</span>'}</td>
+        <td><div class="btn-group">
+          <button type="button" class="wb-btn" data-act="clrem-test" data-id="${id}">Probar</button>
+          <button type="button" class="wb-btn" data-act="clrem-edit" data-id="${id}">Editar</button>
+          <button type="button" class="wb-btn danger" data-act="clrem-del" data-id="${id}">Eliminar</button>
+        </div></td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="5" style="color:var(--text-dim);">Sin destinos nube — pulsa "+ Añadir Nube"</td></tr>';
+
+    const remNameById = {};
+    (r.remotes || []).forEach(x => { remNameById[x.id] = x.name; });
+    document.querySelector('#table-cloud-jobs tbody').innerHTML = (r.jobs || []).map(j => {
+      const id = esc(j.id);
+      const stCls = j.lastStatus === 'ok' ? 'status-green' : (j.lastStatus === 'error' ? 'status-red' : (j.lastStatus === 'running' ? 'status-yellow' : ''));
+      return `<tr>
+        <td><b>${esc(j.name)}</b></td>
+        <td><code>${esc(j.src)}</code></td>
+        <td><b>${esc(remNameById[j.remoteId] || j.remoteId)}:</b> <code>${esc(j.remotePath || '/')}</code></td>
+        <td>${esc(j.schedule)} ${j.schedule === 'daily' || j.schedule === 'weekly' ? esc(j.time || '') : ''}</td>
+        <td>${esc(j.lastRun || '-')}</td>
+        <td><span class="status-tag ${stCls}" title="${esc(j.lastMsg || '')}">${esc(j.lastStatus || 'idle')}</span></td>
+        <td><div class="btn-group">
+          <button type="button" class="wb-btn success" data-act="cljob-run" data-id="${id}">Ejecutar</button>
+          <button type="button" class="wb-btn" data-act="cljob-edit" data-id="${id}">Editar</button>
+          <button type="button" class="wb-btn danger" data-act="cljob-del" data-id="${id}">Eliminar</button>
+        </div></td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="7" style="color:var(--text-dim);">Sin tareas nube configuradas</td></tr>';
+  } catch (_) {}
+}
+
+async function installRclone() {
+  const m = (cloudCache.mounts && cloudCache.mounts[0]) || '/data';
+  try {
+    toast('Descargando y verificando SHA-256 de rclone...', 'info');
+    await req('/api/backups/cloud/install-rclone', { method: 'POST', body: JSON.stringify({ mount: m }) });
+    toast('rclone instalado y verificado correctamente', 'ok');
+    loadCloudBackups();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+function toggleCloudRemoteFields() {
+  const p = document.getElementById('clrem-prov').value;
+  document.getElementById('clrem-obj-fields').style.display = (p === 'b2' || p === 's3') ? 'block' : 'none';
+  document.getElementById('clrem-sftp-fields').style.display = p === 'sftp' ? 'block' : 'none';
+  document.getElementById('clrem-oauth-fields').style.display = (p === 'drive' || p === 'onedrive') ? 'block' : 'none';
+}
+
+function openCloudRemoteModal(id = '') {
+  const rem = id ? (cloudCache.remotes || []).find(x => x.id === id) : null;
+  document.getElementById('clrem-id').value = rem ? rem.id : '';
+  document.getElementById('clrem-name').value = rem ? rem.name : '';
+  document.getElementById('clrem-prov').value = rem ? rem.provider : 'b2';
+  document.getElementById('clrem-bucket').value = rem ? (rem.bucket || '') : '';
+  document.getElementById('clrem-endpoint').value = rem ? (rem.endpoint || '') : '';
+  document.getElementById('clrem-ak').value = rem ? (rem.accessKey || '') : '';
+  document.getElementById('clrem-sk').value = '';
+  document.getElementById('clrem-host').value = rem ? (rem.host || '') : '';
+  document.getElementById('clrem-port').value = rem && rem.port ? rem.port : 22;
+  document.getElementById('clrem-user').value = rem ? (rem.user || '') : '';
+  document.getElementById('clrem-pass').value = '';
+  document.getElementById('clrem-token').value = '';
+  const cryptOn = rem ? !!rem.cryptEnabled : true;
+  document.getElementById('clrem-crypt').checked = cryptOn;
+  document.getElementById('clrem-crypt-wrap').style.display = cryptOn ? 'flex' : 'none';
+  document.getElementById('clrem-cpass').value = '';
+  document.getElementById('clrem-csalt').value = '';
+  toggleCloudRemoteFields();
+  showModal('modal-cloud-remote');
+}
+
+async function submitCloudRemote(e) {
+  e.preventDefault();
+  const payload = {
+    id: document.getElementById('clrem-id').value,
+    name: document.getElementById('clrem-name').value.trim(),
+    provider: document.getElementById('clrem-prov').value,
+    bucket: document.getElementById('clrem-bucket').value.trim(),
+    endpoint: document.getElementById('clrem-endpoint').value.trim(),
+    accessKey: document.getElementById('clrem-ak').value.trim(),
+    secretKey: document.getElementById('clrem-sk').value,
+    host: document.getElementById('clrem-host').value.trim(),
+    port: parseInt(document.getElementById('clrem-port').value, 10) || 22,
+    user: document.getElementById('clrem-user').value.trim(),
+    password: document.getElementById('clrem-pass').value,
+    tokenJson: document.getElementById('clrem-token').value.trim(),
+    cryptEnabled: document.getElementById('clrem-crypt').checked,
+    cryptPass: document.getElementById('clrem-cpass').value,
+    cryptSalt: document.getElementById('clrem-csalt').value,
+  };
+  try {
+    await req('/api/backups/cloud/remote/save', { method: 'POST', body: JSON.stringify(payload) });
+    closeModal('modal-cloud-remote');
+    toast('Destino nube guardado', 'ok');
+    loadCloudBackups();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function testCloudRemote(id) {
+  try {
+    const r = await req('/api/backups/cloud/remote/test', { method: 'POST', body: JSON.stringify({ id }) });
+    toast(r.msg || 'Conexión nube OK', 'ok');
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function deleteCloudRemote(id) {
+  const ok = await uiConfirm('Eliminar Destino Nube', '¿Eliminar este destino nube?', true);
+  if (!ok) return;
+  try {
+    await req('/api/backups/cloud/remote/delete', { method: 'POST', body: JSON.stringify({ id }) });
+    toast('Destino nube eliminado', 'ok');
+    loadCloudBackups();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+function openCloudJobModal(id = '') {
+  const rems = cloudCache.remotes || [];
+  if (!rems.length) return toast('Crea primero un destino nube en "+ Añadir Nube"', 'warn');
+  document.getElementById('cljob-remote').innerHTML = rems.map(r => `<option value="${esc(r.id)}">${esc(r.name)} (${esc(r.provider)})</option>`).join('');
+  const j = id ? (cloudCache.jobs || []).find(x => x.id === id) : null;
+  document.getElementById('cljob-id').value = j ? j.id : '';
+  document.getElementById('cljob-name').value = j ? j.name : '';
+  if (j && j.remoteId) document.getElementById('cljob-remote').value = j.remoteId;
+  document.getElementById('cljob-src').value = j ? j.src : ((cloudCache.mounts && cloudCache.mounts[0]) || '/data');
+  document.getElementById('cljob-rpath').value = j ? (j.remotePath || '') : '';
+  document.getElementById('cljob-bw').value = j ? (j.bwLimit || '') : '';
+  document.getElementById('cljob-mode').value = j ? (j.mode || 'copy') : 'copy';
+  document.getElementById('cljob-sched').value = j ? (j.schedule || 'manual') : 'daily';
+  document.getElementById('cljob-time').value = j ? (j.time || '03:30') : '03:30';
+  document.getElementById('cljob-enabled').checked = j ? !!j.enabled : true;
+  showModal('modal-cloud-job');
+}
+
+async function submitCloudJob(e) {
+  e.preventDefault();
+  const payload = {
+    id: document.getElementById('cljob-id').value,
+    name: document.getElementById('cljob-name').value.trim(),
+    remoteId: document.getElementById('cljob-remote').value,
+    src: document.getElementById('cljob-src').value.trim(),
+    remotePath: document.getElementById('cljob-rpath').value.trim(),
+    bwLimit: document.getElementById('cljob-bw').value.trim(),
+    mode: document.getElementById('cljob-mode').value,
+    schedule: document.getElementById('cljob-sched').value,
+    time: document.getElementById('cljob-time').value,
+    enabled: document.getElementById('cljob-enabled').checked,
+  };
+  try {
+    await req('/api/backups/cloud/job/save', { method: 'POST', body: JSON.stringify(payload) });
+    closeModal('modal-cloud-job');
+    toast('Tarea nube guardada', 'ok');
+    loadCloudBackups();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function runCloudJob(id) {
+  try {
+    await req('/api/backups/cloud/job/run', { method: 'POST', body: JSON.stringify({ id }) });
+    toast('Copia a la nube iniciada en segundo plano', 'ok');
+    loadCloudBackups();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function deleteCloudJob(id) {
+  const ok = await uiConfirm('Eliminar Tarea Nube', '¿Eliminar esta tarea de copia nube?', true);
+  if (!ok) return;
+  try {
+    await req('/api/backups/cloud/job/delete', { method: 'POST', body: JSON.stringify({ id }) });
+    toast('Tarea nube eliminada', 'ok');
+    loadCloudBackups();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// --- Puntos 7, 8, 9: Puertos Panel, ACME Let's Encrypt, 2FA TOTP ---
+async function loadPanelPorts() {
+  try {
+    const r = await req('/api/system/ports');
+    document.getElementById('port-http').value = r.httpPort || 80;
+    document.getElementById('port-https').value = r.httpsPort || 443;
+  } catch (_) {}
+}
+
+async function savePanelPorts(e) {
+  e.preventDefault();
+  const httpPort = parseInt(document.getElementById('port-http').value, 10);
+  const httpsPort = parseInt(document.getElementById('port-https').value, 10);
+  try {
+    const r = await req('/api/system/ports', { method: 'POST', body: JSON.stringify({ httpPort, httpsPort }) });
+    if (r && r.restarting && r.newURL) {
+      toast('Puertos guardados. Reiniciando panel y redirigiendo...', 'ok');
+      setTimeout(() => { location.href = r.newURL; }, 2600);
+    } else {
+      toast('Puertos del panel actualizados', 'ok');
+    }
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function loadACME() {
+  try {
+    const r = await req('/api/system/acme');
+    const c = r.config || {};
+    window._jnACMEDDNSHost = r.ddnsHostname || '';
+    document.getElementById('acme-domain').value = c.domain || '';
+    document.getElementById('acme-email').value = c.email || '';
+    document.getElementById('acme-challenge').value = c.challengeType || 'http-01';
+    document.getElementById('acme-enabled').checked = !!c.enabled;
+    document.getElementById('acme-staging').checked = !!c.staging;
+    const tag = document.getElementById('acme-status-tag');
+    if (tag) {
+      tag.className = 'status-tag ' + (r.certActive ? 'status-green' : (c.lastStatus === 'error' ? 'status-red' : ''));
+      tag.innerText = r.certActive ? 'LET\'S ENCRYPT ACTIVO' : (c.lastStatus === 'error' ? 'ERROR ACME' : 'CA LOCAL');
+    }
+    const inf = document.getElementById('acme-exp-info');
+    if (inf) {
+      inf.innerText = c.expiresAt ? `Caduca: ${c.expiresAt}` : (c.lastError ? `Último error: ${c.lastError}` : '');
+    }
+  } catch (_) {}
+}
+
+function fillACMEFromDDNS() {
+  if (!window._jnACMEDDNSHost) return toast('Activa primero un dominio en RED → DDNS', 'warn');
+  document.getElementById('acme-domain').value = window._jnACMEDDNSHost;
+}
+
+async function saveACMEConfig(e) {
+  e.preventDefault();
+  const payload = {
+    enabled: document.getElementById('acme-enabled').checked,
+    domain: document.getElementById('acme-domain').value.trim(),
+    email: document.getElementById('acme-email').value.trim(),
+    challengeType: document.getElementById('acme-challenge').value,
+    staging: document.getElementById('acme-staging').checked,
+  };
+  try {
+    await req('/api/system/acme', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Configuración ACME guardada', 'ok');
+    loadACME();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function issueACMECert() {
+  const payload = {
+    enabled: true,
+    domain: document.getElementById('acme-domain').value.trim(),
+    email: document.getElementById('acme-email').value.trim(),
+    challengeType: document.getElementById('acme-challenge').value,
+    staging: document.getElementById('acme-staging').checked,
+  };
+  try {
+    toast('Solicitando certificado Let\'s Encrypt...', 'info');
+    await req('/api/system/acme/issue', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Certificado Let\'s Encrypt emitido y aplicado en caliente', 'ok');
+    loadACME();
+  } catch (err) { toast(err.message, 'err'); loadACME(); }
+}
+
+async function disableACMECert() {
+  try {
+    await req('/api/system/acme/disable', { method: 'POST', body: '{}' });
+    toast('Certificado revertido a CA local', 'ok');
+    loadACME();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function load2FA() {
+  try {
+    const r = await req('/api/auth/2fa');
+    const on = !!r.enabled;
+    const tag = document.getElementById('totp-status-tag');
+    if (tag) { tag.className = 'status-tag ' + (on ? 'status-green' : ''); tag.innerText = on ? 'ACTIVA' : 'DESACTIVADA'; }
+    document.getElementById('totp-off-box').style.display = on ? 'none' : 'block';
+    document.getElementById('totp-on-box').style.display = on ? 'block' : 'none';
+    const rc = document.getElementById('totp-rec-count');
+    if (rc) rc.innerText = String(r.recoveryCount || 0);
+    setSubtabDot('dot-adv-sec', on ? 'on' : '');
+  } catch (_) {}
+}
+
+async function start2FASetup() {
+  try {
+    const r = await req('/api/auth/2fa/setup', { method: 'POST', body: '{}' });
+    document.getElementById('totp-qr-img').src = r.qrPng;
+    document.getElementById('totp-secret-txt').innerText = r.secret;
+    document.getElementById('totp-setup-area').style.display = 'block';
+    document.getElementById('totp-recovery-box').style.display = 'none';
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function enable2FA(e) {
+  e.preventDefault();
+  const payload = {
+    password: document.getElementById('totp-en-pass').value,
+    code: document.getElementById('totp-en-code').value.trim(),
+  };
+  try {
+    const r = await req('/api/auth/2fa/enable', { method: 'POST', body: JSON.stringify(payload) });
+    document.getElementById('totp-en-pass').value = '';
+    document.getElementById('totp-en-code').value = '';
+    document.getElementById('totp-setup-area').style.display = 'none';
+    if (r.recoveryCodes && r.recoveryCodes.length) {
+      document.getElementById('totp-recovery-list').innerText = r.recoveryCodes.join('\n');
+      document.getElementById('totp-recovery-box').style.display = 'block';
+    }
+    toast('Autenticación 2FA activada correctamente', 'ok');
+    load2FA();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function disable2FA(e) {
+  e.preventDefault();
+  const payload = {
+    password: document.getElementById('totp-dis-pass').value,
+    code: document.getElementById('totp-dis-code').value.trim(),
+  };
+  try {
+    await req('/api/auth/2fa/disable', { method: 'POST', body: JSON.stringify(payload) });
+    document.getElementById('totp-dis-pass').value = '';
+    document.getElementById('totp-dis-code').value = '';
+    document.getElementById('totp-recovery-box').style.display = 'none';
+    toast('Autenticación 2FA desactivada', 'ok');
+    load2FA();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// --- Punto 10: Firewall (nftables) e IPs bloqueadas ---
+let fwCache = { rules: [], blockedIps: [] };
+
+async function loadFirewall() {
+  try {
+    const r = await req('/api/network/firewall');
+    const c = r.config || {};
+    fwCache = c;
+    document.getElementById('fw-enabled').checked = !!c.enabled;
+    document.getElementById('fw-policy').value = c.defaultPolicy || 'drop';
+    document.getElementById('fw-allow-lan').checked = c.allowLan !== false;
+    document.getElementById('fw-allow-panel').checked = c.allowPanelPorts !== false;
+    const tag = document.getElementById('fw-status-tag');
+    if (tag) { tag.className = 'status-tag ' + (c.enabled ? 'status-green' : ''); tag.innerText = c.enabled ? 'ACTIVO' : 'DESACTIVADO'; }
+    setSubtabDot('dot-net-fw', (c.enabled || (c.blockedIps && c.blockedIps.length)) ? 'on' : '');
+
+    document.querySelector('#table-fw-rules tbody').innerHTML = (c.rules || []).map(rl => `<tr>
+      <td><b>${esc(rl.name)}</b></td>
+      <td><code>${esc(String(rl.proto || '').toUpperCase())}</code></td>
+      <td><code>${esc(rl.port)}</code></td>
+      <td>${esc(rl.srcCidr || 'Cualquiera')}</td>
+      <td><span class="status-tag ${rl.action === 'accept' ? 'status-green' : 'status-red'}">${esc(String(rl.action || '').toUpperCase())}</span></td>
+      <td>${rl.enabled ? 'Activa' : 'Inactiva'}</td>
+      <td><div class="btn-group">
+        <button type="button" class="wb-btn" data-act="fw-rule-edit" data-id="${esc(rl.id)}">Editar</button>
+        <button type="button" class="wb-btn danger" data-act="fw-rule-del" data-id="${esc(rl.id)}">Eliminar</button>
+      </div></td>
+    </tr>`).join('') || '<tr><td colspan="7" style="color:var(--text-dim);">Sin reglas personalizadas</td></tr>';
+
+    const blkRows = [];
+    (r.loginBlockedIps || []).forEach(b => {
+      blkRows.push(`<tr>
+        <td><code>${esc(b.ip)}</code></td>
+        <td><span class="status-tag status-yellow">Fuerza Bruta Login</span></td>
+        <td>${Number(b.attempts || 8)} intentos fallidos</td>
+        <td>Expira ${esc(b.expires || '')}</td>
+        <td><button type="button" class="wb-btn primary" data-act="fw-unblock" data-ip="${esc(b.ip)}">Desbloquear</button></td>
+      </tr>`);
+    });
+    (c.blockedIps || []).forEach(b => {
+      blkRows.push(`<tr>
+        <td><code>${esc(b.ip)}</code></td>
+        <td><span class="status-tag status-red">Manual (nftables)</span></td>
+        <td>${esc(b.reason || '-')}</td>
+        <td>${esc(b.createdAt || '-')}</td>
+        <td><button type="button" class="wb-btn primary" data-act="fw-unblock" data-ip="${esc(b.ip)}">Desbloquear</button></td>
+      </tr>`);
+    });
+    document.querySelector('#table-fw-blocked tbody').innerHTML = blkRows.join('') || '<tr><td colspan="5" style="color:var(--text-dim);">No hay IPs bloqueadas actualmente</td></tr>';
+  } catch (_) {}
+}
+
+async function saveFirewallConfig(e) {
+  e.preventDefault();
+  const payload = {
+    enabled: document.getElementById('fw-enabled').checked,
+    defaultPolicy: document.getElementById('fw-policy').value,
+    allowLan: document.getElementById('fw-allow-lan').checked,
+    allowPanelPorts: document.getElementById('fw-allow-panel').checked,
+  };
+  try {
+    await req('/api/network/firewall/config', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Firewall nftables actualizado', 'ok');
+    loadFirewall();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+function openFWRuleModal(id = '') {
+  const rl = id ? (fwCache.rules || []).find(x => x.id === id) : null;
+  document.getElementById('fwr-id').value = rl ? rl.id : '';
+  document.getElementById('fwr-name').value = rl ? rl.name : '';
+  document.getElementById('fwr-proto').value = rl ? rl.proto : 'tcp';
+  document.getElementById('fwr-port').value = rl ? rl.port : '';
+  document.getElementById('fwr-src').value = rl ? (rl.srcCidr || '') : '';
+  document.getElementById('fwr-action').value = rl ? rl.action : 'accept';
+  document.getElementById('fwr-enabled').checked = rl ? !!rl.enabled : true;
+  showModal('modal-fw-rule');
+}
+
+async function addFWPreset(name, proto, port) {
+  try {
+    await req('/api/network/firewall/rule/save', { method: 'POST', body: JSON.stringify({ name, proto, port, action: 'accept', enabled: true }) });
+    toast(`Regla '${name}' añadida`, 'ok');
+    loadFirewall();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function submitFWRule(e) {
+  e.preventDefault();
+  const payload = {
+    id: document.getElementById('fwr-id').value,
+    name: document.getElementById('fwr-name').value.trim(),
+    proto: document.getElementById('fwr-proto').value,
+    port: document.getElementById('fwr-port').value.trim(),
+    srcCidr: document.getElementById('fwr-src').value.trim(),
+    action: document.getElementById('fwr-action').value,
+    enabled: document.getElementById('fwr-enabled').checked,
+  };
+  try {
+    await req('/api/network/firewall/rule/save', { method: 'POST', body: JSON.stringify(payload) });
+    closeModal('modal-fw-rule');
+    toast('Regla de firewall guardada', 'ok');
+    loadFirewall();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function deleteFWRule(id) {
+  try {
+    await req('/api/network/firewall/rule/delete', { method: 'POST', body: JSON.stringify({ id }) });
+    toast('Regla eliminada', 'ok');
+    loadFirewall();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function blockIPSubmit(e) {
+  e.preventDefault();
+  const payload = {
+    ip: document.getElementById('fw-block-ip').value.trim(),
+    reason: document.getElementById('fw-block-reason').value.trim(),
+  };
+  try {
+    await req('/api/network/firewall/block', { method: 'POST', body: JSON.stringify(payload) });
+    document.getElementById('fw-block-ip').value = '';
+    document.getElementById('fw-block-reason').value = '';
+    toast(`IP ${payload.ip} bloqueada en nftables`, 'ok');
+    loadFirewall();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function unblockIP(ip) {
+  try {
+    await req('/api/network/firewall/unblock', { method: 'POST', body: JSON.stringify({ ip }) });
+    toast(`IP ${ip} desbloqueada`, 'ok');
+    loadFirewall();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// --- Punto 11: WebDAV y SFTP ---
+async function loadWebDAV() {
+  try {
+    const r = await req('/api/shares/webdav');
+    const c = r.config || {};
+    document.getElementById('wd-enabled').checked = !!c.enabled;
+    document.getElementById('wd-tls').checked = c.tls !== false;
+    document.getElementById('wd-ro').checked = !!c.readOnly;
+    document.getElementById('wd-port').value = c.port || 5006;
+    document.getElementById('wd-root').value = c.rootPath || ((r.mounts && r.mounts[0]) || '/data');
+    document.getElementById('wd-user').value = c.username || 'admin';
+    document.getElementById('wd-pass').value = '';
+    const tag = document.getElementById('webdav-status-tag');
+    if (tag) { tag.className = 'status-tag ' + (r.running ? 'status-green' : ''); tag.innerText = r.running ? `ACTIVO (:${c.port || 5006})` : 'INACTIVO'; }
+    const proto = c.tls !== false ? 'https' : 'http';
+    const prev = document.getElementById('wd-url-preview');
+    if (prev) prev.innerText = c.enabled ? `URL WebDAV: ${proto}://${location.hostname}:${c.port || 5006}/` : '';
+    setSubtabDot('dot-shr-webdav', c.enabled ? 'on' : '');
+  } catch (_) {}
+}
+
+async function saveWebDAV(e) {
+  e.preventDefault();
+  const payload = {
+    enabled: document.getElementById('wd-enabled').checked,
+    tls: document.getElementById('wd-tls').checked,
+    readOnly: document.getElementById('wd-ro').checked,
+    port: parseInt(document.getElementById('wd-port').value, 10) || 5006,
+    rootPath: document.getElementById('wd-root').value.trim(),
+    username: document.getElementById('wd-user').value.trim(),
+    password: document.getElementById('wd-pass').value,
+  };
+  try {
+    await req('/api/shares/webdav', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Configuración WebDAV aplicada', 'ok');
+    loadWebDAV();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function loadSFTP() {
+  try {
+    const r = await req('/api/shares/sftp');
+    const c = r.config || {};
+    document.getElementById('sftp-enabled').checked = !!c.enabled;
+    document.getElementById('sftp-chroot').checked = !!c.chrootEnabled;
+    document.getElementById('sftp-root').value = c.rootPath || ((r.mounts && r.mounts[0]) || '/data');
+    document.getElementById('sftp-users').value = c.allowUsers || '';
+    const tag = document.getElementById('sftp-status-tag');
+    if (tag) { tag.className = 'status-tag ' + (c.enabled && r.sshActive ? 'status-green' : ''); tag.innerText = c.enabled ? (r.sshActive ? 'ACTIVO (:22)' : 'CONFIGURADO') : 'INACTIVO'; }
+  } catch (_) {}
+}
+
+async function saveSFTP(e) {
+  e.preventDefault();
+  const payload = {
+    enabled: document.getElementById('sftp-enabled').checked,
+    chrootEnabled: document.getElementById('sftp-chroot').checked,
+    rootPath: document.getElementById('sftp-root').value.trim(),
+    allowUsers: document.getElementById('sftp-users').value.trim(),
+  };
+  try {
+    await req('/api/shares/sftp', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Configuración SFTP guardada', 'ok');
+    loadSFTP();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// --- Punto 12: Enlaces Temporales Públicos ---
+let publicLinksCache = [];
+
+function buildPublicLinkURL(id) {
+  return `${location.origin}/s/${id}`;
+}
+
+async function loadPublicLinks() {
+  const tbody = document.querySelector('#table-public-links tbody');
+  if (!tbody) return;
+  try {
+    const r = await req('/api/files/links');
+    publicLinksCache = r.links || [];
+    tbody.innerHTML = publicLinksCache.map(l => {
+      const dlTxt = l.maxDownloads > 0 ? `${l.downloads}/${l.maxDownloads}` : `${l.downloads} (∞)`;
+      return `<tr>
+        <td><b>${l.isDir ? '📁' : '📄'} ${esc(l.name)}</b></td>
+        <td><code>${esc(l.path)}</code></td>
+        <td>${l.hasPassword ? '<span class="status-tag status-green">Protegido</span>' : 'Abierto'}</td>
+        <td>${dlTxt}</td>
+        <td>${l.expiresAt ? esc(l.expiresAt.replace('T', ' ').slice(0, 16)) : 'Sin límite'}</td>
+        <td><div class="btn-group">
+          <button type="button" class="wb-btn primary" data-act="plink-copy" data-id="${esc(l.id)}">Copiar URL</button>
+          <button type="button" class="wb-btn danger" data-act="plink-del" data-id="${esc(l.id)}">Revocar</button>
+        </div></td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="6" style="color:var(--text-dim);">Sin enlaces temporales activos — pulsa 🔗 en cualquier archivo o carpeta</td></tr>';
+  } catch (_) {}
+}
+
+function openShareLinkModal(path) {
+  document.getElementById('slink-path').value = path;
+  document.getElementById('slink-path-lbl').innerText = path;
+  document.getElementById('slink-hours').value = 24;
+  document.getElementById('slink-maxdl').value = 0;
+  document.getElementById('slink-pass').value = '';
+  document.getElementById('slink-result-wrap').style.display = 'none';
+  showModal('modal-share-link');
+}
+
+async function submitShareLink(e) {
+  e.preventDefault();
+  const payload = {
+    path: document.getElementById('slink-path').value,
+    expireHours: parseInt(document.getElementById('slink-hours').value, 10) || 0,
+    maxDownloads: parseInt(document.getElementById('slink-maxdl').value, 10) || 0,
+    password: document.getElementById('slink-pass').value,
+  };
+  try {
+    const r = await req('/api/files/links/create', { method: 'POST', body: JSON.stringify(payload) });
+    const url = buildPublicLinkURL(r.link.id);
+    document.getElementById('slink-result-url').value = url;
+    document.getElementById('slink-result-wrap').style.display = 'block';
+    toast('Enlace temporal generado', 'ok');
+    loadPublicLinks();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+function copyShareLinkResult() {
+  const inp = document.getElementById('slink-result-url');
+  if (inp && inp.value) {
+    navigator.clipboard?.writeText(inp.value).then(() => toast('Enlace copiado', 'ok')).catch(() => { inp.select(); document.execCommand('copy'); toast('Enlace copiado', 'ok'); });
+  }
+}
+
+function copyPublicLinkById(id) {
+  const url = buildPublicLinkURL(id);
+  navigator.clipboard?.writeText(url).then(() => toast('Enlace copiado al portapapeles', 'ok')).catch(() => toast(url, 'info'));
+}
+
+async function deletePublicLink(id) {
+  try {
+    await req('/api/files/links/delete', { method: 'POST', body: JSON.stringify({ id }) });
+    toast('Enlace revocado', 'ok');
+    loadPublicLinks();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function prunePublicLinks() {
+  try {
+    const r = await req('/api/files/links/prune', { method: 'POST', body: '{}' });
+    toast(`Limpieza completada (${r.removed || 0} enlaces eliminados)`, 'ok');
+    loadPublicLinks();
+  } catch (err) { toast(err.message, 'err'); }
 }

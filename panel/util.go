@@ -262,16 +262,52 @@ func saveJSON(name string, v any) error {
 	return nil
 }
 
+func writeFileAtomic(p string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".jn-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // ---------------------------------------------------------------- autenticacion
 
 type authConf struct {
-	User           string `json:"user"`
-	Salt           string `json:"salt"`
-	Hash           string `json:"hash"`
-	Iter           int    `json:"iter"`
-	MustChange     bool   `json:"mustChange"`
-	SetupDone      bool   `json:"setupDone,omitempty"`
-	IdleTimeoutMin *int   `json:"idleTimeoutMin,omitempty"`
+	User               string   `json:"user"`
+	Salt               string   `json:"salt"`
+	Hash               string   `json:"hash"`
+	Iter               int      `json:"iter"`
+	MustChange         bool     `json:"mustChange"`
+	SetupDone          bool     `json:"setupDone,omitempty"`
+	IdleTimeoutMin     *int     `json:"idleTimeoutMin,omitempty"`
+	TOTPEnabled        bool     `json:"totpEnabled,omitempty"`
+	TOTPSecret         string   `json:"totpSecret,omitempty"`
+	TOTPPendingSecret  string   `json:"totpPendingSecret,omitempty"`
+	TOTPLastStep       int64    `json:"totpLastStep,omitempty"`
+	TOTPRecoveryHashes []string `json:"totpRecoveryHashes,omitempty"`
 }
 
 type sessionRec struct {
@@ -451,6 +487,47 @@ var loginFails = struct {
 	m map[string][]time.Time
 }{m: map[string][]time.Time{}}
 
+type loginBlockedInfo struct {
+	IP       string `json:"ip"`
+	Attempts int    `json:"attempts"`
+	Expires  string `json:"expires"`
+}
+
+func getLoginBlockedIPs() []loginBlockedInfo {
+	now := time.Now()
+	loginFails.Lock()
+	defer loginFails.Unlock()
+	var out []loginBlockedInfo
+	for ip, list := range loginFails.m {
+		var keep []time.Time
+		for _, t := range list {
+			if now.Sub(t) < 5*time.Minute {
+				keep = append(keep, t)
+			}
+		}
+		if len(keep) == 0 {
+			delete(loginFails.m, ip)
+			continue
+		}
+		loginFails.m[ip] = keep
+		if len(keep) >= 8 {
+			exp := keep[0].Add(5 * time.Minute)
+			out = append(out, loginBlockedInfo{
+				IP:       ip,
+				Attempts: len(keep),
+				Expires:  exp.Format("15:04:05"),
+			})
+		}
+	}
+	return out
+}
+
+func clearLoginFailIP(ip string) {
+	loginFails.Lock()
+	delete(loginFails.m, strings.TrimSpace(ip))
+	loginFails.Unlock()
+}
+
 func issueSessionLocked(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	for k, s := range sessions {
@@ -533,6 +610,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		User     string `json:"user"`
 		Password string `json:"password"`
+		TOTP     string `json:"totp"`
 		Force    bool   `json:"force"`
 	}
 	if err := readJSON(r, &req); err != nil {
@@ -543,6 +621,27 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(700 * time.Millisecond)
 		writeJSON(w, 401, H{"error": "Usuario o clave incorrectos"})
 		return
+	}
+	authMu.Lock()
+	totpOn := auth.TOTPEnabled && auth.TOTPSecret != ""
+	authMu.Unlock()
+	if totpOn {
+		code := strings.TrimSpace(req.TOTP)
+		if code == "" {
+			// No consumir intento de fuerza bruta al solicitar el segundo factor
+			loginFails.Lock()
+			if list := loginFails.m[ip]; len(list) > 0 {
+				loginFails.m[ip] = list[:len(list)-1]
+			}
+			loginFails.Unlock()
+			writeJSON(w, 401, H{"totpRequired": true, "error": "Introduce tu código 2FA (6 dígitos) o un código de recuperación"})
+			return
+		}
+		if !verifyAndConsumeTOTPOrRecovery(code) {
+			time.Sleep(700 * time.Millisecond)
+			writeJSON(w, 401, H{"totpRequired": true, "error": "Código 2FA inválido o ya utilizado"})
+			return
+		}
 	}
 	// Login correcto: limpiar fallos registrados para esta IP
 	loginFails.Lock()
@@ -730,6 +829,7 @@ func getSession(r *http.Request) (any, error) {
 		"mock":           mock,
 		"devMode":        devLogEnabled(),
 		"idleTimeoutMin": getIdleTimeoutMinLocked(),
+		"totpEnabled":    auth.TOTPEnabled,
 	}, nil
 }
 
@@ -940,6 +1040,12 @@ func generateLeafCertSignedByCA(caCert *x509.Certificate, caKey *ecdsa.PrivateKe
 }
 
 func loadOrCreateCert() (tls.Certificate, error) {
+	if ac, ok := loadACMECertIfValid(); ok {
+		tlsCertMu.Lock()
+		activeCert = &ac
+		tlsCertMu.Unlock()
+		return ac, nil
+	}
 	caCert, caKey, err := loadOrCreateCA()
 	if err != nil {
 		return tls.Certificate{}, err

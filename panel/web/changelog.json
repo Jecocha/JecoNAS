@@ -8,6 +8,27 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.13.0",
+      "type": "minor",
+      "date": "2026-12-03",
+      "title": "Volúmenes no-Btrfs, ampliación Btrfs/RAID, cuotas y purga papelera, nube rclone, puertos/ACME/2FA/Firewall, WebDAV/SFTP, Time Machine y enlaces temporales",
+      "changes": [
+        "Redirección automática al aplicar una IP estática nueva en RED -> Interfaces / Bonding / Bridge.",
+        "Montaje y lectura de volúmenes no-Btrfs (NTFS/ntfs3, ext4/ext3/ext2, exFAT y FAT32) en bahías internas y USB (solo lectura por defecto o R/W controlada), exploración directa y uso como origen de copias.",
+        "Ampliación en caliente de volúmenes Btrfs (+ Añadir disco, con espejo automático del SO en RN104 y rebalanceo opcional a RAID1) y migración/expansión de arrays mdadm (RAID1 -> RAID5 -> RAID6 y --size=max + resize).",
+        "Cuotas de espacio (Btrfs qgroups + dfree por carpeta SMB sin dependencias Python en RN104) y purga automática programada de papelera SMB (.recycle) por antigüedad/tamaño.",
+        "Copias a la nube encriptadas con rclone (Backblaze B2, S3/R2, Google Drive, OneDrive y SFTP) con instalación en 1 clic verificada por SHA-256 (0 KB en NAND en RN104) y cifrado extremo a extremo rclone crypt.",
+        "Puertos HTTP/HTTPS configurables desde AVANZADO -> Seguridad y Acceso, certificados HTTPS automáticos Let's Encrypt / ACME v2 (http-01 y dns-01 integrado con DuckDNS/Cloudflare) y autenticación en dos pasos 2FA TOTP (RFC 6238 + QR + códigos de recuperación).",
+        "Gestor de Firewall (nftables en tabla independiente jeconas_fw) y control unificado de IPs bloqueadas (fuerza bruta en login + bloqueo manual) en RED -> Firewall y Bloqueos.",
+        "Apple Time Machine completo (vfs_fruit + tamaño máximo + anuncio mDNS _adisk._tcp), servidor WebDAV nativo en Go (RFC 4918), servidor SFTP (OpenSSH internal-sftp con chroot) y compartición por enlace temporal (/s/{token}) con contraseña, caducidad y ZIP al vuelo para carpetas."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.12.0",
       "type": "minor",
       "date": "2026-12-03",

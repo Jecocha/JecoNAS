@@ -49,8 +49,8 @@ var devLog = struct {
 }{}
 
 var (
-	reDevJSONSecret   = regexp.MustCompile(`(?i)"(password|passwd|pass|pwd|token|secret|webhook|priv|privatekey|psk|cookie|authorization|jnsid|smbpass|old|new|clientsecret|apikey)"\s*:\s*"(?:[^"\\]|\\.)*"`)
-	reDevKVSecret     = regexp.MustCompile(`(?i)\b(password|passwd|pass|pwd|token|secret|webhook|psk|cookie|authorization|jnsid|smbpass)\s*([=:])\s*([^\s,&;"]+)`)
+	reDevJSONSecret   = regexp.MustCompile(`(?i)"(password|passwd|pass|pwd|token|tokenjson|secret|secretkey|cryptpass|cryptsalt|totp|recoverycodes|webhook|priv|privatekey|psk|cookie|authorization|jnsid|smbpass|old|new|clientsecret|apikey)"\s*:\s*"(?:[^"\\]|\\.)*"`)
+	reDevKVSecret     = regexp.MustCompile(`(?i)\b(password|passwd|pass|pwd|token|secret|totp|webhook|psk|cookie|authorization|jnsid|smbpass)\s*([=:])\s*([^\s,&;"]+)`)
 	reDevBearerSecret = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*`)
 	reDevPassPrefix   = regexp.MustCompile(`(?i)\bpass:[^\s"']+`)
 	reDevSafeHost     = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)

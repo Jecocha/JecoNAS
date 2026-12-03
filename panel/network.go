@@ -395,6 +395,23 @@ func applyIfaceInternal(iface string, conf NetConf, deferReload bool) error {
 	return doReload()
 }
 
+func ifaceCurrentIPv4(iface string) string {
+	if !mock {
+		if ifc, err := net.InterfaceByName(iface); err == nil {
+			if addrs, err := ifc.Addrs(); err == nil {
+				for _, a := range addrs {
+					if ipn, ok := a.(*net.IPNet); ok {
+						if v4 := ipn.IP.To4(); v4 != nil && !v4.IsLinkLocalUnicast() {
+							return v4.String()
+						}
+					}
+				}
+			}
+		}
+	}
+	return parseNetworkFile(iface).Address
+}
+
 func postIface(r *http.Request) (any, error) {
 	var req struct {
 		Iface string `json:"iface"`
@@ -403,7 +420,19 @@ func postIface(r *http.Request) (any, error) {
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	return nil, applyIfaceInternal(req.Iface, req.NetConf, false)
+	prevIP := ifaceCurrentIPv4(req.Iface)
+	newIP := strings.TrimSpace(req.Address)
+	deferReload := !mock && req.Mode == "static" && newIP != "" && prevIP != "" && newIP != prevIP
+	if err := applyIfaceInternal(req.Iface, req.NetConf, deferReload); err != nil {
+		return nil, err
+	}
+	return H{
+		"ok":     true,
+		"iface":  req.Iface,
+		"mode":   req.Mode,
+		"prevIP": prevIP,
+		"newIP":  newIP,
+	}, nil
 }
 
 func postBond(r *http.Request) (any, error) {

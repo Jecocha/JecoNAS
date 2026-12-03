@@ -424,6 +424,10 @@ type Volume struct {
 	Source         string `json:"source"`
 	Label          string `json:"label"`
 	UUID           string `json:"uuid"`
+	Fstype         string `json:"fstype"`
+	IsBtrfs        bool   `json:"isBtrfs"`
+	ReadOnly       bool   `json:"readOnly"`
+	Removable      bool   `json:"removable"`
 	Size           uint64 `json:"size"`
 	Used           uint64 `json:"used"`
 	Avail          uint64 `json:"avail"`
@@ -433,6 +437,39 @@ type Volume struct {
 	BalanceRunning bool   `json:"balanceRunning"`
 	Mounted        bool   `json:"mounted"`
 	Dev            string `json:"dev"`
+}
+
+var supportedVolumeFS = map[string]bool{
+	"btrfs": true,
+	"ext4":  true,
+	"ext3":  true,
+	"ext2":  true,
+	"ntfs":  true,
+	"ntfs3": true,
+	"exfat": true,
+	"vfat":  true,
+}
+
+func procMountROMap() map[string]bool {
+	roMap := map[string]bool{}
+	b, err := os.ReadFile("/proc/mounts")
+	if err != nil {
+		return roMap
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		mp := filepath.Clean(unescapeProcMountPath(fields[1]))
+		for _, opt := range strings.Split(fields[3], ",") {
+			if opt == "ro" {
+				roMap[mp] = true
+				break
+			}
+		}
+	}
+	return roMap
 }
 
 func volumes() []Volume {
@@ -448,6 +485,17 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 	}
 	var vs []Volume
 	idxByUUID := map[string]int{}
+	roMap := procMountROMap()
+	sysMds := map[string]bool{"md0": true, "md1": true}
+	sysParts := map[string]bool{}
+	for _, a := range parseMdstat() {
+		if isSystemArray(a.Name) {
+			sysMds[a.Name] = true
+			for _, m := range a.Devices {
+				sysParts[m.Name] = true
+			}
+		}
+	}
 	populateMounted := func(v *Volume) {
 		var st syscall.Statfs_t
 		if syscall.Statfs(v.Mount, &st) == nil {
@@ -455,39 +503,77 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 			v.Avail = st.Bavail * uint64(st.Bsize)
 			v.Used = v.Size - st.Bfree*uint64(st.Bsize)
 		}
-		out, _ := run("btrfs", "scrub", "status", v.Mount)
-		v.Scrub = strings.TrimSpace(out)
-		v.Running = strings.Contains(out, "running")
-		bout, _ := run("btrfs", "balance", "status", v.Mount)
-		v.Balance = strings.TrimSpace(strings.SplitN(strings.TrimSpace(bout), "\n", 2)[0])
-		v.BalanceRunning = strings.Contains(strings.ToLower(bout), "in progress") || strings.Contains(strings.ToLower(bout), "running")
+		v.ReadOnly = roMap[filepath.Clean(v.Mount)]
+		if v.IsBtrfs {
+			out, _ := run("btrfs", "scrub", "status", v.Mount)
+			v.Scrub = strings.TrimSpace(out)
+			v.Running = strings.Contains(out, "running")
+			bout, _ := run("btrfs", "balance", "status", v.Mount)
+			v.Balance = strings.TrimSpace(strings.SplitN(strings.TrimSpace(bout), "\n", 2)[0])
+			v.BalanceRunning = strings.Contains(strings.ToLower(bout), "in progress") || strings.Contains(strings.ToLower(bout), "running")
+		} else {
+			v.Scrub = "-"
+			v.Balance = "-"
+		}
 	}
-	var walk func(ds []lsblkDev)
-	walk = func(ds []lsblkDev) {
+	var walk func(ds []lsblkDev, parentTran string)
+	walk = func(ds []lsblkDev, parentTran string) {
 		for _, d := range ds {
-			if d.Fstype == "btrfs" && d.UUID != "" {
-				if idx, ok := idxByUUID[d.UUID]; ok {
-					// En JBOD Btrfs multi-disco, lsblk solo informa mountpoint en uno de los miembros
-					if !vs[idx].Mounted && d.Mountpoint != "" {
-						vs[idx].Source = "/dev/" + d.Name
-						vs[idx].Dev = d.Name
-						vs[idx].Mount = d.Mountpoint
-						vs[idx].Mounted = true
-						populateMounted(&vs[idx])
+			tran := strings.ToLower(d.Tran)
+			if tran == "" {
+				tran = parentTran
+			}
+			fst := strings.ToLower(strings.TrimSpace(d.Fstype))
+			if supportedVolumeFS[fst] && !sysMds[d.Name] && !sysParts[d.Name] {
+				if d.Mountpoint != "" && (isSystemMount(d.Mountpoint) || strings.HasPrefix(d.Mountpoint, "/boot/") || isForbiddenSystemPrefix(d.Mountpoint)) {
+					walk(d.Children, tran)
+					continue
+				}
+				// Omitir particiones EFI pequeñas no montadas
+				if fst == "vfat" && strings.EqualFold(d.Label, "EFI") && d.Mountpoint == "" {
+					walk(d.Children, tran)
+					continue
+				}
+				if fst == "btrfs" && d.UUID != "" {
+					if idx, ok := idxByUUID[d.UUID]; ok {
+						// En JBOD Btrfs multi-disco, lsblk solo informa mountpoint en uno de los miembros
+						if !vs[idx].Mounted && d.Mountpoint != "" {
+							vs[idx].Source = "/dev/" + d.Name
+							vs[idx].Dev = d.Name
+							vs[idx].Mount = d.Mountpoint
+							vs[idx].Mounted = true
+							populateMounted(&vs[idx])
+						}
+					} else {
+						sz, _ := d.Size.Int64()
+						v := Volume{
+							Source: "/dev/" + d.Name, Dev: d.Name, Label: d.Label, UUID: d.UUID,
+							Fstype: "btrfs", IsBtrfs: true, Removable: tran == "usb",
+							Mount: d.Mountpoint, Mounted: d.Mountpoint != "", Size: uint64(sz),
+						}
+						if v.Mounted {
+							populateMounted(&v)
+						}
+						idxByUUID[d.UUID] = len(vs)
+						vs = append(vs, v)
 					}
-				} else {
-					v := Volume{Source: "/dev/" + d.Name, Dev: d.Name, Label: d.Label, UUID: d.UUID, Mount: d.Mountpoint, Mounted: d.Mountpoint != ""}
+				} else if fst != "btrfs" {
+					sz, _ := d.Size.Int64()
+					v := Volume{
+						Source: "/dev/" + d.Name, Dev: d.Name, Label: d.Label, UUID: d.UUID,
+						Fstype: fst, IsBtrfs: false, Removable: tran == "usb",
+						Mount: d.Mountpoint, Mounted: d.Mountpoint != "", Size: uint64(sz),
+					}
 					if v.Mounted {
 						populateMounted(&v)
 					}
-					idxByUUID[d.UUID] = len(vs)
 					vs = append(vs, v)
 				}
 			}
-			walk(d.Children)
+			walk(d.Children, tran)
 		}
 	}
-	walk(allDevs)
+	walk(allDevs, "")
 	return vs
 }
 
@@ -1034,23 +1120,71 @@ func validateMountExistingVolume(devOrUUID, name string) (*Volume, error) {
 	if vol == nil || vol.Mounted {
 		return nil, bad("volumen no encontrado o ya montado")
 	}
-	if vol.UUID == "" || strings.ContainsAny(vol.UUID, " \t\r\n") {
+	if vol.IsBtrfs && (vol.UUID == "" || strings.ContainsAny(vol.UUID, " \t\r\n")) {
 		return nil, bad("el volumen no tiene un UUID válido")
+	}
+	if !vol.IsBtrfs && !reDevOrPart.MatchString(vol.Dev) {
+		return nil, bad("dispositivo inválido para montaje")
 	}
 	return vol, nil
 }
 
 func mountExistingVolumeInternal(vol *Volume, name string) (string, error) {
+	isBtrfs := vol.IsBtrfs || vol.Fstype == "" || vol.Fstype == "btrfs"
+	return mountExistingVolumeWithOptions(vol, name, !isBtrfs, isBtrfs)
+}
+
+func mountExistingVolumeWithOptions(vol *Volume, name string, readOnly bool, persist bool) (string, error) {
 	mp := "/" + name
+	isBtrfs := vol.IsBtrfs || vol.Fstype == "" || vol.Fstype == "btrfs"
 	if mock {
-		mockMountVolume(vol.Dev, mp, true)
+		mockMountVolumeMode(vol.Dev, mp, true, readOnly)
 		return mp, nil
 	}
 	os.MkdirAll(sysPath(mp), 0o755)
-	if err := fstabAdd(vol.UUID, mp); err != nil {
-		return "", err
+	if isBtrfs {
+		if err := fstabAdd(vol.UUID, mp); err != nil {
+			return "", err
+		}
+		if _, err := run("mount", mp); err != nil {
+			return "", err
+		}
+		return mp, nil
 	}
-	if _, err := run("mount", mp); err != nil {
+
+	fsType := strings.ToLower(strings.TrimSpace(vol.Fstype))
+	switch fsType {
+	case "ntfs", "ntfs3":
+		_, _ = run("modprobe", "ntfs3")
+		fsType = "ntfs3"
+	case "exfat":
+		_, _ = run("modprobe", "exfat")
+	case "vfat":
+		_, _ = run("modprobe", "vfat")
+	}
+	modeOpt := "ro"
+	if !readOnly {
+		modeOpt = "rw"
+	}
+	opts := modeOpt + ",nosuid,nodev"
+	if fsType == "ntfs3" || fsType == "exfat" || fsType == "vfat" {
+		opts += ",uid=0,gid=100,umask=0002"
+	}
+	if persist && vol.UUID != "" && !strings.ContainsAny(vol.UUID, " \t\r\n") {
+		if err := fstabAddWithFS(vol.UUID, mp, fsType, opts+",nofail,x-systemd.device-timeout=30s"); err != nil {
+			return "", err
+		}
+		if _, err := run("mount", mp); err != nil {
+			return "", err
+		}
+		return mp, nil
+	}
+	if _, err := run("mount", "-t", fsType, "-o", opts, "/dev/"+vol.Dev, mp); err != nil {
+		if fsType == "ntfs3" {
+			if _, err2 := run("mount", "-t", "ntfs-3g", "-o", opts, "/dev/"+vol.Dev, mp); err2 == nil {
+				return mp, nil
+			}
+		}
 		return "", err
 	}
 	return mp, nil
@@ -1058,7 +1192,12 @@ func mountExistingVolumeInternal(vol *Volume, name string) (string, error) {
 
 func postMount(r *http.Request) (any, error) {
 	defer invalidateHomeCache()
-	var req struct{ Dev, Name string }
+	var req struct {
+		Dev      string `json:"dev"`
+		Name     string `json:"name"`
+		ReadOnly *bool  `json:"readOnly"`
+		Persist  bool   `json:"persist"`
+	}
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
@@ -1066,14 +1205,19 @@ func postMount(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	mp, err := mountExistingVolumeInternal(vol, req.Name)
+	isBtrfs := vol.IsBtrfs || vol.Fstype == "" || vol.Fstype == "btrfs"
+	ro := !isBtrfs
+	if req.ReadOnly != nil {
+		ro = *req.ReadOnly
+	}
+	if isBtrfs {
+		ro = false
+	}
+	mp, err := mountExistingVolumeWithOptions(vol, req.Name, ro, isBtrfs || req.Persist)
 	if err != nil {
 		return nil, err
 	}
-	if mock {
-		return H{"ok": true, "mount": mp}, nil
-	}
-	return nil, nil
+	return H{"ok": true, "mount": mp, "readOnly": ro, "fstype": vol.Fstype}, nil
 }
 
 var mountsMu sync.Mutex
@@ -1129,7 +1273,11 @@ func deleteSavedMount(uuid, mp string) {
 }
 
 func fstabAdd(uuid, mp string) error {
-	line := fmt.Sprintf("UUID=%s %s btrfs defaults,noatime,nosuid,nodev,nofail,x-systemd.device-timeout=60s 0 0", uuid, mp)
+	return fstabAddWithFS(uuid, mp, "btrfs", "defaults,noatime,nosuid,nodev,nofail,x-systemd.device-timeout=60s")
+}
+
+func fstabAddWithFS(uuid, mp, fstype, opts string) error {
+	line := fmt.Sprintf("UUID=%s %s %s %s 0 0", uuid, mp, fstype, opts)
 	fs := readSys("/etc/fstab")
 	var out []string
 	replaced := false
@@ -1156,7 +1304,7 @@ func fstabAdd(uuid, mp string) error {
 	}
 	txt := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n"
 	err := writeSys("/etc/fstab", txt, 0o644)
-	if err == nil {
+	if err == nil && fstype == "btrfs" {
 		recordSavedMount(uuid, mp)
 	}
 	if !mock {
@@ -1617,6 +1765,232 @@ func postArrayMember(r *http.Request) (any, error) {
 	}
 }
 
+func postArrayGrow(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
+	var req struct {
+		Array       string `json:"array"`
+		Action      string `json:"action"`      // migrate | expand
+		TargetLevel string `json:"targetLevel"` // raid1 | raid5 | raid6
+		Device      string `json:"device"`
+		Confirm     string `json:"confirm"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	if !reMdName.MatchString(req.Array) {
+		return nil, bad("array invalido")
+	}
+	if isSystemArray(req.Array) {
+		return nil, bad("no se permite migrar o redimensionar el array de sistema %s", req.Array)
+	}
+	if req.Confirm != req.Array {
+		return nil, bad("escribe '%s' para confirmar la operación sobre %s", req.Array, req.Array)
+	}
+	var targetArr *MdArray
+	for _, a := range parseMdstat() {
+		if a.Name == req.Array {
+			ac := a
+			targetArr = &ac
+			break
+		}
+	}
+	if targetArr == nil {
+		return nil, bad("array no encontrado: %s", req.Array)
+	}
+	for _, d := range targetArr.Devices {
+		if d.Faulty {
+			return nil, bad("el array %s tiene un disco fallido (%s); repáralo antes de expandir o migrar", req.Array, d.Name)
+		}
+	}
+	if targetArr.Action != "" {
+		return nil, bad("el array %s ya está ejecutando una tarea (%s)", req.Array, targetArr.Action)
+	}
+
+	switch req.Action {
+	case "expand":
+		if mock {
+			return H{"ok": true, "steps": mockArrayGrow(req.Array, "expand", "", "")}, nil
+		}
+		if _, err := runCtx(5*time.Minute, "", "mdadm", "--grow", "/dev/"+req.Array, "--size=max"); err != nil {
+			return nil, fmt.Errorf("error expandiendo tamaño de /dev/%s: %w", req.Array, err)
+		}
+		steps := []string{"mdadm --grow /dev/" + req.Array + " --size=max"}
+		for _, v := range volumes() {
+			if v.Mounted && (v.Dev == req.Array || v.Source == "/dev/"+req.Array) {
+				if v.IsBtrfs {
+					if _, err := runCtx(5*time.Minute, "", "btrfs", "filesystem", "resize", "max", v.Mount); err != nil {
+						return nil, fmt.Errorf("array expandido pero falló resize Btrfs en %s: %w", v.Mount, err)
+					}
+					steps = append(steps, "btrfs filesystem resize max "+v.Mount)
+				} else if v.Fstype == "ext4" || v.Fstype == "ext3" || v.Fstype == "ext2" {
+					if _, err := runCtx(5*time.Minute, "", "resize2fs", "/dev/"+req.Array); err != nil {
+						return nil, fmt.Errorf("array expandido pero falló resize2fs en /dev/%s: %w", req.Array, err)
+					}
+					steps = append(steps, "resize2fs /dev/"+req.Array)
+				}
+			}
+		}
+		return H{"ok": true, "steps": steps}, nil
+
+	case "migrate":
+		cur := strings.ToLower(targetArr.Level)
+		tgt := strings.ToLower(strings.TrimSpace(req.TargetLevel))
+		if tgt == "" {
+			tgt = cur
+		}
+		validTrans := (cur == "raid1" && (tgt == "raid1" || tgt == "raid5")) ||
+			(cur == "raid5" && (tgt == "raid5" || tgt == "raid6"))
+		if !validTrans {
+			return nil, bad("transición RAID no soportada (%s -> %s); permitidas: raid1->raid1/raid5, raid5->raid5/raid6", cur, tgt)
+		}
+		if req.Device != "" {
+			free := map[string]bool{}
+			for _, f := range freeDevices() {
+				free[f["name"].(string)] = true
+			}
+			if !free[req.Device] {
+				return nil, bad("el disco %s no está libre", req.Device)
+			}
+		}
+		activeCnt := 0
+		for _, d := range targetArr.Devices {
+			if !d.Faulty && !d.Spare {
+				activeCnt++
+			}
+		}
+		totalAfter := len(targetArr.Devices)
+		if req.Device != "" {
+			totalAfter++
+		}
+		minNeed := map[string]int{"raid1": 2, "raid5": 3, "raid6": 4}[tgt]
+		if totalAfter < minNeed {
+			return nil, bad("%s requiere al menos %d discos", strings.ToUpper(tgt), minNeed)
+		}
+		if tgt == cur && req.Device == "" && totalAfter <= activeCnt {
+			return nil, bad("selecciona un disco libre para expandir el array %s", req.Array)
+		}
+		if mock {
+			return H{"ok": true, "steps": mockArrayGrow(req.Array, "migrate", tgt, req.Device)}, nil
+		}
+		steps := []string{}
+		if req.Device != "" {
+			short, err := prepareFreeDeviceForData(req.Device)
+			if err != nil {
+				return nil, err
+			}
+			_, _ = run("wipefs", "-a", "/dev/"+short)
+			if _, err := run("mdadm", "/dev/"+req.Array, "--add", "/dev/"+short); err != nil {
+				return nil, fmt.Errorf("error añadiendo /dev/%s a /dev/%s: %w", short, req.Array, err)
+			}
+			steps = append(steps, "mdadm --add /dev/"+short)
+		}
+		growArgs := []string{"--grow", "/dev/" + req.Array}
+		if tgt != cur {
+			growArgs = append(growArgs, "--level="+strings.TrimPrefix(tgt, "raid"))
+		}
+		growArgs = append(growArgs, fmt.Sprintf("--raid-devices=%d", totalAfter))
+		if tgt != cur || tgt == "raid5" || tgt == "raid6" {
+			bak := filepath.Join(dataDir, "md-grow-"+req.Array+".bak")
+			_ = os.Remove(bak)
+			growArgs = append(growArgs, "--backup-file="+bak)
+		}
+		if _, err := runCtx(2*time.Minute, "", "mdadm", growArgs...); err != nil {
+			return nil, fmt.Errorf("error iniciando mdadm --grow en /dev/%s: %w", req.Array, err)
+		}
+		steps = append(steps, fmt.Sprintf("mdadm --grow -> %s (%d discos)", strings.ToUpper(tgt), totalAfter))
+		if out, err := run("mdadm", "--detail", "--scan"); err == nil {
+			conf := "# generado por JecoNAS\nHOMEHOST <ignore>\nMAILADDR root\n" + out
+			_ = writeSys("/etc/mdadm/mdadm.conf", conf, 0o644)
+		}
+		return H{"ok": true, "steps": steps}, nil
+	default:
+		return nil, bad("acción inválida (usa 'migrate' o 'expand')")
+	}
+}
+
+func prepareFreeDeviceForData(d string) (string, error) {
+	if strings.HasPrefix(d, "prep:") {
+		return prepareDataPartition(strings.TrimPrefix(d, "prep:"))
+	}
+	if !mock && runtime.GOARCH == "arm" && reDev.MatchString(d) && strings.HasPrefix(d, "sd") && md0Exists() && !diskInArray(d, "md0") {
+		return prepareRN104DiskMirror(d)
+	}
+	if !reDevOrPart.MatchString(d) {
+		return "", bad("dispositivo inválido: %s", d)
+	}
+	return d, nil
+}
+
+// postVolumeAddDisk añade un disco libre a un volumen Btrfs montado (ampliando JBOD/Single y replicando SO en RN104).
+func postVolumeAddDisk(r *http.Request) (any, error) {
+	defer invalidateHomeCache()
+	var req struct {
+		Mount   string `json:"mount"`
+		Device  string `json:"device"`
+		Profile string `json:"profile"` // none | meta-raid1 | full-raid1
+		Confirm string `json:"confirm"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	if req.Profile == "" {
+		req.Profile = "none"
+	}
+	if req.Profile != "none" && req.Profile != "meta-raid1" && req.Profile != "full-raid1" {
+		return nil, bad("perfil de balance inválido")
+	}
+	var targetVol *Volume
+	for _, v := range volumes() {
+		if v.Mounted && v.IsBtrfs && v.Mount == req.Mount && v.Mount != "/" {
+			vc := v
+			targetVol = &vc
+			break
+		}
+	}
+	if targetVol == nil {
+		return nil, bad("volumen Btrfs montado no encontrado: %s", req.Mount)
+	}
+	free := map[string]bool{}
+	for _, f := range freeDevices() {
+		free[f["name"].(string)] = true
+	}
+	if !free[req.Device] {
+		return nil, bad("el dispositivo '%s' no está libre", req.Device)
+	}
+	if req.Confirm != req.Device {
+		return nil, bad("escribe '%s' para confirmar añadir el disco a %s", req.Device, req.Mount)
+	}
+	if mock {
+		steps := mockVolumeAddDisk(req.Mount, req.Device, req.Profile)
+		return H{"ok": true, "steps": steps}, nil
+	}
+	short, err := prepareFreeDeviceForData(req.Device)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = run("wipefs", "-a", "/dev/"+short)
+	if _, err := run("btrfs", "device", "add", "-f", "/dev/"+short, req.Mount); err != nil {
+		return nil, fmt.Errorf("error ejecutando btrfs device add /dev/%s %s: %w", short, req.Mount, err)
+	}
+	steps := []string{"btrfs device add /dev/" + short + " " + req.Mount}
+	if req.Profile == "meta-raid1" || req.Profile == "full-raid1" {
+		mp := req.Mount
+		prof := req.Profile
+		go func() {
+			op := "/api/storage/volume/add-disk"
+			setTaskProgress(op, 15, "Rebalanceando Btrfs ("+prof+") en "+mp)
+			defer clearTaskProgress(op)
+			if prof == "full-raid1" {
+				_, _ = runCtx(12*time.Hour, "", "btrfs", "balance", "start", "-dconvert=raid1", "-mconvert=raid1", mp)
+			} else {
+				_, _ = runCtx(6*time.Hour, "", "btrfs", "balance", "start", "-mconvert=raid1", mp)
+			}
+		}()
+		steps = append(steps, "balance en segundo plano ("+req.Profile+")")
+	}
+	return H{"ok": true, "steps": steps}, nil
+}
+
 // postDiskWipe: limpia firmas de sistema de archivos y superbloque RAID de un disco libre
 func postDiskWipe(r *http.Request) (any, error) {
 	defer invalidateHomeCache()
@@ -1948,6 +2322,7 @@ var validDataMountFS = map[string]bool{
 	"btrfs":   true,
 	"ext4":    true,
 	"ext3":    true,
+	"ext2":    true,
 	"xfs":     true,
 	"f2fs":    true,
 	"ntfs":    true,
@@ -1962,7 +2337,7 @@ func unescapeProcMountPath(s string) string {
 	return r.Replace(s)
 }
 
-func parseDataMountsFromProc(procMounts string) []string {
+func parseMountsFromProcWithMode(procMounts string, allowRO bool) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, line := range strings.Split(procMounts, "\n") {
@@ -1976,7 +2351,7 @@ func parseDataMountsFromProc(procMounts string) []string {
 		if !strings.HasPrefix(src, "/dev/") || !validDataMountFS[fstype] || hasControlOrNewline(mp) {
 			continue
 		}
-		if len(fields) >= 4 {
+		if !allowRO && len(fields) >= 4 {
 			isRO := false
 			for _, opt := range strings.Split(fields[3], ",") {
 				if opt == "ro" {
@@ -2002,11 +2377,19 @@ func parseDataMountsFromProc(procMounts string) []string {
 	return out
 }
 
-func dataMounts() []string {
+func parseDataMountsFromProc(procMounts string) []string {
+	return parseMountsFromProcWithMode(procMounts, false)
+}
+
+func parseReadableDataMountsFromProc(procMounts string) []string {
+	return parseMountsFromProcWithMode(procMounts, true)
+}
+
+func dataMountsFromMode(allowRO bool) []string {
 	if mock {
 		var out []string
 		for _, v := range volumes() {
-			if v.Mounted && v.Mount != "/" && v.Mount != "/mnt/usb-backup" && v.Mount != "/mnt/usb-backup-job" {
+			if v.Mounted && (allowRO || !v.ReadOnly) && v.Mount != "/" && v.Mount != "/mnt/usb-backup" && v.Mount != "/mnt/usb-backup-job" {
 				out = append(out, v.Mount)
 			}
 		}
@@ -2017,5 +2400,8 @@ func dataMounts() []string {
 	if err != nil {
 		return nil
 	}
-	return parseDataMountsFromProc(string(b))
+	return parseMountsFromProcWithMode(string(b), allowRO)
 }
+
+func dataMounts() []string         { return dataMountsFromMode(false) }
+func readableDataMounts() []string { return dataMountsFromMode(true) }

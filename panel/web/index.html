@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.12.0 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.12.0">
-  <link rel="stylesheet" href="style.css?v=1.12.0">
+  <title>JecoNAS OS 1.13.0 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.13.0">
+  <link rel="stylesheet" href="style.css?v=1.13.0">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.12.0</span>
+      <span class="badge" id="top-version">1.13.0</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px; white-space:nowrap;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -397,7 +397,7 @@
     <section id="view-almacenamiento" class="view">
       <div class="subtab-bar">
         <button class="subtab-btn active" id="stor-subtab-disks" onclick="switchStorageSubtab('disks')">Discos y RAID</button>
-        <button class="subtab-btn" id="stor-subtab-vols" onclick="switchStorageSubtab('vols')">Volúmenes BTRFS</button>
+        <button class="subtab-btn" id="stor-subtab-vols" onclick="switchStorageSubtab('vols')">Volúmenes</button>
         <button class="subtab-btn" id="stor-subtab-files" onclick="switchStorageSubtab('files')">Explorador de Archivos</button>
         <button class="subtab-btn" id="stor-subtab-snaps" onclick="switchStorageSubtab('snaps')">Snapshots <span class="subtab-dot" id="dot-stor-snaps"></span></button>
         <button class="subtab-btn" id="stor-subtab-maint" onclick="switchStorageSubtab('maint')">SMART y Scrub <span class="subtab-dot" id="dot-stor-maint"></span></button>
@@ -491,10 +491,10 @@
       </div> <!-- /stor-panel-disks -->
 
       <div id="stor-panel-vols" style="display:none;">
-      <!-- Volúmenes Btrfs -->
+      <!-- Volúmenes (Btrfs + NTFS/ext4/exFAT/FAT32) -->
       <div class="wb-card">
         <div class="wb-card-header">
-          <span>VOLÚMENES DE ARCHIVOS BTRFS</span>
+          <span>VOLÚMENES DE ARCHIVOS (BTRFS / NTFS / EXT4 / EXFAT / FAT32)</span>
           <button class="wb-btn" onclick="loadStorage()">Refrescar</button>
         </div>
         <div class="wb-card-body" style="padding:0; overflow-x:auto;">
@@ -502,7 +502,7 @@
             <thead>
               <tr>
                 <th>Dispositivo</th>
-                <th>Etiqueta</th>
+                <th>Etiqueta / FS</th>
                 <th>Punto de Montaje</th>
                 <th>Capacidad</th>
                 <th>Uso</th>
@@ -515,6 +515,23 @@
             </thead>
             <tbody></tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- Cuotas Btrfs (qgroups) y resumen por carpeta compartida -->
+      <div class="wb-card" style="margin-top:12px;">
+        <div class="wb-card-header">
+          <span>CUOTAS DE ESPACIO (BTRFS QGROUPS / SMB)</span>
+          <button type="button" class="wb-btn" onclick="loadQuotas()">Refrescar</button>
+        </div>
+        <div class="wb-card-body">
+          <div id="quotas-vols-bar" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;"></div>
+          <div style="overflow-x:auto;">
+            <table class="wb-table" id="table-quotas">
+              <thead><tr><th>Share</th><th>Ruta</th><th>Uso aprox.</th><th>Límite (GB)</th><th>Acciones</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -641,6 +658,38 @@
             </table>
           </div>
         </div>
+
+        <!-- Copias a la Nube Encriptadas (rclone + rclone crypt) -->
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">
+            <span>COPIAS A LA NUBE ENCRIPTADAS (RCLONE — B2 / S3 / DRIVE / ONEDRIVE / SFTP)</span>
+            <div class="btn-group">
+              <span class="status-tag" id="rclone-status-tag">COMPROBANDO...</span>
+              <button type="button" class="wb-btn primary" id="btn-install-rclone" style="display:none;" onclick="installRclone()">⬇ Instalar rclone (0 KB NAND)</button>
+              <button type="button" class="wb-btn" onclick="openCloudRemoteModal()">+ Añadir Nube</button>
+              <button type="button" class="wb-btn primary" onclick="openCloudJobModal()">+ Nueva Tarea Nube</button>
+            </div>
+          </div>
+          <div class="wb-card-body">
+            <div style="font-size:11px; color:var(--text-dim); margin-bottom:10px;" id="rclone-info-txt">
+              Copia o sincroniza tus carpetas hacia la nube con cifrado extremo a extremo AES (<code>rclone crypt</code>). En ReadyNAS RN104 se instala únicamente en el volumen de datos sin ocupar flash NAND.
+            </div>
+            <div style="font-size:11px; font-weight:700; color:var(--accent-text); margin-bottom:6px;">DESTINOS NUBE CONFIGURADOS</div>
+            <div style="overflow-x:auto; margin-bottom:12px;">
+              <table class="wb-table" id="table-cloud-remotes">
+                <thead><tr><th>Nombre</th><th>Proveedor</th><th>Bucket / Host</th><th>Cifrado</th><th>Acciones</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div style="font-size:11px; font-weight:700; color:var(--accent-text); margin-bottom:6px;">TAREAS DE BACKUP NUBE</div>
+            <div style="overflow-x:auto;">
+              <table class="wb-table" id="table-cloud-jobs">
+                <thead><tr><th>Nombre</th><th>Origen</th><th>Destino Nube</th><th>Programación</th><th>Última</th><th>Estado</th><th>Acciones</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div id="stor-panel-files" style="display:none;">
@@ -648,8 +697,9 @@
           <div class="wb-card-header">
             <span>EXPLORADOR DE ARCHIVOS WEB (VOLÚMENES MONTADOS)</span>
             <div class="btn-group">
-              <button class="wb-btn" onclick="createFolderPrompt()">+ Nueva Carpeta</button>
-              <label class="wb-btn primary" style="cursor:pointer;">↑ Subir Archivos<input type="file" id="files-upload-input" multiple style="display:none;" onchange="uploadSelectedFiles(this.files)"></label>
+              <span class="status-tag status-yellow" id="files-ro-badge" style="display:none;">SOLO LECTURA</span>
+              <button class="wb-btn" id="files-btn-mkdir" onclick="createFolderPrompt()">+ Nueva Carpeta</button>
+              <label class="wb-btn primary" id="files-btn-upload" style="cursor:pointer;">↑ Subir Archivos<input type="file" id="files-upload-input" multiple style="display:none;" onchange="uploadSelectedFiles(this.files)"></label>
               <button class="wb-btn" onclick="loadFiles(currentFilesDir)">Refrescar</button>
             </div>
           </div>
@@ -674,6 +724,23 @@
             </table>
           </div>
         </div>
+
+        <!-- Enlaces temporales públicos -->
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">
+            <span>ENLACES TEMPORALES DE DESCARGA (COMPARTICIÓN WEB)</span>
+            <div class="btn-group">
+              <button type="button" class="wb-btn" onclick="prunePublicLinks()">Limpiar caducados</button>
+              <button type="button" class="wb-btn" onclick="loadPublicLinks()">Refrescar</button>
+            </div>
+          </div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="wb-table" id="table-public-links">
+              <thead><tr><th>Archivo / Carpeta</th><th>Ruta</th><th>Clave</th><th>Descargas</th><th>Caduca</th><th>Acciones</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -686,6 +753,7 @@
         <button class="subtab-btn" id="net-subtab-router" onclick="switchNetSubtab('router')">Modo Router <span class="subtab-dot" id="dot-net-router"></span></button>
         <button class="subtab-btn" id="net-subtab-wg" onclick="switchNetSubtab('wg')">WireGuard VPN <span class="subtab-dot" id="dot-net-wg"></span></button>
         <button class="subtab-btn" id="net-subtab-ddns" onclick="switchNetSubtab('ddns')">DDNS <span class="subtab-dot" id="dot-net-ddns"></span></button>
+        <button class="subtab-btn" id="net-subtab-fw" onclick="switchNetSubtab('fw')">Firewall y Bloqueos <span class="subtab-dot" id="dot-net-fw"></span></button>
         <button class="subtab-btn" id="net-subtab-diag" onclick="switchNetSubtab('diag')">DNS, Rutas y Diagnóstico</button>
       </div>
 
@@ -1129,6 +1197,70 @@
           </table>
         </div>
       </div> <!-- /net-panel-wg -->
+
+      <div id="net-panel-fw" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>CORTAFUEGOS DEL NAS (NFTABLES — TABLA INET JECONAS_FW)</span>
+            <span class="status-tag" id="fw-status-tag">DESACTIVADO</span>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="saveFirewallConfig(event)" style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
+              <label class="form-check"><input type="checkbox" id="fw-enabled"> Activar Firewall</label>
+              <div class="form-group" style="margin:0; min-width:190px;">
+                <label>Política por defecto (entrada):</label>
+                <select id="fw-policy" class="form-control">
+                  <option value="drop">Bloquear todo salvo reglas (DROP)</option>
+                  <option value="accept">Permitir salvo bloqueos (ACCEPT)</option>
+                </select>
+              </div>
+              <label class="form-check"><input type="checkbox" id="fw-allow-lan" checked> Permitir siempre red local (LAN privada)</label>
+              <label class="form-check"><input type="checkbox" id="fw-allow-panel" checked> Permitir siempre puertos del panel web</label>
+              <button type="submit" class="wb-btn primary">Aplicar Firewall</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">
+            <span>REGLAS DE PUERTOS Y PRESETS RÁPIDOS</span>
+            <div class="btn-group">
+              <button type="button" class="wb-btn" onclick="addFWPreset('SSH','tcp','22')">+ SSH</button>
+              <button type="button" class="wb-btn" onclick="addFWPreset('Samba SMB','tcp','445')">+ SMB</button>
+              <button type="button" class="wb-btn" onclick="addFWPreset('WebDAV','tcp','5006')">+ WebDAV</button>
+              <button type="button" class="wb-btn" onclick="addFWPreset('WireGuard','udp','51820')">+ WireGuard</button>
+              <button type="button" class="wb-btn" onclick="addFWPreset('RustDesk','tcpudp','21115-21119')">+ RustDesk</button>
+              <button type="button" class="wb-btn primary" onclick="openFWRuleModal()">+ Nueva Regla</button>
+            </div>
+          </div>
+          <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+            <table class="wb-table" id="table-fw-rules">
+              <thead><tr><th>Nombre</th><th>Protocolo</th><th>Puerto(s)</th><th>Origen CIDR</th><th>Acción</th><th>Estado</th><th>Acciones</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">
+            <span>IPS BLOQUEADAS (FUERZA BRUTA LOGIN + BLOQUEO MANUAL NFTABLES)</span>
+            <button type="button" class="wb-btn" onclick="loadFirewall()">Refrescar</button>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="blockIPSubmit(event)" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px;">
+              <div class="form-group" style="margin:0; min-width:170px;"><label>Dirección IP a bloquear:</label><input type="text" id="fw-block-ip" class="form-control" placeholder="203.0.113.50" required></div>
+              <div class="form-group" style="margin:0; flex:1; min-width:200px;"><label>Motivo (opcional):</label><input type="text" id="fw-block-reason" class="form-control" placeholder="Escaneo o abuso externo"></div>
+              <button type="submit" class="wb-btn danger">Bloquear IP</button>
+            </form>
+            <div style="overflow-x:auto;">
+              <table class="wb-table" id="table-fw-blocked">
+                <thead><tr><th>Dirección IP</th><th>Origen del bloqueo</th><th>Motivo / Detalle</th><th>Fecha / Expira</th><th>Acciones</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div> <!-- /net-panel-fw -->
     </section>
 
     <!-- 4. USUARIOS -->
@@ -1189,6 +1321,7 @@
       <div class="subtab-bar">
         <button class="subtab-btn active" id="shr-subtab-shares" onclick="switchSharesSubtab('shares')">Carpetas y Servicios</button>
         <button class="subtab-btn" id="shr-subtab-ftprsync" onclick="switchSharesSubtab('ftprsync')">FTP y Rsync <span class="subtab-dot" id="dot-shr-ftprsync"></span></button>
+        <button class="subtab-btn" id="shr-subtab-webdav" onclick="switchSharesSubtab('webdav')">WebDAV y SFTP <span class="subtab-dot" id="dot-shr-webdav"></span></button>
         <button class="subtab-btn" id="shr-subtab-sessions" onclick="switchSharesSubtab('sessions')">Conexiones Activas</button>
       </div>
 
@@ -1236,6 +1369,24 @@
               <label class="form-check"><input type="checkbox" id="disc-wsdd" checked> WS-Discovery Windows 10/11 (UDP 3702 / HTTP 5357)</label>
               <label class="form-check"><input type="checkbox" id="disc-mdns" checked> mDNS / Bonjour macOS &amp; Linux (.local / Time Machine, UDP 5353)</label>
               <button type="submit" class="wb-btn primary">Guardar Descubrimiento</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Purga automática de papelera SMB (.recycle) -->
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">
+            <span>PURGA AUTOMÁTICA DE PAPELERA SMB (.RECYCLE)</span>
+            <span class="status-tag" id="rec-pol-status">DESACTIVADA</span>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="saveRecyclePolicy(event)" style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+              <label class="form-check" style="margin-bottom:6px;"><input type="checkbox" id="rec-pol-enabled"> Activar limpieza diaria automática</label>
+              <div class="form-group" style="margin:0; width:150px;"><label>Antigüedad máx. (días):</label><input type="number" id="rec-pol-days" class="form-control" min="1" max="3650" value="30"></div>
+              <div class="form-group" style="margin:0; width:170px;"><label>Tamaño máx. (MB, 0=sin lím.):</label><input type="number" id="rec-pol-maxmb" class="form-control" min="0" value="0"></div>
+              <button type="submit" class="wb-btn primary">Guardar Política</button>
+              <button type="button" class="wb-btn danger" onclick="purgeRecycleNow()">🗑 Purgar ahora</button>
+              <span id="rec-pol-last" style="font-size:11px; color:var(--text-dim); font-family:var(--font-mono);"></span>
             </form>
           </div>
         </div>
@@ -1290,6 +1441,55 @@
           </div>
         </div>
       </div> <!-- /shr-panel-ftprsync -->
+
+      <div id="shr-panel-webdav" style="display:none;">
+        <div class="grid-2" style="align-items:start;">
+          <div class="wb-card">
+            <div class="wb-card-header">
+              <span>SERVIDOR WEBDAV NATIVO (RFC 4918 — VLC / KODI / INFUSE / FINDER)</span>
+              <span class="status-tag" id="webdav-status-tag">INACTIVO</span>
+            </div>
+            <div class="wb-card-body">
+              <form onsubmit="saveWebDAV(event)">
+                <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:8px;">
+                  <label class="form-check"><input type="checkbox" id="wd-enabled"> Activar servidor WebDAV</label>
+                  <label class="form-check"><input type="checkbox" id="wd-tls" checked> Usar HTTPS (TLS)</label>
+                  <label class="form-check"><input type="checkbox" id="wd-ro"> Solo lectura</label>
+                </div>
+                <div class="form-row">
+                  <div class="form-group" style="max-width:110px;"><label>Puerto:</label><input type="number" id="wd-port" class="form-control" min="1024" max="65535" value="5006" required></div>
+                  <div class="form-group"><label>Carpeta raíz:</label><div style="display:flex; gap:6px;"><input type="text" id="wd-root" class="form-control" placeholder="/data"><button type="button" class="wb-btn" onclick="openFolderPicker('wd-root')">📂</button></div></div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group"><label>Usuario WebDAV:</label><input type="text" id="wd-user" class="form-control" value="admin" required></div>
+                  <div class="form-group"><label>Contraseña dedicada (vacío = clave panel / actual):</label><input type="password" id="wd-pass" class="form-control" placeholder="(sin cambios si vacío)"></div>
+                </div>
+                <div id="wd-url-preview" style="font-size:11px; color:var(--accent-text); font-family:var(--font-mono); margin-bottom:8px;"></div>
+                <button type="submit" class="wb-btn primary">Guardar WebDAV</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="wb-card">
+            <div class="wb-card-header">
+              <span>SERVIDOR SFTP (OPENSSH INTERNAL-SFTP :22)</span>
+              <span class="status-tag" id="sftp-status-tag">INACTIVO</span>
+            </div>
+            <div class="wb-card-body">
+              <form onsubmit="saveSFTP(event)">
+                <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:8px;">
+                  <label class="form-check"><input type="checkbox" id="sftp-enabled"> Activar SFTP (y servicio SSH)</label>
+                  <label class="form-check"><input type="checkbox" id="sftp-chroot"> Enjaular usuarios SFTP (ChrootDirectory)</label>
+                </div>
+                <div class="form-group"><label>Carpeta Chroot (requiere que la raíz pertenezca a root):</label><div style="display:flex; gap:6px;"><input type="text" id="sftp-root" class="form-control" placeholder="/data"><button type="button" class="wb-btn" onclick="openFolderPicker('sftp-root')">📂</button></div></div>
+                <div class="form-group"><label>Usuarios permitidos (separados por coma):</label><input type="text" id="sftp-users" class="form-control" placeholder="ej: usuario,media"></div>
+                <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;">Conecta con FileZilla, WinSCP o Cyberduck en <code>sftp://usuario@IP:22</code>.</div>
+                <button type="submit" class="wb-btn primary">Guardar configuración SFTP</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div> <!-- /shr-panel-webdav -->
 
       <div id="shr-panel-sessions" style="display:none;">
         <div class="wb-card">
@@ -1699,6 +1899,7 @@
         <button class="subtab-btn active" id="adv-subtab-console" onclick="switchAdvSubtab('console')">Consola y Logs</button>
         <button class="subtab-btn" id="adv-subtab-updates" onclick="switchAdvSubtab('updates')">Actualizaciones y Firmware</button>
         <button class="subtab-btn" id="adv-subtab-services" onclick="switchAdvSubtab('services')">Servicios</button>
+        <button class="subtab-btn" id="adv-subtab-sec" onclick="switchAdvSubtab('sec')">Seguridad y Acceso <span class="subtab-dot" id="dot-adv-sec"></span></button>
         <button class="subtab-btn" id="adv-subtab-sys" onclick="switchAdvSubtab('sys')">Sistema y Config</button>
       </div>
 
@@ -1726,6 +1927,94 @@
         </div>
 
       </div> <!-- /adv-panel-services -->
+
+      <div id="adv-panel-sec" style="display:none;">
+        <div class="grid-2" style="align-items:start;">
+          <!-- Puertos del Panel Web -->
+          <div class="wb-card">
+            <div class="wb-card-header">PUERTOS DEL PANEL WEB (HTTP / HTTPS)</div>
+            <div class="wb-card-body">
+              <form onsubmit="savePanelPorts(event)">
+                <div class="form-row">
+                  <div class="form-group"><label>Puerto HTTP (redirección):</label><input type="number" id="port-http" class="form-control" value="80" min="80" max="65535" required></div>
+                  <div class="form-group"><label>Puerto HTTPS (panel):</label><input type="number" id="port-https" class="form-control" value="443" min="443" max="65535" required></div>
+                </div>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Puedes usar los estándar (<code>80</code>/<code>443</code>) o personalizados (<code>1024–65535</code>, p.ej. <code>8080</code>/<code>8443</code>). Al guardar se reinicia solo el servicio del panel.</p>
+                <button type="submit" class="wb-btn primary">Guardar y Aplicar Puertos</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Autenticación en Dos Pasos (2FA TOTP) -->
+          <div class="wb-card">
+            <div class="wb-card-header">
+              <span>AUTENTICACIÓN EN DOS PASOS (2FA TOTP)</span>
+              <span class="status-tag" id="totp-status-tag">DESACTIVADA</span>
+            </div>
+            <div class="wb-card-body">
+              <div id="totp-off-box">
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:8px;">Protege el acceso al panel con códigos temporales de 6 dígitos (Google Authenticator, Authy, KeePassXC).</p>
+                <button type="button" class="wb-btn primary" onclick="start2FASetup()">🔐 Configurar 2FA</button>
+                <div id="totp-setup-area" style="display:none; margin-top:10px; border-top:1px solid var(--border); padding-top:10px;">
+                  <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
+                    <img id="totp-qr-img" style="width:140px; height:140px; background:#fff; padding:6px; border-radius:4px;" alt="QR 2FA">
+                    <div style="flex:1; min-width:180px;">
+                      <div style="font-size:11px; color:var(--text-dim); margin-bottom:4px;">Escanea el QR o introduce esta clave manual:</div>
+                      <code id="totp-secret-txt" style="font-size:12px; word-break:break-all; color:var(--accent-text);"></code>
+                    </div>
+                  </div>
+                  <form onsubmit="enable2FA(event)" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+                    <div class="form-group" style="margin:0; flex:1; min-width:130px;"><label>Contraseña actual:</label><input type="password" id="totp-en-pass" class="form-control" required></div>
+                    <div class="form-group" style="margin:0; width:130px;"><label>Código 6 dígitos:</label><input type="text" id="totp-en-code" class="form-control" placeholder="123456" maxlength="6" required></div>
+                    <button type="submit" class="wb-btn success">Activar 2FA</button>
+                  </form>
+                </div>
+              </div>
+
+              <div id="totp-on-box" style="display:none;">
+                <p style="font-size:11px; color:var(--success); margin-bottom:8px;">2FA activo. Códigos de recuperación disponibles: <b id="totp-rec-count">8</b>.</p>
+                <form onsubmit="disable2FA(event)" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+                  <div class="form-group" style="margin:0; flex:1; min-width:120px;"><label>Contraseña actual:</label><input type="password" id="totp-dis-pass" class="form-control" required></div>
+                  <div class="form-group" style="margin:0; width:140px;"><label>Código 2FA / recup.:</label><input type="text" id="totp-dis-code" class="form-control" placeholder="123456" required></div>
+                  <button type="submit" class="wb-btn danger">Desactivar 2FA</button>
+                </form>
+              </div>
+
+              <div id="totp-recovery-box" style="display:none; margin-top:10px; background:rgba(245,158,11,0.12); border:1px solid var(--warning); padding:10px; border-radius:4px;">
+                <div style="font-size:11px; font-weight:700; color:var(--warning); margin-bottom:4px;">GUARDA ESTOS CÓDIGOS DE RECUPERACIÓN (SOLO SE MUESTRAN UNA VEZ):</div>
+                <pre id="totp-recovery-list" style="font-family:var(--font-mono); font-size:12px; margin:0;"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Certificado HTTPS Automático Let's Encrypt / ACME -->
+        <div class="wb-card" style="margin-top:12px;">
+          <div class="wb-card-header">
+            <span>CERTIFICADO HTTPS AUTOMÁTICO (LET'S ENCRYPT / ACME v2)</span>
+            <span class="status-tag" id="acme-status-tag">CA LOCAL</span>
+          </div>
+          <div class="wb-card-body">
+            <form onsubmit="saveACMEConfig(event)">
+              <div class="form-row">
+                <div class="form-group"><label>Dominio público (DDNS):</label><div style="display:flex; gap:6px;"><input type="text" id="acme-domain" class="form-control" placeholder="minass.duckdns.org"><button type="button" class="wb-btn" onclick="fillACMEFromDDNS()">Usar DDNS</button></div></div>
+                <div class="form-group"><label>Correo de avisos (opcional):</label><input type="email" id="acme-email" class="form-control" placeholder="admin@ejemplo.com"></div>
+                <div class="form-group" style="max-width:220px;"><label>Método de validación:</label><select id="acme-challenge" class="form-control"><option value="http-01">HTTP-01 (puerto 80 abierto)</option><option value="dns-01">DNS-01 (DuckDNS / Cloudflare)</option></select></div>
+              </div>
+              <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
+                <label class="form-check"><input type="checkbox" id="acme-enabled"> Activar renovación automática</label>
+                <label class="form-check"><input type="checkbox" id="acme-staging"> Modo pruebas (Staging Let's Encrypt)</label>
+                <span id="acme-exp-info" style="font-size:11px; color:var(--text-dim); font-family:var(--font-mono);"></span>
+              </div>
+              <div class="btn-group">
+                <button type="submit" class="wb-btn">Guardar ajustes ACME</button>
+                <button type="button" class="wb-btn primary" onclick="issueACMECert()">🔒 Emitir / Renovar Certificado ahora</button>
+                <button type="button" class="wb-btn" onclick="disableACMECert()">Volver a CA local</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div> <!-- /adv-panel-sec -->
 
       <div id="adv-panel-sys" style="display:none;">
         <div class="grid-2" style="align-items:start;">
@@ -2350,6 +2639,10 @@
             <label>Contraseña:</label>
             <input type="password" id="login-pass" class="form-control" placeholder="••••••••" required>
           </div>
+          <div class="form-group" id="login-totp-wrap" style="display:none;">
+            <label>Código 2FA (6 dígitos) o código de recuperación:</label>
+            <input type="text" id="login-totp" class="form-control" placeholder="123456 o XXXX-XXXX" autocomplete="one-time-code">
+          </div>
           <div class="form-group">
             <label class="form-check"><input type="checkbox" id="login-show-pass" onchange="document.getElementById('login-pass').type = this.checked ? 'text' : 'password'"> Mostrar contraseña</label>
           </div>
@@ -2717,7 +3010,11 @@
             </div>
             <div class="form-row" style="margin-top:4px;">
               <label class="form-check"><input type="checkbox" id="share-smb-recycle"> Papelera de reciclaje (.recycle)</label>
-              <label class="form-check"><input type="checkbox" id="share-smb-tm"> Compatible Apple Time Machine</label>
+              <label class="form-check"><input type="checkbox" id="share-smb-tm" onchange="document.getElementById('share-tm-maxgb-wrap').style.display=this.checked?'block':'none'"> Compatible Apple Time Machine</label>
+            </div>
+            <div class="form-row" style="margin-top:6px;">
+              <div class="form-group"><label>Cuota máxima de espacio (GB, 0 = sin límite):</label><input type="number" id="share-quota-gb" class="form-control" min="0" value="0"></div>
+              <div class="form-group" id="share-tm-maxgb-wrap" style="display:none;"><label>Límite Time Machine (GB, 0 = sin límite):</label><input type="number" id="share-tm-maxgb" class="form-control" min="0" value="0"></div>
             </div>
             <div class="form-group" style="margin-top:6px;">
               <label>Usuarios SMB permitidos (vacío = todos, ej: admin usuario):</label>
@@ -2999,6 +3296,246 @@
     </div>
   </div>
 
+
+  <!-- Modal: Montar Volumen (Btrfs / NTFS / ext4 / exFAT / FAT32) -->
+  <div class="modal-overlay" id="modal-mount-vol">
+    <div class="modal-box" style="max-width:440px;">
+      <div class="modal-header">
+        <span>Montar Volumen / Partición</span>
+        <button type="button" class="modal-close" onclick="closeModal('modal-mount-vol')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitMountVol(event)">
+          <input type="hidden" id="mnt-dev">
+          <input type="hidden" id="mnt-is-btrfs">
+          <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;" id="mnt-info"></div>
+          <div class="form-group">
+            <label>Nombre del punto de montaje (/nombre):</label>
+            <input type="text" id="mnt-name" class="form-control" placeholder="data" required>
+          </div>
+          <div id="mnt-nonbtrfs-opts" style="display:none;">
+            <div class="form-group">
+              <label>Modo de acceso:</label>
+              <select id="mnt-ro" class="form-control">
+                <option value="true">Solo lectura (recomendado para copiar/migrar sin riesgos)</option>
+                <option value="false">Lectura y Escritura (R/W)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-check"><input type="checkbox" id="mnt-persist"> Guardar en /etc/fstab (montar automáticamente al reiniciar)</label>
+            </div>
+          </div>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-mount-vol')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Montar Volumen</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Añadir disco / Expandir volumen Btrfs -->
+  <div class="modal-overlay" id="modal-btrfs-add-disk">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-header">
+        <span>+ Añadir Disco a Volumen Btrfs</span>
+        <button type="button" class="modal-close" onclick="closeModal('modal-btrfs-add-disk')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitBtrfsAddDisk(event)">
+          <input type="hidden" id="badd-mount">
+          <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;">Volumen destino: <b id="badd-mount-lbl"></b>. En ReadyNAS RN104, si el disco es nuevo se creará automáticamente la tabla GPT de 3 particiones y el espejo del SO (<code>md0/md1</code>) antes de añadir la partición de datos.</div>
+          <div class="form-group"><label>Disco libre a añadir (se borrará):</label><select id="badd-dev" class="form-control" required></select></div>
+          <div class="form-group">
+            <label>Perfil Btrfs tras añadir:</label>
+            <select id="badd-profile" class="form-control">
+              <option value="none">Solo añadir capacidad (JBOD / Single)</option>
+              <option value="meta-raid1">Rebalancear metadatos a RAID1 (recomendado si pasa a ≥2 discos)</option>
+              <option value="full-raid1">Migrar datos y metadatos completos a RAID1 (espejo Btrfs)</option>
+            </select>
+          </div>
+          <div class="form-group"><label style="color:var(--warning);">Confirmación (escribe el nombre del dispositivo seleccionado):</label><input type="text" id="badd-confirm" class="form-control" required></div>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-btrfs-add-disk')">Cancelar</button>
+            <button type="submit" class="wb-btn danger">Añadir Disco</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Migrar o Expandir Array RAID mdadm -->
+  <div class="modal-overlay" id="modal-raid-grow">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-header">
+        <span id="rgrow-title">Migrar / Expandir Array RAID</span>
+        <button type="button" class="modal-close" onclick="closeModal('modal-raid-grow')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitArrayGrow(event)">
+          <input type="hidden" id="rgrow-array">
+          <input type="hidden" id="rgrow-action">
+          <div id="rgrow-migrate-wrap">
+            <div class="form-group"><label>Nivel RAID destino:</label><select id="rgrow-level" class="form-control"></select></div>
+            <div class="form-group"><label>Disco libre adicional (opcional si ya añadiste spare):</label><select id="rgrow-dev" class="form-control"></select></div>
+          </div>
+          <div id="rgrow-expand-msg" style="display:none; font-size:11px; color:var(--text-dim); margin-bottom:10px;">
+            Amplía la capacidad del array RAID (<code>mdadm --grow --size=max</code>) y redimensiona automáticamente el sistema de archivos Btrfs/ext4 montado tras sustituir discos por otros de mayor tamaño.
+          </div>
+          <div class="form-group"><label style="color:var(--warning);">Confirmación (escribe el nombre del array, ej. md127):</label><input type="text" id="rgrow-confirm" class="form-control" required></div>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-raid-grow')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Ejecutar Operación</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Destino Nube rclone -->
+  <div class="modal-overlay" id="modal-cloud-remote">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="modal-header">
+        <span>Configurar Destino Nube (rclone)</span>
+        <button type="button" class="modal-close" onclick="closeModal('modal-cloud-remote')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitCloudRemote(event)">
+          <input type="hidden" id="clrem-id">
+          <div class="form-row">
+            <div class="form-group"><label>Nombre:</label><input type="text" id="clrem-name" class="form-control" placeholder="mi_b2" required></div>
+            <div class="form-group"><label>Proveedor:</label><select id="clrem-prov" class="form-control" onchange="toggleCloudRemoteFields()"><option value="b2">Backblaze B2</option><option value="s3">S3 / MinIO / Cloudflare R2</option><option value="sftp">SFTP Remoto</option><option value="drive">Google Drive (token rclone)</option><option value="onedrive">OneDrive (token rclone)</option></select></div>
+          </div>
+          <div id="clrem-obj-fields">
+            <div class="form-row">
+              <div class="form-group"><label>Bucket / Contenedor:</label><input type="text" id="clrem-bucket" class="form-control" placeholder="mi-bucket-backup"></div>
+              <div class="form-group"><label>Endpoint / Región (S3):</label><input type="text" id="clrem-endpoint" class="form-control" placeholder="s3.eu-central-003.backblazeb2.com"></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label>Account ID / Access Key:</label><input type="text" id="clrem-ak" class="form-control"></div>
+              <div class="form-group"><label>Application Key / Secret Key:</label><input type="password" id="clrem-sk" class="form-control" placeholder="(sin cambios si vacío)"></div>
+            </div>
+          </div>
+          <div id="clrem-sftp-fields" style="display:none;">
+            <div class="form-row">
+              <div class="form-group"><label>Host SFTP:</label><input type="text" id="clrem-host" class="form-control" placeholder="backup.ejemplo.com"></div>
+              <div class="form-group" style="max-width:95px;"><label>Puerto:</label><input type="number" id="clrem-port" class="form-control" value="22"></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label>Usuario:</label><input type="text" id="clrem-user" class="form-control"></div>
+              <div class="form-group"><label>Contraseña:</label><input type="password" id="clrem-pass" class="form-control" placeholder="(sin cambios si vacío)"></div>
+            </div>
+          </div>
+          <div id="clrem-oauth-fields" style="display:none;">
+            <div class="form-group"><label>Token JSON (obtenido con <code>rclone authorize</code>):</label><textarea id="clrem-token" class="form-control" rows="3" placeholder='{"access_token":"..."}'></textarea></div>
+          </div>
+          <div style="background:var(--bg-subpanel); border:1px solid var(--border); padding:8px; border-radius:4px; margin-top:6px;">
+            <label class="form-check"><input type="checkbox" id="clrem-crypt" checked onchange="document.getElementById('clrem-crypt-wrap').style.display=this.checked?'flex':'none'"> Activar cifrado extremo a extremo (<code>rclone crypt</code> — recomendado)</label>
+            <div id="clrem-crypt-wrap" class="form-row" style="margin-top:6px;">
+              <div class="form-group"><label>Clave de cifrado (mín. 8 car.):</label><input type="password" id="clrem-cpass" class="form-control" placeholder="(sin cambios si vacío)"></div>
+              <div class="form-group"><label>Salt adicional (opcional):</label><input type="password" id="clrem-csalt" class="form-control"></div>
+            </div>
+          </div>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-cloud-remote')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Destino Nube</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Tarea Backup Nube -->
+  <div class="modal-overlay" id="modal-cloud-job">
+    <div class="modal-box" style="max-width:500px;">
+      <div class="modal-header">
+        <span>Tarea de Copia a la Nube</span>
+        <button type="button" class="modal-close" onclick="closeModal('modal-cloud-job')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitCloudJob(event)">
+          <input type="hidden" id="cljob-id">
+          <div class="form-row">
+            <div class="form-group"><label>Nombre:</label><input type="text" id="cljob-name" class="form-control" placeholder="Fotos a B2" required></div>
+            <div class="form-group"><label>Destino nube:</label><select id="cljob-remote" class="form-control" required></select></div>
+          </div>
+          <div class="form-group"><label>Carpeta origen del NAS:</label><div style="display:flex; gap:6px;"><input type="text" id="cljob-src" class="form-control" placeholder="/data/fotos" required><button type="button" class="wb-btn" onclick="openFolderPicker('cljob-src')">📂 Examinar</button></div></div>
+          <div class="form-row">
+            <div class="form-group"><label>Subcarpeta remota:</label><input type="text" id="cljob-rpath" class="form-control" placeholder="jeconas/fotos"></div>
+            <div class="form-group" style="max-width:130px;"><label>Límite ancho banda:</label><input type="text" id="cljob-bw" class="form-control" placeholder="ej: 2M"></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Modo:</label><select id="cljob-mode" class="form-control"><option value="copy">Copiar (sin borrar remoto)</option><option value="sync">Sincronizar espejo</option></select></div>
+            <div class="form-group"><label>Programación:</label><select id="cljob-sched" class="form-control"><option value="manual">Manual</option><option value="hourly">Cada hora</option><option value="daily">Diario</option><option value="weekly">Semanal</option></select></div>
+            <div class="form-group" style="max-width:105px;"><label>Hora:</label><input type="time" id="cljob-time" class="form-control" value="03:30"></div>
+          </div>
+          <label class="form-check"><input type="checkbox" id="cljob-enabled" checked> Tarea habilitada</label>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-cloud-job')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Tarea Nube</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Regla Firewall -->
+  <div class="modal-overlay" id="modal-fw-rule">
+    <div class="modal-box" style="max-width:440px;">
+      <div class="modal-header">
+        <span>Regla de Firewall</span>
+        <button type="button" class="modal-close" onclick="closeModal('modal-fw-rule')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitFWRule(event)">
+          <input type="hidden" id="fwr-id">
+          <div class="form-group"><label>Nombre:</label><input type="text" id="fwr-name" class="form-control" placeholder="Mi Servicio" required></div>
+          <div class="form-row">
+            <div class="form-group"><label>Protocolo:</label><select id="fwr-proto" class="form-control"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="tcpudp">TCP + UDP</option></select></div>
+            <div class="form-group"><label>Puerto o rango:</label><input type="text" id="fwr-port" class="form-control" placeholder="443 o 21115-21119" required></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Origen IP/CIDR (vacío = cualquiera):</label><input type="text" id="fwr-src" class="form-control" placeholder="192.168.1.0/24"></div>
+            <div class="form-group" style="max-width:130px;"><label>Acción:</label><select id="fwr-action" class="form-control"><option value="accept">ACCEPT</option><option value="drop">DROP</option></select></div>
+          </div>
+          <label class="form-check"><input type="checkbox" id="fwr-enabled" checked> Regla activa</label>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-fw-rule')">Cancelar</button>
+            <button type="submit" class="wb-btn primary">Guardar Regla</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Enlace Temporal Público -->
+  <div class="modal-overlay" id="modal-share-link">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="modal-header">
+        <span>🔗 Crear Enlace Temporal de Descarga</span>
+        <button type="button" class="modal-close" onclick="closeModal('modal-share-link')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="submitShareLink(event)">
+          <input type="hidden" id="slink-path">
+          <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;">Elemento: <code id="slink-path-lbl"></code></div>
+          <div class="form-row">
+            <div class="form-group"><label>Caducidad (horas, 0 = sin límite):</label><input type="number" id="slink-hours" class="form-control" min="0" max="8760" value="24"></div>
+            <div class="form-group"><label>Máx. descargas (0 = ilimitadas):</label><input type="number" id="slink-maxdl" class="form-control" min="0" max="100000" value="0"></div>
+          </div>
+          <div class="form-group"><label>Contraseña opcional (mín. 4 car.):</label><input type="password" id="slink-pass" class="form-control" placeholder="Vacío = descarga directa"></div>
+          <div id="slink-result-wrap" style="display:none; background:var(--bg-subpanel); border:1px solid var(--success); padding:8px; border-radius:4px; margin-bottom:8px;">
+            <div style="font-size:11px; color:var(--success); margin-bottom:4px;">Enlace generado:</div>
+            <div style="display:flex; gap:6px;"><input type="text" id="slink-result-url" class="form-control" readonly><button type="button" class="wb-btn primary" onclick="copyShareLinkResult()">Copiar</button></div>
+          </div>
+          <div class="modal-footer" style="padding:10px 0 0 0;">
+            <button type="button" class="wb-btn" onclick="closeModal('modal-share-link')">Cerrar</button>
+            <button type="submit" class="wb-btn primary">Generar Enlace</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <!-- Setup Wizard Modal (First Boot & Relaunchable) -->
   <div class="modal-overlay" id="modal-setup-wizard">
@@ -3295,6 +3832,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.11.1"></script>
+  <script src="app.js?v=1.13.0"></script>
 </body>
 </html>

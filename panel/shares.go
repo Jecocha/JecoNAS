@@ -17,14 +17,16 @@ type ShareProtocol struct {
 	GuestOk     bool   `json:"guestOk"`
 	Allowed     string `json:"allowed"`     // para NFS (p.ej. 192.168.1.0/24 o *)
 	Users       string `json:"users"`       // usuarios permitidos (separados por coma o espacio)
-	Recycle     bool   `json:"recycle"`     // Papelera de reciclaje SMB (.recycle)
-	TimeMachine bool   `json:"timeMachine"` // Soporte Apple Time Machine (vfs_fruit)
+	Recycle            bool   `json:"recycle"`                      // Papelera de reciclaje SMB (.recycle)
+	TimeMachine        bool   `json:"timeMachine"`                  // Soporte Apple Time Machine (vfs_fruit)
+	TimeMachineMaxSize int    `json:"timeMachineMaxSizeGB,omitempty"` // Límite Time Machine en GB (0 = sin límite)
 }
 
 type ShareFolder struct {
 	Name    string        `json:"name"`
 	Path    string        `json:"path"`
 	Comment string        `json:"comment"`
+	QuotaGB int           `json:"quotaGB,omitempty"` // Cuota máxima de espacio (0 = sin límite)
 	SMB     ShareProtocol `json:"smb"`
 	NFS     ShareProtocol `json:"nfs"`
 	FTP     ShareProtocol `json:"ftp"`
@@ -200,14 +202,21 @@ func syncShareConfigs() error {
 		}
 		if s.SMB.TimeMachine {
 			vfsObjs = append(vfsObjs, "catia", "fruit", "streams_xattr")
-			sb.WriteString("   fruit:time machine = yes\n   fruit:metadata = stream\n   fruit:aapl = yes\n")
+			sb.WriteString("   fruit:time machine = yes\n   fruit:metadata = stream\n   fruit:aapl = yes\n   fruit:locking = none\n   fruit:encoding = native\n   fruit:wipe_intentionally_left_blank_rfork = yes\n   fruit:delete_empty_adfiles = yes\n")
+			if s.SMB.TimeMachineMaxSize > 0 {
+				fmt.Fprintf(&sb, "   fruit:time machine max size = %dG\n", s.SMB.TimeMachineMaxSize)
+			}
 		}
 		if len(vfsObjs) > 0 {
 			fmt.Fprintf(&sb, "   vfs objects = %s\n", strings.Join(vfsObjs, " "))
 		}
+		if s.QuotaGB > 0 {
+			sb.WriteString("   dfree command = /usr/local/sbin/jeconas-dfree\n   dfree cache time = 60\n")
+		}
 		sb.WriteString("\n")
 	}
 
+	_ = syncQuotasAndDfreeHelperLocked()
 	_ = writeSys("/etc/samba/smb.conf", sb.String(), 0o644)
 	if !mock {
 		_, _ = run("systemctl", "try-reload-or-restart", "smbd")
@@ -374,6 +383,12 @@ func postShareSave(r *http.Request) (any, error) {
 		return nil, err
 	}
 	s.Path = cleanPath
+	if s.QuotaGB < 0 || s.QuotaGB > 1000000 {
+		return nil, bad("cuota fuera de rango (0 - 1.000.000 GB)")
+	}
+	if s.SMB.TimeMachineMaxSize < 0 || s.SMB.TimeMachineMaxSize > 1000000 {
+		return nil, bad("tamaño máximo de Time Machine fuera de rango")
+	}
 	s.Comment = strings.TrimSpace(s.Comment)
 	if strings.ContainsAny(s.Comment, "\r\n#;[]\x00") {
 		return nil, bad("Caracteres inválidos en el comentario del recurso")

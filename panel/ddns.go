@@ -638,3 +638,83 @@ func ddnsLoop() {
 		ddnsMu.Unlock()
 	}
 }
+
+func ddnsSetACMETXT(domain, txtVal string) (func(), error) {
+	ddnsMu.Lock()
+	c := loadDDNSConfig()
+	ddnsMu.Unlock()
+	if !c.Enabled {
+		return nil, bad("activa y configura primero el cliente DDNS (DuckDNS o Cloudflare) para usar DNS-01")
+	}
+	cli := ddnsClientBuilder(15 * time.Second)
+	switch c.Provider {
+	case "duckdns":
+		sub := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".duckdns.org")
+		if sub == "" {
+			sub = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(c.Hostname)), ".duckdns.org")
+		}
+		u := fmt.Sprintf("%s/update?domains=%s&token=%s&txt=%s",
+			strings.TrimRight(ddnsDuckDNSBase, "/"), url.QueryEscape(sub), url.QueryEscape(c.Token), url.QueryEscape(txtVal))
+		resp, err := cli.Get(u)
+		if err != nil {
+			return nil, err
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		_ = resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.HasPrefix(strings.TrimSpace(string(b)), "OK") {
+			return nil, fmt.Errorf("DuckDNS TXT falló (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		}
+		return func() {
+			cu := fmt.Sprintf("%s/update?domains=%s&token=%s&txt=&clear=true",
+				strings.TrimRight(ddnsDuckDNSBase, "/"), url.QueryEscape(sub), url.QueryEscape(c.Token))
+			r2, e2 := cli.Get(cu)
+			if e2 == nil {
+				_ = r2.Body.Close()
+			}
+		}, nil
+
+	case "cloudflare":
+		if c.ZoneID == "" || c.Token == "" {
+			return nil, bad("Cloudflare requiere Zone ID y API Token")
+		}
+		recName := "_acme-challenge." + strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+		payload, _ := json.Marshal(map[string]any{
+			"type":    "TXT",
+			"name":    recName,
+			"content": txtVal,
+			"ttl":     120,
+		})
+		apiURL := fmt.Sprintf("%s/zones/%s/dns_records", strings.TrimRight(ddnsCloudflareBase, "/"), url.PathEscape(c.ZoneID))
+		req, _ := http.NewRequest("POST", apiURL, bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := cli.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		var res struct {
+			Success bool `json:"success"`
+			Result  struct {
+				ID string `json:"id"`
+			} `json:"result"`
+		}
+		_ = json.Unmarshal(b, &res)
+		if !res.Success || res.Result.ID == "" {
+			return nil, fmt.Errorf("Cloudflare TXT falló (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		}
+		recID := res.Result.ID
+		return func() {
+			delURL := fmt.Sprintf("%s/zones/%s/dns_records/%s", strings.TrimRight(ddnsCloudflareBase, "/"), url.PathEscape(c.ZoneID), url.PathEscape(recID))
+			dr, _ := http.NewRequest("DELETE", delURL, nil)
+			dr.Header.Set("Authorization", "Bearer "+c.Token)
+			r2, e2 := cli.Do(dr)
+			if e2 == nil {
+				_ = r2.Body.Close()
+			}
+		}, nil
+	default:
+		return nil, bad("DNS-01 automático soporta DuckDNS y Cloudflare DNS (para otros proveedores usa HTTP-01)")
+	}
+}

@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.13.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-03 | Volúmenes no-Btrfs, ampliación Btrfs/RAID, cuotas y purga papelera, nube rclone, puertos/ACME/2FA/Firewall, WebDAV/SFTP, Time Machine y enlaces temporales |
 | **1.12.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-03 | Espejo automático del SO al añadir discos, reposo SATA por defecto, sesión única, usuario admin editable y JecoNAS Finder integrado en Sync |
 | **1.11.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Modo Desarrollo v2 en Consola y Logs y optimización de Servicios, Shares y Almacenamiento en RN104 |
 | **1.11.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Optimización CPU RN104, Cliente DDNS Nativo, Diagnóstico Internet RustDesk, Selector Visual de Carpetas, Historial de Avisos y Unificación de Marca JecoNAS |
@@ -33,6 +34,17 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.13.0 — Volúmenes no-Btrfs, ampliación Btrfs/RAID, cuotas y purga papelera, nube rclone, puertos/ACME/2FA/Firewall, WebDAV/SFTP, Time Machine y enlaces temporales (2026-12-03)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Redirección automática al aplicar una IP estática nueva en RED -> Interfaces / Bonding / Bridge.
+- Montaje y lectura de volúmenes no-Btrfs (NTFS/ntfs3, ext4/ext3/ext2, exFAT y FAT32) en bahías internas y USB (solo lectura por defecto o R/W controlada), exploración directa y uso como origen de copias.
+- Ampliación en caliente de volúmenes Btrfs (+ Añadir disco, con espejo automático del SO en RN104 y rebalanceo opcional a RAID1) y migración/expansión de arrays mdadm (RAID1 -> RAID5 -> RAID6 y --size=max + resize).
+- Cuotas de espacio (Btrfs qgroups + dfree por carpeta SMB sin dependencias Python en RN104) y purga automática programada de papelera SMB (.recycle) por antigüedad/tamaño.
+- Copias a la nube encriptadas con rclone (Backblaze B2, S3/R2, Google Drive, OneDrive y SFTP) con instalación en 1 clic verificada por SHA-256 (0 KB en NAND en RN104) y cifrado extremo a extremo rclone crypt.
+- Puertos HTTP/HTTPS configurables desde AVANZADO -> Seguridad y Acceso, certificados HTTPS automáticos Let's Encrypt / ACME v2 (http-01 y dns-01 integrado con DuckDNS/Cloudflare) y autenticación en dos pasos 2FA TOTP (RFC 6238 + QR + códigos de recuperación).
+- Gestor de Firewall (nftables en tabla independiente jeconas_fw) y control unificado de IPs bloqueadas (fuerza bruta en login + bloqueo manual) en RED -> Firewall y Bloqueos.
+- Apple Time Machine completo (vfs_fruit + tamaño máximo + anuncio mDNS _adisk._tcp), servidor WebDAV nativo en Go (RFC 4918), servidor SFTP (OpenSSH internal-sftp con chroot) y compartición por enlace temporal (/s/{token}) con contraseña, caducidad y ZIP al vuelo para carpetas.
 
 ## v1.12.0 — Espejo automático del SO al añadir discos, reposo SATA por defecto, sesión única, usuario admin editable y JecoNAS Finder integrado en Sync (2026-12-03)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
