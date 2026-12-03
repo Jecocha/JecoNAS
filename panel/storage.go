@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -646,6 +647,28 @@ func unallocatedSystemDisksFrom(allDevs []lsblkDev) []H {
 	return out
 }
 
+func rereadPartitionTable(devPath string) {
+	_, _ = run("partx", "-u", devPath)
+	_, _ = run("blockdev", "--rereadpt", devPath)
+	_, _ = run("partprobe", devPath)
+	_, _ = run("udevadm", "settle", "--timeout=5")
+}
+
+func sfdiskScriptRN104Mirror() string {
+	return "label: gpt\n" +
+		"start=2048, size=4096M, type=A19D880F-05FC-4D3B-A006-743F0F84911E, name=\"root\"\n" +
+		"size=512M, type=A19D880F-05FC-4D3B-A006-743F0F84911E, name=\"swap\"\n" +
+		"type=A19D880F-05FC-4D3B-A006-743F0F84911E, name=\"data\"\n"
+}
+
+func shouldGrowMirrorAfterAdd(degraded, raidDisks int) bool {
+	return degraded == 0 && raidDisks > 0
+}
+
+func runStdin(input, name string, args ...string) (string, error) {
+	return runCtx(60*time.Second, input, name, args...)
+}
+
 func prepareDataPartition(diskName string) (string, error) {
 	if !reDev.MatchString(diskName) {
 		return "", bad("nombre de disco inválido: %s", diskName)
@@ -669,11 +692,19 @@ func prepareDataPartition(diskName string) (string, error) {
 	if mock {
 		return partName, nil
 	}
-	if _, err := run("sgdisk", fmt.Sprintf("-n%d:0:0", pnum), fmt.Sprintf("-t%d:fd00", pnum), fmt.Sprintf("-c%d:data", pnum), "/dev/"+diskName); err != nil {
-		return "", fmt.Errorf("error particionando /dev/%s: %w", diskName, err)
+	devPath := "/dev/" + diskName
+	if _, err := exec.LookPath("sgdisk"); err == nil {
+		if _, err := run("sgdisk", fmt.Sprintf("-n%d:0:0", pnum), fmt.Sprintf("-t%d:fd00", pnum), fmt.Sprintf("-c%d:data", pnum), devPath); err != nil {
+			return "", fmt.Errorf("error particionando %s: %w", devPath, err)
+		}
+	} else if _, err := exec.LookPath("sfdisk"); err == nil {
+		if _, err := runStdin("type=A19D880F-05FC-4D3B-A006-743F0F84911E, name=\"data\"\n", "sfdisk", "--append", "--no-reread", devPath); err != nil {
+			return "", fmt.Errorf("error particionando %s (sfdisk): %w", devPath, err)
+		}
+	} else {
+		return "", bad("no se encontró herramienta GPT (ni sgdisk ni sfdisk) en el sistema")
 	}
-	_, _ = run("partprobe", "/dev/"+diskName)
-	_, _ = run("udevadm", "settle", "--timeout=5")
+	rereadPartitionTable(devPath)
 	partPath := "/dev/" + partName
 	for i := 0; i < 6; i++ {
 		if _, err := os.Stat(partPath); err == nil {
@@ -730,23 +761,30 @@ func prepareRN104DiskMirror(diskName string) (string, error) {
 	devPath := "/dev/" + diskName
 	_, _ = run("mdadm", "--zero-superblock", "--force", devPath)
 	_, _ = run("wipefs", "-a", devPath)
-	if _, err := run("sgdisk", "-Z", devPath); err != nil {
-		return "", fmt.Errorf("error limpiando tabla GPT de %s: %w", devPath, err)
+	if _, err := exec.LookPath("sgdisk"); err == nil {
+		if _, err := run("sgdisk", "-Z", devPath); err != nil {
+			return "", fmt.Errorf("error limpiando tabla GPT de %s: %w", devPath, err)
+		}
+		if _, err := run("sgdisk", "-o", devPath); err != nil {
+			return "", fmt.Errorf("error creando cabecera GPT en %s: %w", devPath, err)
+		}
+		if _, err := run("sgdisk", "-n", "1:2048:+4096M", "-t", "1:fd00", "-c", "1:root", devPath); err != nil {
+			return "", fmt.Errorf("error creando partición sistema en %s: %w", devPath, err)
+		}
+		if _, err := run("sgdisk", "-n", "2:0:+512M", "-t", "2:fd00", "-c", "2:swap", devPath); err != nil {
+			return "", fmt.Errorf("error creando partición swap en %s: %w", devPath, err)
+		}
+		if _, err := run("sgdisk", "-n", "3:0:0", "-t", "3:fd00", "-c", "3:data", devPath); err != nil {
+			return "", fmt.Errorf("error creando partición datos en %s: %w", devPath, err)
+		}
+	} else if _, err := exec.LookPath("sfdisk"); err == nil {
+		if _, err := runStdin(sfdiskScriptRN104Mirror(), "sfdisk", "--wipe", "always", "--wipe-partitions", "always", devPath); err != nil {
+			return "", fmt.Errorf("error particionando %s (sfdisk): %w", devPath, err)
+		}
+	} else {
+		return "", bad("no se encontró herramienta GPT (ni sgdisk ni sfdisk) en el sistema")
 	}
-	if _, err := run("sgdisk", "-o", devPath); err != nil {
-		return "", fmt.Errorf("error creando cabecera GPT en %s: %w", devPath, err)
-	}
-	if _, err := run("sgdisk", "-n", "1:2048:+4096M", "-t", "1:fd00", "-c", "1:root", devPath); err != nil {
-		return "", fmt.Errorf("error creando partición sistema en %s: %w", devPath, err)
-	}
-	if _, err := run("sgdisk", "-n", "2:0:+512M", "-t", "2:fd00", "-c", "2:swap", devPath); err != nil {
-		return "", fmt.Errorf("error creando partición swap en %s: %w", devPath, err)
-	}
-	if _, err := run("sgdisk", "-n", "3:0:0", "-t", "3:fd00", "-c", "3:data", devPath); err != nil {
-		return "", fmt.Errorf("error creando partición datos en %s: %w", devPath, err)
-	}
-	_, _ = run("partprobe", devPath)
-	_, _ = run("udevadm", "settle", "--timeout=5")
+	rereadPartitionTable(devPath)
 	for _, p := range []string{p1, p2, p3} {
 		pp := "/dev/" + p
 		for i := 0; i < 8; i++ {
@@ -766,8 +804,11 @@ func prepareRN104DiskMirror(diskName string) (string, error) {
 		if diskInArray(part, arr) {
 			return nil
 		}
-		if _, err := run("mdadm", "--add", "/dev/"+arr, "/dev/"+part); err != nil {
-			return fmt.Errorf("error añadiendo %s al espejo /dev/%s: %w", part, arr, err)
+		degraded := 0
+		if raw, err := os.ReadFile("/sys/block/" + arr + "/md/degraded"); err == nil {
+			if n, errConv := strconv.Atoi(strings.TrimSpace(string(raw))); errConv == nil {
+				degraded = n
+			}
 		}
 		cur := 1
 		if raw, err := os.ReadFile("/sys/block/" + arr + "/md/raid_disks"); err == nil {
@@ -775,7 +816,12 @@ func prepareRN104DiskMirror(diskName string) (string, error) {
 				cur = n
 			}
 		}
-		_, _ = run("mdadm", "--grow", "/dev/"+arr, fmt.Sprintf("--raid-devices=%d", cur+1))
+		if _, err := run("mdadm", "--add", "/dev/"+arr, "/dev/"+part); err != nil {
+			return fmt.Errorf("error añadiendo %s al espejo /dev/%s: %w", part, arr, err)
+		}
+		if shouldGrowMirrorAfterAdd(degraded, cur) {
+			_, _ = run("mdadm", "--grow", "/dev/"+arr, fmt.Sprintf("--raid-devices=%d", cur+1))
+		}
 		return nil
 	}
 

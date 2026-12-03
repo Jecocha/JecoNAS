@@ -439,7 +439,7 @@ d-i passwd/make-user boolean false
 d-i user-setup/allow-password-weak boolean true
 
 tasksel tasksel/first multiselect
-d-i pkgsel/include string ca-certificates openssh-server sudo systemd-resolved systemd-timesyncd less nano procps psmisc wireguard-tools mdadm btrfs-progs e2fsprogs dosfstools samba nfs-kernel-server vsftpd rsync smartmontools hdparm ethtool iperf3 htop mc tmux ncdu xz-utils nftables util-linux-extra nut-client nut-server ppp tzdata cpio file lsof zram-tools pciutils dmidecode curl firmware-linux-free firmware-realtek firmware-bnx2 firmware-misc-nonfree
+d-i pkgsel/include string ca-certificates openssh-server sudo systemd-resolved systemd-timesyncd less nano procps psmisc wireguard-tools mdadm btrfs-progs e2fsprogs dosfstools samba nfs-kernel-server vsftpd rsync smartmontools hdparm ethtool iperf3 htop mc tmux ncdu xz-utils nftables util-linux-extra nut-client nut-server ppp gdisk tzdata cpio file lsof zram-tools pciutils dmidecode curl firmware-linux-free firmware-realtek firmware-bnx2 firmware-misc-nonfree
 d-i pkgsel/upgrade select safe-upgrade
 popularity-contest popularity-contest/participate boolean false
 

@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"jeconas-finderlib"
@@ -16,11 +18,14 @@ import (
 const (
 	wmApp           = 0x8000
 	wmTrayCallback  = wmApp + 1
+	wmOpenUI        = wmApp + 2
+	wmOpenFinder    = wmApp + 3
 	wmCommand       = 0x0111
 	wmDestroy       = 0x0002
 	wmLButtonUp     = 0x0202
-	wmLButtonDblClk = 0x0203
 	wmRButtonUp     = 0x0205
+	trayClassName   = "JecoNASSyncTrayClass"
+	syncWindowTitle = "JecoNAS Sync —"
 	nimAdd          = 0x00000000
 	nimDelete       = 0x00000002
 	nifMessage      = 0x00000001
@@ -95,10 +100,21 @@ type notifyIconDataW struct {
 	SzTip            [64]uint16
 }
 
-var trayNID notifyIconDataW
+var (
+	trayNID           notifyIconDataW
+	openBrowserMu     sync.Mutex
+	lastBrowserLaunch time.Time
+)
 
 func ensureSingleInstance() bool {
 	return finderlib.EnsureSingleInstance("Local\\JecoNASSyncSingleInstance")
+}
+
+func signalExistingInstance() bool {
+	if finderlib.SignalTrayWindow(trayClassName, wmOpenUI) {
+		return true
+	}
+	return finderlib.FocusWindowByTitle(syncWindowTitle)
 }
 
 func sys32Exe(rel string) string {
@@ -123,16 +139,25 @@ func openBrowser(url string) {
 	if strings.Contains(url, "#finder") {
 		setPendingUITab("finder")
 	}
-	if finderlib.FocusWindowByTitle("JecoNAS Sync") {
+	openBrowserMu.Lock()
+	defer openBrowserMu.Unlock()
+	if finderlib.FocusWindowByTitle(syncWindowTitle) {
+		return
+	}
+	if !lastBrowserLaunch.IsZero() && time.Since(lastBrowserLaunch) < 3*time.Second {
 		return
 	}
 	profDir := driveAppProfileDir()
+	_ = finderlib.CleanBrowserAppSessions(profDir)
 	args := []string{
 		"--user-data-dir=" + profDir,
 		"--app=" + url,
 		"--window-size=980,790",
 		"--no-first-run",
 		"--no-default-browser-check",
+		"--disable-session-crashed-bubble",
+		"--disable-background-mode",
+		"--disable-features=msEdgeSidebarV2",
 	}
 	var progDirs []string
 	for _, k := range []string{"ProgramFiles(x86)", "ProgramFiles"} {
@@ -144,6 +169,7 @@ func openBrowser(url string) {
 		ep := filepath.Join(base, `Microsoft\Edge\Application\msedge.exe`)
 		if _, err := os.Stat(ep); err == nil {
 			if err := exec.Command(ep, args...).Start(); err == nil {
+				lastBrowserLaunch = time.Now()
 				return
 			}
 		}
@@ -152,11 +178,14 @@ func openBrowser(url string) {
 		cp := filepath.Join(base, `Google\Chrome\Application\chrome.exe`)
 		if _, err := os.Stat(cp); err == nil {
 			if err := exec.Command(cp, args...).Start(); err == nil {
+				lastBrowserLaunch = time.Now()
 				return
 			}
 		}
 	}
-	_ = exec.Command(sys32Exe("rundll32.exe"), "url.dll,FileProtocolHandler", url).Start()
+	if err := exec.Command(sys32Exe("rundll32.exe"), "url.dll,FileProtocolHandler", url).Start(); err == nil {
+		lastBrowserLaunch = time.Now()
+	}
 }
 
 func showTrayMenu(hwnd syscall.Handle) {
@@ -191,11 +220,17 @@ func trayWndProc(hwnd syscall.Handle, umsg uint32, wParam, lParam uintptr) uintp
 	switch umsg {
 	case wmTrayCallback:
 		switch lParam {
-		case wmLButtonDblClk, wmLButtonUp:
+		case wmLButtonUp:
 			openBrowser(localUIURL)
 		case wmRButtonUp:
 			showTrayMenu(hwnd)
 		}
+		return 0
+	case wmOpenUI:
+		openBrowser(localUIURL)
+		return 0
+	case wmOpenFinder:
+		openBrowser(localUIURL + "#finder")
 		return 0
 	case wmCommand:
 		switch wParam & 0xffff {
@@ -223,7 +258,7 @@ func trayWndProc(hwnd syscall.Handle, umsg uint32, wParam, lParam uintptr) uintp
 
 func runTrayLoop() {
 	hInst, _, _ := procGetModuleHandleW.Call(0)
-	clsName, _ := syscall.UTF16PtrFromString("JecoNASSyncTrayClass")
+	clsName, _ := syscall.UTF16PtrFromString(trayClassName)
 	icon, _, _ := procLoadIconW.Call(hInst, 1)
 	if icon == 0 {
 		icon, _, _ = procLoadIconW.Call(0, idiApplication)

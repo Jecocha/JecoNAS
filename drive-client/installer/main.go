@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"jeconas-finderlib"
 )
 
 //go:embed payload/JecoNASSync.exe
@@ -18,7 +20,7 @@ var appPayload []byte
 
 const (
 	appName       = "JecoNAS Sync"
-	appVersion    = "1.11.0"
+	appVersion    = "1.13.1"
 	legacyAppName = "JecoBackUp Drive"
 	mbOK          = 0x00000000
 	mbYesNo       = 0x00000004
@@ -115,6 +117,7 @@ func doInstall() {
 		return
 	}
 	migrateLegacyInstall(base, dir)
+	_ = finderlib.CleanBrowserAppSessions(filepath.Join(dir, "edge-app"))
 
 	appExe := filepath.Join(dir, "JecoNASSync.exe")
 	if err := os.WriteFile(appExe, appPayload, 0o755); err != nil {

@@ -3,7 +3,10 @@
 package finderlib
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,7 +28,10 @@ var (
 	pGetWindowTextW  = u32.NewProc("GetWindowTextW")
 	pIsIconic        = u32.NewProc("IsIconic")
 	pShowWindow      = u32.NewProc("ShowWindow")
+	pBringWindowToTop = u32.NewProc("BringWindowToTop")
 	pSetForeground   = u32.NewProc("SetForegroundWindow")
+	pFindWindowW     = u32.NewProc("FindWindowW")
+	pPostMessageW    = u32.NewProc("PostMessageW")
 
 	enumMu     sync.Mutex
 	enumOnce   sync.Once
@@ -67,7 +73,10 @@ func FocusWindowByTitle(substr string) bool {
 			if strings.Contains(strings.ToLower(title), enumTarget) {
 				if ic, _, _ := pIsIconic.Call(hwnd); ic != 0 {
 					pShowWindow.Call(hwnd, 9) // SW_RESTORE
+				} else {
+					pShowWindow.Call(hwnd, 5) // SW_SHOW
 				}
+				pBringWindowToTop.Call(hwnd)
 				pSetForeground.Call(hwnd)
 				enumFound = true
 				return 0
@@ -80,6 +89,34 @@ func FocusWindowByTitle(substr string) bool {
 	enumFound = false
 	pEnumWindows.Call(enumCb, 0)
 	return enumFound
+}
+
+// SignalTrayWindow sends an asynchronous message to a hidden tray window identified by its Win32 class name.
+func SignalTrayWindow(className string, msg uint32) bool {
+	cls, err := syscall.UTF16PtrFromString(className)
+	if err != nil {
+		return false
+	}
+	hwnd, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(cls)), 0)
+	if hwnd == 0 {
+		return false
+	}
+	pPostMessageW.Call(hwnd, uintptr(msg), 0, 0)
+	return true
+}
+
+// OpenDefaultBrowser opens a validated private LAN panel URL in the user's normal default browser.
+func OpenDefaultBrowser(rawURL string) error {
+	cleanURL, ok := ValidatePrivatePanelURL(rawURL)
+	if !ok {
+		return fmt.Errorf("URL de panel inválida: %s", rawURL)
+	}
+	sr := os.Getenv("SystemRoot")
+	if sr == "" {
+		sr = `C:\Windows`
+	}
+	rundll := filepath.Join(sr, "System32", "rundll32.exe")
+	return exec.Command(rundll, "url.dll,FileProtocolHandler", cleanURL).Start()
 }
 
 // OpenSMB opens the UNC share root in Windows Explorer for a validated private IPv4 address.

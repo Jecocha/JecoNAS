@@ -8,6 +8,21 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.13.1",
+      "type": "patch",
+      "date": "2026-12-03",
+      "title": "Corrección de sgdisk/particionado GPT en almacenamiento y ventana única en JecoNAS Sync y Finder",
+      "changes": [
+        "Almacenamiento (RN104 + amd64): incluido el paquete gdisk (sgdisk) en el rootfs RN104 y en el instalador amd64, añadido respaldo automático con sfdisk + relectura de tabla de particiones (partx -u/blockdev/partprobe) al crear volúmenes o ampliar discos, y corregido mdadm --grow al reemplazar un disco faltante en espejos RAID-1 degradados.",
+        "JecoNAS Sync y JecoNAS Finder (Windows): limpieza automática de sesiones acumuladas de Edge/Chrome (--app) al abrir e instalar, instancia única señalizada al icono de bandeja sin lanzar decenas de pestañas ni disparar múltiples clics en doble clic, y apertura de enlaces al Panel NAS en el navegador predeterminado normal con validación estricta de URL LAN privada."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.13.0",
       "type": "minor",
       "date": "2026-12-03",

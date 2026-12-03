@@ -22,7 +22,7 @@ chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
 WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
-WIN_DRV_SHA="fc2935644d2c84f04d0bd3943ff042e5f998b63dec67850742703509ba92f3d3"
+WIN_DRV_SHA="db259a79cafe6551978a667afe63d7483953b2cffd6c5e08f016cc8d21335fea"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
@@ -343,8 +343,8 @@ cp -L /etc/resolv.conf "$ROOTFS/etc/resolv.conf.jn"
 rm -f "$ROOTFS/etc/resolv.conf" && mv "$ROOTFS/etc/resolv.conf.jn" "$ROOTFS/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' > "$ROOTFS/usr/sbin/policy-rc.d"; chmod 755 "$ROOTFS/usr/sbin/policy-rc.d"
 chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-if [ ! -x "$ROOTFS/usr/sbin/nft" ] || [ ! -x "$ROOTFS/usr/sbin/hwclock" ] || [ ! -x "$ROOTFS/usr/bin/upsc" ] || [ ! -x "$ROOTFS/usr/sbin/pppd" ]; then
-    chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables util-linux-extra nut-client nut-server ppp
+if [ ! -x "$ROOTFS/usr/sbin/nft" ] || [ ! -x "$ROOTFS/usr/sbin/hwclock" ] || [ ! -x "$ROOTFS/usr/bin/upsc" ] || [ ! -x "$ROOTFS/usr/sbin/pppd" ] || { [ ! -x "$ROOTFS/usr/sbin/sgdisk" ] && [ ! -x "$ROOTFS/sbin/sgdisk" ]; }; then
+    chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nftables util-linux-extra nut-client nut-server ppp gdisk
 fi
 chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq --no-install-recommends
 chroot "$ROOTFS" apt-get clean

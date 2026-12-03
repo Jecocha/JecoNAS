@@ -47,12 +47,16 @@ func openBrowserWindow(url string) {
 		return
 	}
 	profDir := finderAppProfileDir()
+	_ = finderlib.CleanBrowserAppSessions(profDir)
 	args := []string{
 		"--user-data-dir=" + profDir,
 		"--app=" + url,
 		"--window-size=840,460",
 		"--no-first-run",
 		"--no-default-browser-check",
+		"--disable-session-crashed-bubble",
+		"--disable-background-mode",
+		"--disable-features=msEdgeSidebarV2",
 	}
 	edgePaths := []string{
 		`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
@@ -139,7 +143,7 @@ const finderHTML = `<!DOCTYPE html>
         <span class="sub" id="ping-stats"></span>
       </div>
       <div style="display:flex;gap:6px;">
-        <a id="ping-open-btn" class="btn prim" href="#" target="_blank" style="display:none;">🌐 Abrir Panel</a>
+        <button type="button" id="ping-open-btn" class="btn prim" onclick="openPanel(this.dataset.url)" style="display:none;">🌐 Abrir Panel</button>
         <button class="btn danger-btn" onclick="stopPing()">⏹ Detener</button>
       </div>
     </div>
@@ -174,7 +178,7 @@ async function scan(){
         '<td><code>'+esc(d.mac||'-')+'</code></td>'+
         '<td>'+badge+'</td>'+
         '<td style="display:flex;gap:6px;flex-wrap:wrap;">'+
-          '<a class="btn prim" href="'+esc(webUrl)+'" target="_blank">🌐 Abrir Panel</a>'+
+          '<button type="button" class="btn prim" onclick="openPanel(\''+esc(webUrl)+'\')">🌐 Abrir Panel</button>'+
           '<button class="btn" onclick="startPing(\''+esc(d.ip)+'\',\''+esc(d.hostname||'jeconas')+'\','+hp+','+htp+',\''+esc(webUrl)+'\')">📡 Ping</button>'+
           smbBtn+
           '<button class="btn" onclick="copyIP(\''+esc(d.ip)+'\')">📋 Copiar IP</button>'+
@@ -207,7 +211,7 @@ function startPing(ip, host, httpsPort, httpPort, webUrl){
   document.getElementById('ping-stats').innerText='';
   document.getElementById('ping-log').innerHTML='';
   const ob=document.getElementById('ping-open-btn');
-  if(webUrl){ ob.href=webUrl; ob.style.display='inline-flex'; } else { ob.style.display='none'; }
+  if(webUrl){ ob.dataset.url=webUrl; ob.style.display='inline-flex'; } else { ob.style.display='none'; }
   runPingTick();
   pingTimer=setInterval(runPingTick, 1500);
 }
@@ -256,6 +260,10 @@ async function copyIP(ip){
   try{await navigator.clipboard.writeText(ip); document.getElementById('st').innerText='IP copiada: '+ip;}
   catch(_){prompt('Copia la IP:', ip);}
 }
+async function openPanel(u){
+  if(!u) return;
+  try{await fetch('/api/open-url?url='+encodeURIComponent(u),{method:'POST'});}catch(_){}
+}
 async function openSMB(ip){
   await fetch('/api/open-smb?ip='+encodeURIComponent(ip),{method:'POST'});
 }
@@ -269,7 +277,7 @@ scan();
 
 func runGUI() error {
 	if !finderlib.EnsureSingleInstance("Local\\JecoNASFinderSingleInstance") {
-		finderlib.FocusWindowByTitle("JecoNAS Finder")
+		finderlib.FocusWindowByTitle("JecoNAS Finder —")
 		return nil
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -353,6 +361,19 @@ func runGUI() error {
 			return
 		}
 		_ = finderlib.OpenSMB(ip.String())
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("POST /api/open-url", func(w http.ResponseWriter, r *http.Request) {
+		lastPing.Store(time.Now().Unix())
+		cleanURL, ok := finderlib.ValidatePrivatePanelURL(r.URL.Query().Get("url"))
+		if !ok {
+			http.Error(w, "invalid url", 400)
+			return
+		}
+		if err := finderlib.OpenDefaultBrowser(cleanURL); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {

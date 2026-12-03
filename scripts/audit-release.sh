@@ -19,7 +19,7 @@ echo "================================================================="
 echo ""
 echo "=== [Bloque 1/4] Código Go, Tests (-race), Seguridad y Frontend ==="
 
-for mod in "$TOP/panel" "$TOP/drive-client/app" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder"; do
+for mod in "$TOP/panel" "$TOP/drive-client/app" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder" "$TOP/tools/finderlib"; do
   rel="${mod#$TOP/}"
   if (cd "$mod" && go vet ./...); then
     pass "go vet ($rel)"
@@ -28,7 +28,7 @@ for mod in "$TOP/panel" "$TOP/drive-client/app" "$TOP/tools/rustdesk-setup" "$TO
   fi
 done
 
-for mod in "$TOP/drive-client/app" "$TOP/drive-client/installer" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder"; do
+for mod in "$TOP/drive-client/app" "$TOP/drive-client/installer" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder" "$TOP/tools/finderlib"; do
   rel="${mod#$TOP/}"
   if (cd "$mod" && GOOS=windows GOARCH=amd64 go vet ./...); then
     pass "GOOS=windows GOARCH=amd64 go vet ($rel)"
@@ -37,7 +37,7 @@ for mod in "$TOP/drive-client/app" "$TOP/drive-client/installer" "$TOP/tools/rus
   fi
 done
 
-for mod in "$TOP/panel" "$TOP/drive-client/app" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder"; do
+for mod in "$TOP/panel" "$TOP/drive-client/app" "$TOP/tools/rustdesk-setup" "$TOP/tools/jeconas-finder" "$TOP/tools/finderlib"; do
   rel="${mod#$TOP/}"
   if (cd "$mod" && go test -count=1 -race ./... >/tmp/jn_test.log 2>&1); then
     pass "go test -count=1 -race ($rel)"
@@ -195,6 +195,11 @@ if [ -d "$ROOTFS" ] && [ -f "$ROOTFS/usr/local/bin/jeconas-panel" ]; then
     pass "Instaladores Windows embebidos en RootFS ARM (/usr/share/jeconas/)"
   else
     fail "Faltan instaladores Windows en $ROOTFS/usr/share/jeconas/"
+  fi
+  if [ -x "$ROOTFS/usr/sbin/sgdisk" ] || [ -x "$ROOTFS/sbin/sgdisk" ]; then
+    pass "gdisk/sgdisk presente en RootFS ARM"
+  else
+    fail "Falta sgdisk (paquete gdisk) en RootFS ARM"
   fi
 else
   warn "RootFS no ensamblado todavía (ejecutar scripts/03-rootfs-assemble.sh)"

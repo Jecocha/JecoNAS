@@ -295,6 +295,26 @@ func startLocalUI() {
 		_ = finderlib.OpenSMB(ip.String())
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
+	mux.HandleFunc("POST /api/finder/open-url", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
+		var req struct{ URL string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "JSON invalido"})
+			return
+		}
+		cleanURL, ok := finderlib.ValidatePrivatePanelURL(req.URL)
+		if !ok {
+			writeJSON(w, 400, map[string]string{"error": "URL de panel inválida"})
+			return
+		}
+		if err := finderlib.OpenDefaultBrowser(cleanURL); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	})
 	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, r *http.Request) {
 		if !checkCSRF(w, r) {
 			return
@@ -318,7 +338,7 @@ func startLocalUI() {
 
 func main() {
 	if !ensureSingleInstance() {
-		openBrowser(localUIURL)
+		signalExistingInstance()
 		return
 	}
 	uiCSRF = genCSRF()

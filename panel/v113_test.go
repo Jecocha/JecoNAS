@@ -567,3 +567,26 @@ func TestPublicTempLinksFileDirPasswordExpiry(t *testing.T) {
 		t.Fatalf("unexpected ZIP contents: err=%v files=%v", err, zr)
 	}
 }
+
+func TestRN104MirrorSfdiskScriptAndGrowLogic(t *testing.T) {
+	sc := sfdiskScriptRN104Mirror()
+	for _, want := range []string{
+		"label: gpt",
+		"4096M",
+		"512M",
+		"A19D880F-05FC-4D3B-A006-743F0F84911E",
+		`name="root"`,
+		`name="swap"`,
+		`name="data"`,
+	} {
+		if !strings.Contains(sc, want) {
+			t.Fatalf("sfdiskScriptRN104Mirror missing %q in:\n%s", want, sc)
+		}
+	}
+	if shouldGrowMirrorAfterAdd(1, 2) {
+		t.Fatal("degraded array should not grow raid-devices when replacing a missing disk")
+	}
+	if !shouldGrowMirrorAfterAdd(0, 1) || !shouldGrowMirrorAfterAdd(0, 2) {
+		t.Fatal("healthy mirror should grow raid-devices when adding a new disk")
+	}
+}

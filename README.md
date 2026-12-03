@@ -10,8 +10,8 @@
 
 | Plataforma | Versión | Base Linux | Artefacto | Características clave |
 |---|---|---|---|---|
-| **NETGEAR ReadyNAS 104** (`armhf`) | `1.13.0+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780, LEDs SATA, asistente web en `initrd` para discos nuevos y botón de copia USB. |
-| **PC / Servidor `x86-64`** (`amd64`) | `1.13.0+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
+| **NETGEAR ReadyNAS 104** (`armhf`) | `1.13.1+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780, LEDs SATA, asistente web en `initrd` para discos nuevos y botón de copia USB. |
+| **PC / Servidor `x86-64`** (`amd64`) | `1.13.1+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
 
 ---
 
@@ -78,7 +78,7 @@ cd panel && go vet ./... && go test -race -v -count=1 ./...
 ### Compilar firmware ReadyNAS RN104 (`armhf`)
 ```bash
 cd panel && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-  go build -trimpath -ldflags "-s -w -X main.Version=1.13.0" -o jeconas-panel-arm .
+  go build -trimpath -ldflags "-s -w -X main.Version=1.13.1" -o jeconas-panel-arm .
 cd .. && bash scripts/03-rootfs-assemble.sh && bash scripts/04-package-img.sh
 ```
 
