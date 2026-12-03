@@ -12,9 +12,32 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"jeconas-finderlib"
 )
+
+var (
+	pendingTabMu sync.Mutex
+	pendingTab   string
+)
+
+func setPendingUITab(tab string) {
+	pendingTabMu.Lock()
+	pendingTab = tab
+	pendingTabMu.Unlock()
+}
+
+func takePendingUITab() string {
+	pendingTabMu.Lock()
+	t := pendingTab
+	pendingTab = ""
+	pendingTabMu.Unlock()
+	return t
+}
 
 const (
 	localUIAddr = "127.0.0.1:47890"
@@ -88,6 +111,7 @@ func startLocalUI() {
 		logMu.Unlock()
 		writeJSON(w, 200, map[string]any{
 			"config": c, "hasToken": hasTok, "status": st, "lastRun": lr, "paused": ps, "logs": ls,
+			"switchTab": takePendingUITab(),
 		})
 	})
 	mux.HandleFunc("POST /api/test", func(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +226,74 @@ func startLocalUI() {
 		}
 		p := pickFolderNative("Selecciona la carpeta local para JecoNAS Sync")
 		writeJSON(w, 200, map[string]string{"path": p})
+	})
+	mux.HandleFunc("GET /api/finder/scan", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
+		devs := finderlib.DiscoverAll(1200 * time.Millisecond)
+		for i := range devs {
+			if devs[i].HTTPSPort > 0 && !finderlib.ProbeTCPPort(devs[i].IP, devs[i].HTTPSPort) {
+				if devs[i].HTTPPort > 0 && finderlib.ProbeTCPPort(devs[i].IP, devs[i].HTTPPort) {
+					devs[i].HTTPSPort = 0
+				}
+			}
+		}
+		writeJSON(w, 200, map[string]any{"devices": devs})
+	})
+	mux.HandleFunc("GET /api/finder/ping", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
+		ip, ok := finderlib.IsValidPrivateIPv4(r.URL.Query().Get("ip"))
+		if !ok {
+			writeJSON(w, 400, map[string]string{"error": "IP privada inválida"})
+			return
+		}
+		port := 443
+		if p, err := strconv.Atoi(r.URL.Query().Get("port")); err == nil && p > 0 && p <= 65535 {
+			port = p
+		}
+		online, ms := finderlib.PingHostOnce(ip.String())
+		panelUp := finderlib.ProbeTCPPort(ip.String(), port)
+		if !panelUp && port != 443 && finderlib.ProbeTCPPort(ip.String(), 443) {
+			panelUp = true
+			port = 443
+		}
+		if !panelUp && port != 80 && finderlib.ProbeTCPPort(ip.String(), 80) {
+			panelUp = true
+			port = 80
+		}
+		scheme := "https"
+		if port == 80 {
+			scheme = "http"
+		}
+		panelURL := fmt.Sprintf("%s://%s:%d", scheme, ip.String(), port)
+		if (scheme == "https" && port == 443) || (scheme == "http" && port == 80) {
+			panelURL = fmt.Sprintf("%s://%s", scheme, ip.String())
+		}
+		smbUp := finderlib.ProbeTCPPort(ip.String(), 445)
+		writeJSON(w, 200, map[string]any{
+			"ip": ip.String(), "online": online, "latencyMs": ms,
+			"panelUp": panelUp, "panelURL": panelURL, "panelPort": port, "smbUp": smbUp,
+		})
+	})
+	mux.HandleFunc("POST /api/finder/open-smb", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
+		var req struct{ IP string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "JSON invalido"})
+			return
+		}
+		ip, ok := finderlib.IsValidPrivateIPv4(req.IP)
+		if !ok {
+			writeJSON(w, 400, map[string]string{"error": "IP privada inválida"})
+			return
+		}
+		_ = finderlib.OpenSMB(ip.String())
+		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /api/action", func(w http.ResponseWriter, r *http.Request) {
 		if !checkCSRF(w, r) {

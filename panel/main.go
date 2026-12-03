@@ -149,6 +149,7 @@ func buildAppMux() *http.ServeMux {
 
 func routes(m *http.ServeMux) {
 	// sesion
+	m.HandleFunc("GET /api/login-info", api(getLoginInfo))
 	m.HandleFunc("POST /api/login", handleLogin)
 	m.HandleFunc("POST /api/logout", handleLogout)
 	m.HandleFunc("GET /api/session", api(getSession))

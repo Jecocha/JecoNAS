@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
+
+	"jeconas-finderlib"
 )
 
 const (
@@ -30,6 +33,7 @@ const (
 	menuOpenUI      = 1001
 	menuSyncNow     = 1002
 	menuTogglePause = 1003
+	menuFindNAS     = 1005
 	menuQuit        = 1004
 )
 
@@ -38,7 +42,6 @@ var (
 	user32               = syscall.NewLazyDLL("user32.dll")
 	shell32              = syscall.NewLazyDLL("shell32.dll")
 	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
-	procCreateMutexW     = kernel32.NewProc("CreateMutexW")
 	procRegisterClassExW = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW  = user32.NewProc("CreateWindowExW")
 	procDefWindowProcW   = user32.NewProc("DefWindowProcW")
@@ -95,12 +98,7 @@ type notifyIconDataW struct {
 var trayNID notifyIconDataW
 
 func ensureSingleInstance() bool {
-	name, _ := syscall.UTF16PtrFromString("Local\\JecoNASSyncSingleInstance")
-	h, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(name)))
-	if h == 0 {
-		return true
-	}
-	return err != syscall.Errno(183)
+	return finderlib.EnsureSingleInstance("Local\\JecoNASSyncSingleInstance")
 }
 
 func sys32Exe(rel string) string {
@@ -122,11 +120,17 @@ func driveAppProfileDir() string {
 }
 
 func openBrowser(url string) {
+	if strings.Contains(url, "#finder") {
+		setPendingUITab("finder")
+	}
+	if finderlib.FocusWindowByTitle("JecoNAS Sync") {
+		return
+	}
 	profDir := driveAppProfileDir()
 	args := []string{
 		"--user-data-dir=" + profDir,
 		"--app=" + url,
-		"--window-size=960,640",
+		"--window-size=980,790",
 		"--no-first-run",
 		"--no-default-browser-check",
 	}
@@ -166,6 +170,7 @@ func showTrayMenu(hwnd syscall.Handle) {
 		procAppendMenuW.Call(menu, mfString, id, uintptr(unsafe.Pointer(p)))
 	}
 	addItem(menuOpenUI, "Abrir JecoNAS Sync")
+	addItem(menuFindNAS, "Buscar NAS en la red")
 	addItem(menuSyncNow, "Sincronizar ahora")
 	if isPaused() {
 		addItem(menuTogglePause, "Reanudar sincronizacion")
@@ -196,6 +201,8 @@ func trayWndProc(hwnd syscall.Handle, umsg uint32, wParam, lParam uintptr) uintp
 		switch wParam & 0xffff {
 		case menuOpenUI:
 			openBrowser(localUIURL)
+		case menuFindNAS:
+			openBrowser(localUIURL + "#finder")
 		case menuSyncNow:
 			triggerSyncNow()
 		case menuTogglePause:

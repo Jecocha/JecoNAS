@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"runtime"
 	"os/exec"
 	"path/filepath"
@@ -276,6 +277,32 @@ type authConf struct {
 type sessionRec struct {
 	created time.Time
 	exp     time.Time
+	ip      string
+}
+
+var reAdminUsername = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
+
+func validateAdminUsername(u string) (string, error) {
+	u = strings.TrimSpace(u)
+	if !reAdminUsername.MatchString(u) {
+		return "", bad("nombre de usuario inválido (2-32 minúsculas, números, _ o -, empezando por letra)")
+	}
+	switch u {
+	case "root", "nobody", "daemon", "bin", "sys", "www-data", "systemd-network", "systemd-resolve", "messagebus":
+		return "", bad("el nombre '%s' está reservado por el sistema", u)
+	}
+	return u, nil
+}
+
+func clientIP(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return ip
 }
 
 var (
@@ -346,16 +373,25 @@ func pbkdf2SHA256(pass, salt []byte, iter, keyLen int) []byte {
 	return out[:keyLen]
 }
 
-func setAdminPassword(pass string, mustChange bool) error {
-	salt := make([]byte, 16)
-	rand.Read(salt)
+func setAdminCredentials(user, pass string, mustChange bool) error {
 	next := auth
 	if next.User == "" {
 		next.User = "admin"
 	}
-	next.Salt = hex.EncodeToString(salt)
-	next.Iter = 60000
-	next.Hash = hex.EncodeToString(pbkdf2SHA256([]byte(pass), salt, next.Iter, 32))
+	if strings.TrimSpace(user) != "" {
+		cleanUser, err := validateAdminUsername(user)
+		if err != nil {
+			return err
+		}
+		next.User = cleanUser
+	}
+	if pass != "" {
+		salt := make([]byte, 16)
+		rand.Read(salt)
+		next.Salt = hex.EncodeToString(salt)
+		next.Iter = 60000
+		next.Hash = hex.EncodeToString(pbkdf2SHA256([]byte(pass), salt, next.Iter, 32))
+	}
 	next.MustChange = mustChange
 	if !mustChange {
 		next.SetupDone = true
@@ -364,9 +400,13 @@ func setAdminPassword(pass string, mustChange bool) error {
 		return err
 	}
 	auth = next
-	// Invalidar todas las sesiones existentes solo tras persistir la nueva clave
+	// Invalidar todas las sesiones existentes solo tras persistir credenciales
 	clear(sessions)
 	return nil
+}
+
+func setAdminPassword(pass string, mustChange bool) error {
+	return setAdminCredentials("", pass, mustChange)
 }
 
 func markSetupDone() error {
@@ -437,7 +477,7 @@ func issueSessionLocked(w http.ResponseWriter, r *http.Request) {
 	if ttl := sessionTTLDurationLocked(); ttl > 0 {
 		exp = now.Add(ttl)
 	}
-	sessions[id] = sessionRec{created: now, exp: exp}
+	sessions[id] = sessionRec{created: now, exp: exp, ip: clientIP(r)}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "jnsid",
 		Value:    id,
@@ -490,7 +530,11 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	loginFails.m[ip] = recent
 	loginFails.Unlock()
 
-	var req struct{ User, Password string }
+	var req struct {
+		User     string `json:"user"`
+		Password string `json:"password"`
+		Force    bool   `json:"force"`
+	}
 	if err := readJSON(r, &req); err != nil {
 		writeJSON(w, 400, H{"error": err.Error()})
 		return
@@ -505,7 +549,38 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	delete(loginFails.m, ip)
 	loginFails.Unlock()
 
+	curCookie := ""
+	if c, err := r.Cookie("jnsid"); err == nil {
+		curCookie = c.Value
+	}
+
 	authMu.Lock()
+	nowCheck := time.Now()
+	otherIP := ""
+	for k, s := range sessions {
+		if isSessionExpiredLocked(s, nowCheck) {
+			delete(sessions, k)
+			continue
+		}
+		if k != curCookie && otherIP == "" {
+			otherIP = s.ip
+			if otherIP == "" {
+				otherIP = "otro dispositivo"
+			}
+		}
+	}
+	if otherIP != "" && !req.Force {
+		authMu.Unlock()
+		writeJSON(w, 409, H{
+			"conflict": true,
+			"activeIP": otherIP,
+			"error":    fmt.Sprintf("Ya existe una sesión activa en %s. ¿Deseas cerrar la otra sesión e iniciar aquí?", otherIP),
+		})
+		return
+	}
+	if req.Force {
+		clear(sessions)
+	}
 	issueSessionLocked(w, r)
 	authMu.Unlock()
 	writeJSON(w, 200, H{"ok": true})
@@ -586,7 +661,7 @@ func authMW(next http.Handler) http.Handler {
 			writeJSON(w, 403, H{"error": "falta cabecera X-JN"})
 			return
 		}
-		if p == "/api/login" {
+		if p == "/api/login" || p == "/api/login-info" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -622,6 +697,20 @@ func getHostname() string {
 		return "jeconas"
 	}
 	return h
+}
+
+func getLoginInfo(r *http.Request) (any, error) {
+	authMu.Lock()
+	firstBoot := auth.MustChange && !auth.SetupDone
+	defUser := auth.User
+	if defUser == "" {
+		defUser = "admin"
+	}
+	authMu.Unlock()
+	if !firstBoot {
+		return H{"firstBoot": false}, nil
+	}
+	return H{"firstBoot": true, "defaultUser": defUser, "defaultPass": "password"}, nil
 }
 
 func getSession(r *http.Request) (any, error) {

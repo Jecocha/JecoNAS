@@ -731,13 +731,64 @@ async function saveSessionTimeout(e) {
   } catch (err) { toast(err.message, 'err'); }
 }
 
+async function refreshLoginFirstBootNotice() {
+  const box = document.getElementById('login-firstboot');
+  if (!box) return;
+  try {
+    const r = await fetch('/api/login-info', { cache: 'no-store' });
+    if (!r.ok) { box.style.display = 'none'; return; }
+    const info = await r.json();
+    if (info && info.firstBoot) {
+      const du = info.defaultUser || 'admin';
+      const dp = info.defaultPass || 'password';
+      const uEl = document.getElementById('login-fb-user');
+      const pEl = document.getElementById('login-fb-pass');
+      if (uEl) uEl.innerText = du;
+      if (pEl) pEl.innerText = dp;
+      const inpU = document.getElementById('login-user');
+      if (inpU && (!inpU.value || inpU.value === 'admin')) inpU.value = du;
+      box.style.display = 'block';
+    } else {
+      box.style.display = 'none';
+    }
+  } catch (_) {
+    box.style.display = 'none';
+  }
+}
+
 async function submitLogin(e) {
   e.preventDefault();
   const u = document.getElementById('login-user').value;
   const p = document.getElementById('login-pass').value;
   const errDiv = document.getElementById('login-error');
+  errDiv.style.display = 'none';
   try {
-    await req('/api/login', { method: 'POST', body: JSON.stringify({ user: u, password: p }) });
+    let r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-JN': '1' },
+      body: JSON.stringify({ user: u, password: p })
+    });
+    let data = await r.json().catch(() => ({}));
+    if (r.status === 409 && data && data.conflict) {
+      const ok = await uiConfirm(
+        'Sesión activa en otro dispositivo',
+        data.error || `Ya existe una sesión activa en ${data.activeIP || 'otro equipo'}. ¿Deseas cerrarla e iniciar sesión aquí?`
+      );
+      if (!ok) {
+        errDiv.innerText = 'Inicio de sesión cancelado para mantener la sesión activa.';
+        errDiv.style.display = 'block';
+        return;
+      }
+      r = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-JN': '1' },
+        body: JSON.stringify({ user: u, password: p, force: true })
+      });
+      data = await r.json().catch(() => ({}));
+    }
+    if (!r.ok) {
+      throw new Error((data && data.error) ? data.error : 'Error al iniciar sesión');
+    }
     errDiv.style.display = 'none';
     document.getElementById('login-pass').value = '';
     idleLoggingOut = false;
@@ -4765,6 +4816,7 @@ async function triggerSystemReset(mode) {
     toast(`Confirmación incorrecta. Debes escribir exactamente "${expected}".`, 'err');
     return;
   }
+  await maybeDownloadDevLogBeforeAction(isFactory ? 'ejecutar Factory Reset y reiniciar el NAS' : 'reinstalar el sistema y reiniciar el NAS');
   try {
     const r = await req('/api/system/reset', { method: 'POST', body: JSON.stringify({ mode, confirm: val.trim() }) });
     toast(r.msg || 'Restablecimiento programado. Reiniciando...', 'ok');
@@ -4982,8 +5034,12 @@ async function saveGlobalSpindown(e) {
   e.preventDefault();
   const value = parseInt(document.getElementById('global-spindown').value) || 0;
   try {
-    await req('/api/storage/disk/spindown', { method: 'POST', body: JSON.stringify({ dev: 'all', value }) });
-    toast('Política de reposo de discos (hdparm) aplicada', 'ok');
+    const res = await req('/api/storage/disk/spindown', { method: 'POST', body: JSON.stringify({ dev: 'all', value }) });
+    if (res && Array.isArray(res.warnings) && res.warnings.length) {
+      toast('Reposo aplicado con avisos: ' + res.warnings.join('; '), 'warn');
+    } else {
+      toast('Política de reposo de discos (hdparm) aplicada', 'ok');
+    }
   } catch (err) { toast(err.message, 'err'); }
 }
 
@@ -5007,7 +5063,11 @@ async function confirmPower(act) {
 }
 
 // ---------------------------------------------------------------- MODALS & DELEGATED ACTIONS
-function showModal(id) { const m = document.getElementById(id); if (m) m.classList.add('open'); }
+function showModal(id) {
+  const m = document.getElementById(id);
+  if (m) m.classList.add('open');
+  if (id === 'modal-login') refreshLoginFirstBootNotice();
+}
 function closeModal(id) { const m = document.getElementById(id); if (m) m.classList.remove('open'); }
 
 function initDelegatedActions() {
@@ -6040,10 +6100,13 @@ async function openSetupWizard(firstBoot = false) {
   const passReq = !!(s.mustChange && !s.mock);
   const passHdr = document.getElementById('wiz-pass-hdr');
   const passHint = document.getElementById('wiz-pass-hint');
-  if (passHdr) passHdr.innerText = passReq ? 'SEGURIDAD — CAMBIO OBLIGATORIO DE CONTRASEÑA (admin)' : 'SEGURIDAD — CONTRASEÑA DE ADMINISTRADOR (opcional si la mantienes)';
+  const curAdmUser = s.user || 'admin';
+  const wizUserEl = document.getElementById('wiz-admin-user');
+  if (wizUserEl) wizUserEl.value = curAdmUser;
+  if (passHdr) passHdr.innerText = passReq ? `SEGURIDAD — CAMBIO OBLIGATORIO DE CONTRASEÑA (${curAdmUser})` : `SEGURIDAD — USUARIO Y CONTRASEÑA DE ADMINISTRADOR (${curAdmUser})`;
   if (passHint) passHint.innerHTML = passReq
-    ? 'La clave por defecto es <code>password</code>. Debes definir una contraseña nueva (mín. 8 caracteres; también aplica a SSH/Samba).'
-    : 'Deja los campos de contraseña vacíos si deseas conservar tu clave actual de administrador.';
+    ? 'La clave por defecto es <code>password</code>. Puedes cambiar el usuario administrador y debes definir una contraseña nueva (mín. 8 caracteres; también aplica a SSH/Samba).'
+    : 'Puedes cambiar el nombre de usuario o dejar la contraseña vacía para conservar tu clave actual.';
   ['wiz-old-pass', 'wiz-new-pass', 'wiz-new-pass2'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
@@ -6311,13 +6374,22 @@ function wizGoStep(step) {
 function wizValidateStep(step) {
   if (step === 1) {
     const passReq = !!(wizStateData && wizStateData.mustChange && !wizStateData.mock);
+    const curUser = (wizStateData && wizStateData.user) ? wizStateData.user : 'admin';
+    const targetUser = (document.getElementById('wiz-admin-user')?.value || curUser).trim();
+    const userChanged = targetUser !== curUser;
+    if (!/^[a-z][a-z0-9_-]{1,31}$/.test(targetUser) || targetUser === 'root') {
+      toast('Usuario inválido (2-32 minúsculas, números, _ o -, empezando por letra; distinto de root)', 'warn');
+      return false;
+    }
     const oldP = document.getElementById('wiz-old-pass').value;
     const newP = document.getElementById('wiz-new-pass').value;
     const newP2 = document.getElementById('wiz-new-pass2').value;
     const show = !!document.getElementById('wiz-show-pass')?.checked;
     if (passReq && !newP) { toast('Debes introducir una nueva contraseña (mínimo 8 caracteres)', 'warn'); return false; }
+    if (newP || userChanged) {
+      if (!oldP) { toast('Introduce la contraseña actual para autorizar el cambio de credenciales', 'warn'); return false; }
+    }
     if (newP) {
-      if (!oldP) { toast('Introduce la contraseña actual para autorizar el cambio', 'warn'); return false; }
       if (newP.length < 8) { toast('La nueva contraseña debe tener al menos 8 caracteres', 'warn'); return false; }
       if (newP === 'password') { toast('No puedes reutilizar la contraseña por defecto "password"', 'warn'); return false; }
       if (!show && newP !== newP2) { document.getElementById('wiz-pass-mismatch').style.display = 'block'; toast('Las contraseñas nuevas no coinciden', 'err'); return false; }
@@ -6420,8 +6492,10 @@ function wizCollectPayload() {
       }
     }
   };
-  if (newP) {
-    payload.password = { old: oldP, new: newP };
+  const curUser = (wizStateData && wizStateData.user) ? wizStateData.user : 'admin';
+  const targetUser = (document.getElementById('wiz-admin-user')?.value || curUser).trim();
+  if (newP || (targetUser && targetUser !== curUser)) {
+    payload.password = { user: targetUser, old: oldP, new: newP };
   }
   return payload;
 }
@@ -6444,7 +6518,7 @@ function wizRenderSummary() {
   const alTxt = p.alerts.skip ? 'Omitidas (configurable más tarde)' : (alChannels.length ? 'Activas: ' + alChannels.join(', ') : 'Solo umbrales SMART/RAID/SAI guardados');
 
   document.getElementById('wiz-summary-box').innerHTML = `
-    <div class="wizard-summary-item"><h4>1. Seguridad y Sistema</h4><div>Clave admin: <b>${p.password ? 'Se actualizará ahora' : 'Sin cambios'}</b><br>Hostname: <code>${esc(p.system.hostname)}</code> · Zona: <code>${esc(p.system.timezone)}</code></div></div>
+    <div class="wizard-summary-item"><h4>1. Seguridad y Sistema</h4><div>Usuario admin: <code>${esc((p.password && p.password.user) || (wizStateData && wizStateData.user) || 'admin')}</code> · Clave: <b>${(p.password && p.password.new) ? 'Se actualizará ahora' : 'Sin cambios'}</b><br>Hostname: <code>${esc(p.system.hostname)}</code> · Zona: <code>${esc(p.system.timezone)}</code></div></div>
     <div class="wizard-summary-item"><h4>2. Red</h4><div>${esc(netTxt)}</div></div>
     <div class="wizard-summary-item"><h4>3. Almacenamiento</h4><div>${esc(storTxt)}</div></div>
     <div class="wizard-summary-item"><h4>4. Alertas</h4><div>${esc(alTxt)}</div></div>

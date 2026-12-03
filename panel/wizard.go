@@ -10,8 +10,9 @@ import (
 )
 
 type wizardPasswordReq struct {
-	Old string `json:"old"`
-	New string `json:"new"`
+	User string `json:"user,omitempty"`
+	Old  string `json:"old"`
+	New  string `json:"new"`
 }
 
 type wizardSystemReq struct {
@@ -126,6 +127,7 @@ func getWizardState(r *http.Request) (any, error) {
 	sessMap, _ := sessData.(H)
 
 	return H{
+		"user":        sessMap["user"],
 		"mustChange":  sessMap["mustChange"],
 		"setupDone":   sessMap["setupDone"],
 		"needsWizard": sessMap["needsWizard"],
@@ -173,15 +175,25 @@ func handleWizardApply(w http.ResponseWriter, r *http.Request) {
 		uname = "admin"
 	}
 
-	changePass := false
-	newPass := ""
-	if mustChange || (req.Password != nil && strings.TrimSpace(req.Password.New) != "") {
-		if req.Password == nil {
-			writeJSON(w, 400, H{"error": "Debes configurar una nueva contraseña de administrador"})
+	targetUser := uname
+	changeUser := false
+	if req.Password != nil && strings.TrimSpace(req.Password.User) != "" {
+		cu, err := validateAdminUsername(req.Password.User)
+		if err != nil {
+			writeJSON(w, 400, H{"error": err.Error()})
 			return
 		}
-		if strings.ContainsAny(req.Password.New, "\r\n\x00") {
-			writeJSON(w, 400, H{"error": "Caracteres inválidos en la contraseña"})
+		if cu != uname {
+			changeUser = true
+			targetUser = cu
+		}
+	}
+
+	changePass := false
+	newPass := ""
+	if mustChange || (req.Password != nil && strings.TrimSpace(req.Password.New) != "") || changeUser {
+		if req.Password == nil {
+			writeJSON(w, 400, H{"error": "Debes proporcionar la contraseña actual para cambiar las credenciales"})
 			return
 		}
 		if !checkPassword(uname, req.Password.Old) {
@@ -189,16 +201,22 @@ func handleWizardApply(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, H{"error": "La contraseña actual no es correcta"})
 			return
 		}
-		if len(req.Password.New) < 8 || len(req.Password.New) > 256 {
-			writeJSON(w, 400, H{"error": "La nueva contraseña debe tener entre 8 y 256 caracteres"})
-			return
+		if mustChange || strings.TrimSpace(req.Password.New) != "" {
+			if strings.ContainsAny(req.Password.New, "\r\n\x00") {
+				writeJSON(w, 400, H{"error": "Caracteres inválidos en la contraseña"})
+				return
+			}
+			if len(req.Password.New) < 8 || len(req.Password.New) > 256 {
+				writeJSON(w, 400, H{"error": "La nueva contraseña debe tener entre 8 y 256 caracteres"})
+				return
+			}
+			if req.Password.New == "password" {
+				writeJSON(w, 400, H{"error": "No puedes reutilizar la contraseña por defecto 'password'"})
+				return
+			}
+			changePass = true
+			newPass = req.Password.New
 		}
-		if req.Password.New == "password" {
-			writeJSON(w, 400, H{"error": "No puedes reutilizar la contraseña por defecto 'password'"})
-			return
-		}
-		changePass = true
-		newPass = req.Password.New
 	}
 
 	targetHost := ""
@@ -290,16 +308,38 @@ func handleWizardApply(w http.ResponseWriter, r *http.Request) {
 	// ---- FASE 2: Ejecución ordenada (Red al final para no cortar respuesta HTTP) ----
 	var steps []string
 
-	if changePass {
+	if changePass || changeUser {
 		if !mock {
-			if _, err := runIn(uname+":"+newPass+"\n", "chpasswd"); err != nil {
-				writeJSON(w, 500, H{"error": fmt.Sprintf("no se pudo sincronizar la contraseña SSH de %s: %v", uname, err)})
-				return
+			if changeUser {
+				if _, err := run("id", "-u", targetUser); err != nil {
+					if _, errOld := run("id", "-u", uname); errOld == nil && uname != "root" {
+						if _, errMod := run("usermod", "-l", targetUser, "-d", "/home/"+targetUser, "-m", uname); errMod != nil {
+							writeJSON(w, 500, H{"error": fmt.Sprintf("no se pudo renombrar usuario del sistema %s -> %s: %v", uname, targetUser, errMod)})
+							return
+						}
+						_, _ = run("groupmod", "-n", targetUser, uname)
+					} else if _, errAdd := run("useradd", "-m", "-s", "/bin/bash", "-G", "sudo,users", targetUser); errAdd != nil {
+						writeJSON(w, 500, H{"error": fmt.Sprintf("no se pudo crear el usuario %s: %v", targetUser, errAdd)})
+						return
+					}
+				}
+				_, _ = run("usermod", "-aG", "sudo,users", targetUser)
+				_, _ = run("smbpasswd", "-x", uname)
 			}
-			_, _ = runIn(newPass+"\n"+newPass+"\n", "smbpasswd", "-a", "-s", "--", uname)
+			osPass := newPass
+			if osPass == "" && req.Password != nil {
+				osPass = req.Password.Old
+			}
+			if osPass != "" {
+				if _, err := runIn(targetUser+":"+osPass+"\n", "chpasswd"); err != nil {
+					writeJSON(w, 500, H{"error": fmt.Sprintf("no se pudo sincronizar la contraseña SSH de %s: %v", targetUser, err)})
+					return
+				}
+				_, _ = runIn(osPass+"\n"+osPass+"\n", "smbpasswd", "-a", "-s", "--", targetUser)
+			}
 		}
 		authMu.Lock()
-		err := setAdminPassword(newPass, false)
+		err := setAdminCredentials(targetUser, newPass, false)
 		if err == nil {
 			issueSessionLocked(w, r)
 		}
@@ -308,7 +348,13 @@ func handleWizardApply(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, H{"error": err.Error()})
 			return
 		}
-		steps = append(steps, "Contraseña de administrador actualizada y sesión renovada")
+		if changeUser && changePass {
+			steps = append(steps, fmt.Sprintf("Usuario (%s) y contraseña de administrador actualizados", targetUser))
+		} else if changeUser {
+			steps = append(steps, fmt.Sprintf("Usuario de administrador cambiado a %s", targetUser))
+		} else {
+			steps = append(steps, "Contraseña de administrador actualizada y sesión renovada")
+		}
 	}
 
 	if targetHost != "" && targetHost != getHostname() {

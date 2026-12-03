@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -167,10 +168,31 @@ func smartAttr(m map[string]any, id int) int64 {
 	return 0
 }
 
+const defaultSpindown = 60 // 5 minutos (-S 60)
+
 func loadSpindownMap() map[string]int {
 	m := map[string]int{}
-	_ = loadJSON("spindown.json", &m)
+	err := loadJSON("spindown.json", &m)
+	if os.IsNotExist(err) {
+		m["sda"] = defaultSpindown
+		for _, d := range lsblk() {
+			if d.Type == "disk" && isBlockDiskName(d.Name) && d.Tran != "usb" {
+				m[d.Name] = defaultSpindown
+			}
+		}
+	}
 	return m
+}
+
+func applyHdparmStandby(dev string, val int) error {
+	if val > 0 {
+		// Permitir standby en discos con APM restrictivo (>=128 desactiva reposo en muchos WD/Seagate)
+		_, _ = run("hdparm", "-B", "127", "/dev/"+dev)
+	}
+	if _, err := run("hdparm", "-S", strconv.Itoa(val), "/dev/"+dev); err != nil {
+		return err
+	}
+	return nil
 }
 
 func applySavedSpindown() {
@@ -179,7 +201,9 @@ func applySavedSpindown() {
 	}
 	for dev, val := range loadSpindownMap() {
 		if reDev.MatchString(dev) && val >= 0 && val <= 255 {
-			_, _ = run("hdparm", "-S", strconv.Itoa(val), "/dev/"+dev)
+			if err := applyHdparmStandby(dev, val); err != nil {
+				log.Printf("spindown hdparm -S %d /dev/%s: %v", val, dev, err)
+			}
 		}
 	}
 }
@@ -578,6 +602,113 @@ func prepareDataPartition(diskName string) (string, error) {
 		return "", bad("la partición %s ya contiene un sistema de archivos (%s)", partPath, strings.TrimSpace(fst))
 	}
 	return partName, nil
+}
+
+func md0Exists() bool {
+	for _, a := range parseMdstat() {
+		if a.Name == "md0" && a.Level == "raid1" {
+			return true
+		}
+	}
+	return false
+}
+
+func diskInArray(diskName, arrName string) bool {
+	for _, a := range parseMdstat() {
+		if a.Name != arrName {
+			continue
+		}
+		for _, m := range a.Devices {
+			if m.Name == diskName || strings.HasPrefix(m.Name, diskName) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// prepareRN104DiskMirror particiona un disco SATA nuevo con el esquema estándar RN104
+// (4 GiB root + 512 MiB swap + datos), une p1/p2 al espejo RAID-1 del SO (/dev/md0 y /dev/md1)
+// y devuelve la partición de datos (sdX3).
+func prepareRN104DiskMirror(diskName string) (string, error) {
+	if !reDev.MatchString(diskName) {
+		return "", bad("nombre de disco inválido: %s", diskName)
+	}
+	if isSystemDisk(diskName) {
+		return "", bad("%s ya contiene particiones activas del sistema", diskName)
+	}
+	p1, p2, p3 := nextPartitionName(diskName, 1), nextPartitionName(diskName, 2), nextPartitionName(diskName, 3)
+	if mock {
+		return p3, nil
+	}
+	devPath := "/dev/" + diskName
+	_, _ = run("mdadm", "--zero-superblock", "--force", devPath)
+	_, _ = run("wipefs", "-a", devPath)
+	if _, err := run("sgdisk", "-Z", devPath); err != nil {
+		return "", fmt.Errorf("error limpiando tabla GPT de %s: %w", devPath, err)
+	}
+	if _, err := run("sgdisk", "-o", devPath); err != nil {
+		return "", fmt.Errorf("error creando cabecera GPT en %s: %w", devPath, err)
+	}
+	if _, err := run("sgdisk", "-n", "1:2048:+4096M", "-t", "1:fd00", "-c", "1:root", devPath); err != nil {
+		return "", fmt.Errorf("error creando partición sistema en %s: %w", devPath, err)
+	}
+	if _, err := run("sgdisk", "-n", "2:0:+512M", "-t", "2:fd00", "-c", "2:swap", devPath); err != nil {
+		return "", fmt.Errorf("error creando partición swap en %s: %w", devPath, err)
+	}
+	if _, err := run("sgdisk", "-n", "3:0:0", "-t", "3:fd00", "-c", "3:data", devPath); err != nil {
+		return "", fmt.Errorf("error creando partición datos en %s: %w", devPath, err)
+	}
+	_, _ = run("partprobe", devPath)
+	_, _ = run("udevadm", "settle", "--timeout=5")
+	for _, p := range []string{p1, p2, p3} {
+		pp := "/dev/" + p
+		for i := 0; i < 8; i++ {
+			if _, err := os.Stat(pp); err == nil {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if _, err := os.Stat(pp); err != nil {
+			return "", fmt.Errorf("la partición %s no apareció tras particionar %s", pp, devPath)
+		}
+		_, _ = run("mdadm", "--zero-superblock", "--force", pp)
+		_, _ = run("wipefs", "-a", pp)
+	}
+
+	addToMirror := func(arr, part string) error {
+		if diskInArray(part, arr) {
+			return nil
+		}
+		if _, err := run("mdadm", "--add", "/dev/"+arr, "/dev/"+part); err != nil {
+			return fmt.Errorf("error añadiendo %s al espejo /dev/%s: %w", part, arr, err)
+		}
+		cur := 1
+		if raw, err := os.ReadFile("/sys/block/" + arr + "/md/raid_disks"); err == nil {
+			if n, errConv := strconv.Atoi(strings.TrimSpace(string(raw))); errConv == nil && n > 0 {
+				cur = n
+			}
+		}
+		_, _ = run("mdadm", "--grow", "/dev/"+arr, fmt.Sprintf("--raid-devices=%d", cur+1))
+		return nil
+	}
+
+	if md0Exists() {
+		if err := addToMirror("md0", p1); err != nil {
+			return "", err
+		}
+	}
+	for _, a := range parseMdstat() {
+		if a.Name == "md1" && a.Level == "raid1" {
+			_ = addToMirror("md1", p2)
+			break
+		}
+	}
+	if out, err := run("mdadm", "--detail", "--scan"); err == nil {
+		conf := "# generado por JecoNAS\nHOMEHOST <ignore>\nMAILADDR root\n" + out
+		_ = writeSys("/etc/mdadm/mdadm.conf", conf, 0o644)
+	}
+	return p3, nil
 }
 
 func freeDevices() []H {
@@ -1225,6 +1356,12 @@ func createVolumeInternal(name, level string, devices []string) ([]string, error
 				return nil, err
 			}
 			short = part
+		} else if !mock && runtime.GOARCH == "arm" && reDev.MatchString(short) && strings.HasPrefix(short, "sd") && md0Exists() && !diskInArray(short, "md0") {
+			part, err := prepareRN104DiskMirror(short)
+			if err != nil {
+				return nil, err
+			}
+			short = part
 		}
 		resolvedShort = append(resolvedShort, short)
 		devs = append(devs, "/dev/"+short)
@@ -1464,8 +1601,16 @@ func postArrayMember(r *http.Request) (any, error) {
 		if mock {
 			return H{"ok": true}, mockArrayAction(req.Array, req.Device, req.Action)
 		}
+		devTarget := req.Device
+		if req.Action == "add" && runtime.GOARCH == "arm" && reDev.MatchString(devTarget) && strings.HasPrefix(devTarget, "sd") && md0Exists() && !diskInArray(devTarget, "md0") {
+			part, err := prepareRN104DiskMirror(devTarget)
+			if err != nil {
+				return nil, err
+			}
+			devTarget = part
+		}
 		flag := "--" + req.Action
-		_, err := run("mdadm", "/dev/"+req.Array, flag, "/dev/"+req.Device)
+		_, err := run("mdadm", "/dev/"+req.Array, flag, "/dev/"+devTarget)
 		return H{"ok": err == nil}, err
 	default:
 		return nil, bad("accion invalida")
@@ -1482,18 +1627,18 @@ func postDiskWipe(r *http.Request) (any, error) {
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	if !reDev.MatchString(req.Dev) {
+	if !reDevOrPart.MatchString(req.Dev) {
 		return nil, bad("dispositivo invalido")
 	}
 	if isSystemDisk(req.Dev) {
-		return nil, bad("%s es el disco del sistema y está protegido contra borrado", req.Dev)
+		return nil, bad("%s es un dispositivo del sistema y está protegido contra borrado", req.Dev)
 	}
 	if req.Confirm != req.Dev {
-		return nil, bad("escribe '%s' para confirmar el borrado del disco", req.Dev)
+		return nil, bad("escribe '%s' para confirmar el borrado de %s", req.Dev, req.Dev)
 	}
 	for _, a := range parseMdstat() {
 		for _, m := range a.Devices {
-			if strings.HasPrefix(m.Name, req.Dev) {
+			if m.Name == req.Dev || (reDev.MatchString(req.Dev) && strings.HasPrefix(m.Name, req.Dev)) {
 				return nil, bad("%s pertenece al array %s; eliminalo o retiralo antes", req.Dev, a.Name)
 			}
 		}
@@ -1568,14 +1713,24 @@ func postDiskSpindown(r *http.Request) (any, error) {
 		}
 		targets = []string{req.Dev}
 	}
+	var errs []string
 	for _, dev := range targets {
 		sp[dev] = req.Value
 		if !mock {
-			_, _ = run("hdparm", "-S", strconv.Itoa(req.Value), "/dev/"+dev)
+			if err := applyHdparmStandby(dev, req.Value); err != nil {
+				errs = append(errs, fmt.Sprintf("/dev/%s: %v", dev, err))
+			}
 		}
 	}
+	if len(targets) > 0 && len(errs) == len(targets) {
+		return nil, bad("hdparm falló al aplicar reposo: %s", strings.Join(errs, "; "))
+	}
 	_ = saveJSON("spindown.json", sp)
-	return H{"ok": true, "spindown": sp}, nil
+	res := H{"ok": true, "spindown": sp}
+	if len(errs) > 0 {
+		res["warnings"] = errs
+	}
+	return res, nil
 }
 
 // ---------------------------------------------------------------- Snapshots Btrfs

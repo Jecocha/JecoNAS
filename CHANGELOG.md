@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.12.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-03 | Espejo automático del SO al añadir discos, reposo SATA por defecto, sesión única, usuario admin editable y JecoNAS Finder integrado en Sync |
 | **1.11.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Modo Desarrollo v2 en Consola y Logs y optimización de Servicios, Shares y Almacenamiento en RN104 |
 | **1.11.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Optimización CPU RN104, Cliente DDNS Nativo, Diagnóstico Internet RustDesk, Selector Visual de Carpetas, Historial de Avisos y Unificación de Marca JecoNAS |
 | **1.10.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Asistente de Configuración Inicial, Modo Desarrollo, Auto-Configurador RustDesk + QR, App JecoBackUp Drive nativa y corrección Factory Reset RN104 |
@@ -32,6 +33,15 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.12.0 — Espejo automático del SO al añadir discos, reposo SATA por defecto, sesión única, usuario admin editable y JecoNAS Finder integrado en Sync (2026-12-03)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Espejo automático del SO en RN104 (/dev/md0 y /dev/md1) al añadir o formatear discos SATA nuevos desde el panel, creando la tabla GPT de 3 particiones y evitando desalineaciones o pérdida de redundancia; borrado seguro de particiones de datos libres (sdX3).
+- Reposo de discos SATA (hdparm -S 60 = 5 min) activado por defecto en nuevas instalaciones, desbloqueo previo de APM (-B 127), notificación de errores reales y configuración de journald en RAM + smartd -n standby para no despertar los discos.
+- Seguridad de acceso: aviso con credenciales iniciales (admin/password) en el primer arranque, detección de sesión activa en otro dispositivo (con diálogo para cerrarla antes de entrar) y cambio de nombre de usuario administrador desde el Asistente (sincronizado con Linux/SSH/Samba).
+- Modo Desarrollo: confirmación automática de descarga de .log antes de ejecutar Reinstalar Sistema o Factory Reset; columna Serie renombrada a S/N y limpieza de textos residuales 1.9.1.
+- Diseño responsive (<1100 px) en barra superior y RustDesk, y corrección de las bahías SATA en modo --mock.
+- JecoNAS Sync y JecoNAS Finder (Windows): motor de descubrimiento compartido integrado como pestaña Buscar NAS, botón Detectar en la red y acceso en bandeja, instancia única (CreateMutexW) trayendo al frente la ventana existente en ambas apps, y ventana inicial de Sync sin scroll.
 
 ## v1.11.1 — Modo Desarrollo v2 en Consola y Logs y optimización de Servicios, Shares y Almacenamiento en RN104 (2026-11-29)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

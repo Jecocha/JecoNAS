@@ -583,10 +583,7 @@ func getHomeHardwareSummaryCached() (bays, extPorts []H, vols []Volume) {
 	}
 	homeCache.mu.Unlock()
 
-	var allDevs []lsblkDev
-	if !mock {
-		allDevs = lsblk()
-	}
+	allDevs := lsblk()
 	vols = lcdMountedVolumes()
 	bays = baySummaryFrom(allDevs)
 	extPorts = externalPortsSummaryFrom(allDevs)

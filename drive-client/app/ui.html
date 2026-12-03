@@ -3,12 +3,15 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='8' width='56' height='48' rx='8' fill='%230f172a' stroke='%230ea5e9' stroke-width='3'/%3E%3Crect x='11' y='16' width='8' height='30' rx='2' fill='%231e293b'/%3E%3Crect x='22' y='16' width='8' height='30' rx='2' fill='%231e293b'/%3E%3Crect x='33' y='16' width='8' height='30' rx='2' fill='%231e293b'/%3E%3Crect x='44' y='16' width='9' height='30' rx='2' fill='%231e293b'/%3E%3Ccircle cx='48' cy='48' r='13' fill='%2316a34a' stroke='%234ade80' stroke-width='2.5'/%3E%3Cpath d='M43 46a6 6 0 0 1 10-2M53 50a6 6 0 0 1-10 2' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0d1117;color:#c9d1d9}
-.wrap{max-width:920px;margin:20px auto;padding:0 16px}
-.hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #30363d;padding-bottom:12px;margin-bottom:16px}
-.hdr h1{margin:0;font-size:18px;color:#58a6ff}
-.card{background:#161b22;border:1px solid #30363d;border-radius:6px;margin-bottom:16px;overflow:hidden}
-.card-h{background:#1c2128;padding:10px 14px;font-size:12px;font-weight:700;color:#8b949e;text-transform:uppercase;border-bottom:1px solid #30363d;display:flex;justify-content:space-between;align-items:center}
-.card-b{padding:14px}.row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.wrap{max-width:930px;margin:10px auto;padding:0 14px}
+.hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #30363d;padding-bottom:8px;margin-bottom:10px}
+.hdr h1{margin:0;font-size:17px;color:#58a6ff}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tab-b{background:#161b22;border:1px solid #30363d;color:#8b949e;padding:6px 12px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:600}
+.tab-b.act{background:#1f6feb;border-color:#388bfd;color:#fff}
+.card{background:#161b22;border:1px solid #30363d;border-radius:6px;margin-bottom:10px;overflow:hidden}
+.card-h{background:#1c2128;padding:8px 12px;font-size:12px;font-weight:700;color:#8b949e;text-transform:uppercase;border-bottom:1px solid #30363d;display:flex;justify-content:space-between;align-items:center}
+.card-b{padding:10px 12px}.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 .fg{flex:1;min-width:180px;display:flex;flex-direction:column;gap:4px}label{font-size:11px;color:#8b949e}
 input,select{background:#0d1117;border:1px solid #30363d;color:#c9d1d9;padding:7px 9px;border-radius:4px;font-size:12px}
 .btn{background:#21262d;border:1px solid #30363d;color:#c9d1d9;padding:7px 12px;border-radius:4px;cursor:pointer;font-size:12px;font-weight:600}
@@ -21,8 +24,13 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 <div class="hdr"><h1>⚡ JecoNAS Sync — Cliente Windows</h1>
 <div style="display:flex;gap:8px;align-items:center"><span id="st-badge" class="tag ok">Listo</span><span id="st-last" style="font-size:11px;color:#8b949e"></span>
 <button class="btn pri" onclick="doAct('sync')">↻ Sincronizar ahora</button><button class="btn" id="btn-pause" onclick="doAct('pause')">Pausar</button></div></div>
+<div class="tabs">
+  <button type="button" class="tab-b act" id="tab-btn-sync" onclick="switchTab('sync')">🔄 Sincronización</button>
+  <button type="button" class="tab-b" id="tab-btn-finder" onclick="switchTab('finder')">🔍 Buscar NAS (Finder)</button>
+</div>
+<div id="view-sync">
 <div class="card"><div class="card-h"><span>1. Conexión con JecoNAS</span></div><div class="card-b">
-<div class="row"><div class="fg"><label>URL del NAS:</label><input id="c-url" placeholder="https://192.168.1.50"></div>
+<div class="row"><div class="fg"><label>URL del NAS:</label><div style="display:flex;gap:6px"><input id="c-url" style="flex:1" placeholder="https://192.168.1.50"><button type="button" class="btn" id="btn-detect-nas" onclick="detectNASForSync()" title="Buscar JecoNAS automáticamente en la red local">🔍 Detectar</button></div></div>
 <div class="fg"><label>Token de vinculación (JecoNAS → APPS):</label><input id="c-tok" type="password" placeholder="jb_..."></div>
 <div class="fg" style="max-width:120px"><label>Intervalo (seg):</label><input id="c-int" type="number" min="5" value="15"></div></div>
 <div class="row"><div class="fg"><label>Huella TLS SHA-256 (se detecta y fija al probar):</label><input id="c-fp" placeholder="Opcional en primera conexión"></div></div>
@@ -45,12 +53,88 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 <div class="card"><div class="card-h"><span>3. Actividad reciente</span></div><div class="card-b">
 <table><thead><tr><th>Hora</th><th>Carpeta</th><th>Acción</th><th>Archivo</th><th>Detalle</th></tr></thead>
 <tbody id="tb-logs"><tr><td colspan="5" style="color:#8b949e">Sin actividad todavía</td></tr></tbody></table></div></div></div>
+</div><!-- /view-sync -->
+<div id="view-finder" style="display:none">
+  <div class="card">
+    <div class="card-h">
+      <span>Descubridor de JecoNAS en red local (UDP 57750 + mDNS)</span>
+      <button type="button" class="btn pri" id="btn-f-scan" onclick="scanFinder()">🔍 Escanear red</button>
+    </div>
+    <div class="card-b">
+      <div id="f-status" style="font-size:12px;color:#8b949e;margin-bottom:8px">Pulsa "Escanear red" para detectar equipos JecoNAS en tu LAN.</div>
+      <table>
+        <thead><tr><th>Equipo / IP</th><th>Modelo / Plataforma</th><th>Versión</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody id="tb-finder"><tr><td colspan="5" style="color:#8b949e">Sin escanear todavía</td></tr></tbody>
+      </table>
+      <div id="f-ping-box" style="margin-top:8px;font-size:12px;color:#8b949e"></div>
+    </div>
+  </div>
+</div>
 <script>
-const CSRF="__CSRF__";let remoteFolders=[];
+const CSRF="__CSRF__";
+function switchTab(t){
+  const isF=(t==='finder');
+  document.getElementById('view-sync').style.display=isF?'none':'block';
+  document.getElementById('view-finder').style.display=isF?'block':'none';
+  document.getElementById('tab-btn-sync').classList.toggle('act',!isF);
+  document.getElementById('tab-btn-finder').classList.toggle('act',isF);
+  if(isF && !finderScannedOnce) scanFinder();
+}
+let finderScannedOnce=false;
+async function scanFinder(){
+  finderScannedOnce=true;
+  const st=document.getElementById('f-status');const btn=document.getElementById('btn-f-scan');
+  if(btn)btn.disabled=true;
+  if(st){st.style.color='#58a6ff';st.innerText='Escaneando red local...';}
+  try{
+    const r=await api('/api/finder/scan');
+    const devs=(r&&r.devices)||[];
+    if(st){st.style.color=devs.length?'#3fb950':'#d29922';st.innerText=devs.length?('Encontrados '+devs.length+' equipo(s) JecoNAS.'):'No se detectó ningún JecoNAS en la red local.';}
+    document.getElementById('tb-finder').innerHTML=devs.length?devs.map(d=>{
+      const port=d.httpsPort||d.httpPort||443;
+      const scheme=(port===80)?'http':'https';
+      const panelUrl=(port===443||port===80)?(scheme+'://'+d.ip):(scheme+'://'+d.ip+':'+port);
+      return `<tr><td><b>${esc(d.hostname||'jeconas')}</b><br><code style="font-size:11px">${esc(d.ip)}</code></td><td>${esc(d.model||'-')}<br><span style="font-size:11px;color:#8b949e">${esc((d.platform||'')+' '+(d.arch||''))}</span></td><td><span class="tag ok">${esc(d.fullVersion||d.version||'-')}</span></td><td>${esc(d.status||'-')}</td><td style="display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn pri" onclick="useFoundNAS('${esc(panelUrl)}')">Usar en Sync</button><a class="btn" style="text-decoration:none" href="${esc(panelUrl)}" target="_blank">Panel</a><button type="button" class="btn" onclick="openFinderSMB('${esc(d.ip)}')">SMB</button><button type="button" class="btn" onclick="pingFoundNAS('${esc(d.ip)}',${Number(port)})">Ping</button></td></tr>`;
+    }).join(''):'<tr><td colspan="5" style="color:#8b949e">Sin dispositivos detectados</td></tr>';
+  }catch(e){
+    if(st){st.style.color='#f85149';st.innerText='✗ '+e.message;}
+  }finally{if(btn)btn.disabled=false;}
+}
+function useFoundNAS(url){
+  document.getElementById('c-url').value=url;
+  const m=document.getElementById('msg');if(m){m.style.color='#58a6ff';m.innerText='✓ URL rellenada: '+url+' (pulsa Probar conexión o Guardar).';}
+  switchTab('sync');
+}
+async function openFinderSMB(ip){try{await api('/api/finder/open-smb',{method:'POST',body:JSON.stringify({ip})});}catch(e){alert(e.message);}}
+async function pingFoundNAS(ip,port){
+  const box=document.getElementById('f-ping-box');if(box)box.innerText='Comprobando '+ip+'...';
+  try{
+    const r=await api('/api/finder/ping?ip='+encodeURIComponent(ip)+'&port='+encodeURIComponent(port||443));
+    if(box)box.innerText=(r.online?'🟢 ICMP '+r.latencyMs+' ms':'🔴 Sin ping ICMP')+' · '+(r.panelUp?('Panel Web OK (:'+r.panelPort+')'):'Panel Web no responde')+' · '+(r.smbUp?'SMB OK':'SMB cerrado');
+  }catch(e){if(box)box.innerText='✗ '+e.message;}
+}
+async function detectNASForSync(){
+  const b=document.getElementById('btn-detect-nas');const m=document.getElementById('msg');
+  if(b)b.disabled=true;if(m){m.style.color='#58a6ff';m.innerText='Buscando JecoNAS en la red local...';}
+  try{
+    const r=await api('/api/finder/scan');
+    const devs=(r&&r.devices)||[];
+    if(devs.length===1){
+      const d=devs[0];const p=d.httpsPort||d.httpPort||443;const sc=(p===80)?'http':'https';
+      const u=(p===443||p===80)?(sc+'://'+d.ip):(sc+'://'+d.ip+':'+p);
+      document.getElementById('c-url').value=u;
+      if(m){m.style.color='#3fb950';m.innerText='✓ Detectado '+(d.hostname||'jeconas')+' en '+u;}
+    }else{
+      if(m)m.innerText='';
+      switchTab('finder');
+    }
+  }catch(e){if(m){m.style.color='#f85149';m.innerText='✗ '+e.message;}}finally{if(b)b.disabled=false;}
+}let remoteFolders=[];
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 async function api(u,o={}){o.headers=Object.assign({'X-JBD':CSRF,'Content-Type':'application/json'},o.headers||{});const r=await fetch(u,o);const d=await r.json();if(!r.ok)throw new Error(d.error||'Error');return d;}
 function modeLabel(m){return m==='backup'?'Solo copia (PC → NAS)':(m==='download'?'Solo descarga (NAS → PC)':'Bidireccional (PC ↔ NAS)');}
 async function loadState(fill){const s=await api('/api/state');
+if(s.switchTab){switchTab(s.switchTab);}
 if(fill&&s.config){document.getElementById('c-url').value=s.config.serverURL||'';const tk=document.getElementById('c-tok');tk.value='';tk.placeholder=s.hasToken?'•••••••• (token guardado — dejar vacío para mantener)':'jb_...';document.getElementById('c-fp').value=s.config.fingerprint||'';document.getElementById('c-int').value=s.config.intervalSec||15;}
 const st=document.getElementById('st-badge');st.innerText=s.status||'Listo';st.className='tag '+(s.paused?'warn':'ok');
 document.getElementById('btn-pause').innerText=s.paused?'Reanudar':'Pausar';document.getElementById('st-last').innerText=s.lastRun?('Última: '+s.lastRun):'';
@@ -70,5 +154,6 @@ async function browseLocal(){const b=document.getElementById('btn-browse');if(b)
 async function addPair(){const fid=document.getElementById('p-folder').value;const f=remoteFolders.find(x=>x.id===fid);const excludes=(document.getElementById('p-excl').value||'').split(/[,;\n]+/).map(s=>s.trim()).filter(Boolean);try{await api('/api/pair/add',{method:'POST',body:JSON.stringify({folderID:fid,folderName:f?f.name:fid,localPath:document.getElementById('p-local').value.trim(),mode:document.getElementById('p-mode').value,excludes})});document.getElementById('p-local').value='';document.getElementById('p-excl').value=DEFAULT_EXCLUDES;loadState(false);}catch(e){alert(e.message);}}
 async function delPair(id){if(!confirm('¿Dejar de sincronizar esta carpeta?'))return;await api('/api/pair/delete',{method:'POST',body:JSON.stringify({id})});loadState(false);}
 async function doAct(a){await api('/api/action',{method:'POST',body:JSON.stringify({action:a})});loadState(false);}
-document.addEventListener("click",e=>{const b=e.target.closest("button[data-del-id]");if(b)delPair(b.dataset.delId);});loadState(true);setInterval(()=>loadState(false),3000);
+document.addEventListener("click",e=>{const b=e.target.closest("button[data-del-id]");if(b)delPair(b.dataset.delId);});if(location.hash==='#finder'){switchTab('finder');}
+loadState(true);setInterval(()=>loadState(false),3000);
 </script></body></html>

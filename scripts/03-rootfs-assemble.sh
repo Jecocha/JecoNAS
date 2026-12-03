@@ -22,7 +22,7 @@ chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
 WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
-WIN_DRV_SHA="23cd543b1827b5595ac7091d18d6dbe1769e639f34d4558853444e1c0b32a683"
+WIN_DRV_SHA="fc2935644d2c84f04d0bd3943ff042e5f998b63dec67850742703509ba92f3d3"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
@@ -32,7 +32,7 @@ echo "[rootfs] JecoNAS-Sync-Setup.exe incluido (SHA256 OK)"
 
 # Auto-configurador Windows RustDesk (personalizado al vuelo con IP y clave publica al descargar)
 WIN_RD_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-RustDesk-Setup.exe"
-WIN_RD_SHA="f58ebf0ecb46674dedf9c9f6dfa1e6a043147b0843d3c9a3acb7c37a3ac2447d"
+WIN_RD_SHA="3c95a052a4dde8499350d312294aa9b700d2320481e61cd1adda8f8240f95751"
 [ -f "$WIN_RD_EXE" ] || { echo "ERROR: falta $WIN_RD_EXE"; exit 1; }
 echo "${WIN_RD_SHA}  ${WIN_RD_EXE}" | sha256sum -c -
 cp -f "$WIN_RD_EXE" "$ROOTFS/usr/share/jeconas/JecoNAS-RustDesk-Setup.exe"
@@ -353,6 +353,22 @@ ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
 # Evitar bloqueos de dpkg/apt-daily en segundo plano (JecoNAS gestiona las actualizaciones)
 rm -f "$ROOTFS/etc/systemd/system/timers.target.wants/apt-daily.timer" \
       "$ROOTFS/etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer"
+# Evitar que journald y smartd escriban/despierten los discos SATA del RN104 constantemente
+mkdir -p "$ROOTFS/etc/systemd/journald.conf.d"
+cat > "$ROOTFS/etc/systemd/journald.conf.d/jeconas.conf" <<'JCFGEOF'
+[Journal]
+Storage=volatile
+RuntimeMaxUse=16M
+SyncIntervalSec=300
+JCFGEOF
+
+if [ -f "$ROOTFS/etc/smartd.conf" ]; then
+    cat > "$ROOTFS/etc/smartd.conf" <<'SMARTEOF'
+# JecoNAS: no despertar discos en reposo (STANDBY) al comprobar SMART cada hora
+DEVICESCAN -n standby,q -i 3600
+SMARTEOF
+fi
+
 # Mantener servicios de comparticion de red, SSH y SAI desactivados hasta que el administrador los active
 for svc in ssh smbd nmbd samba-ad-dc nfs-server vsftpd rsync nut-server nut-monitor nut.target; do
     rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/${svc}.service" \

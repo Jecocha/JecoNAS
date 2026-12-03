@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.11.1 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.11.1">
-  <link rel="stylesheet" href="style.css?v=1.11.1">
+  <title>JecoNAS OS 1.12.0 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.12.0">
+  <link rel="stylesheet" href="style.css?v=1.12.0">
 </head>
 <body>
 
@@ -18,8 +18,8 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.11.1</span>
-      <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
+      <span class="badge" id="top-version">1.12.0</span>
+      <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px; white-space:nowrap;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
     <div class="top-stats">
@@ -68,7 +68,7 @@
           <div class="wb-card-header">SISTEMA</div>
           <div class="wb-card-body">
             <div class="kv-list">
-              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.9.1</span></div>
+              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.12.0</span></div>
               <div class="kv-row"><span class="k">Kernel:</span><span class="v" id="sys-kernel">-</span></div>
               <div class="kv-row"><span class="k">Arquitectura:</span><span class="v" id="sys-arch">armhf (ARMv7)</span></div>
               <div class="kv-row"><span class="k" id="sys-cpu-lbl">CPU SoC:</span><span class="v" id="sys-cpumodel">Armada 370 1.2GHz</span></div>
@@ -418,7 +418,7 @@
                 <th>Bahía</th>
                 <th>Disp.</th>
                 <th>Modelo</th>
-                <th>Serie</th>
+                <th>S/N</th>
                 <th>Capacidad</th>
                 <th>RPM</th>
                 <th>Temp</th>
@@ -1388,8 +1388,8 @@
               </div>
             </div>
             <div class="form-row">
-              <div class="form-group"><label>Carpeta de datos y claves Ed25519 (en volumen):</label><div style="display:flex; gap:6px;"><input type="text" id="rd-datadir" class="form-control" value="/data/rustdesk"><button type="button" class="wb-btn" onclick="openFolderPicker('rd-datadir')">📂 Examinar</button></div></div>
-              <div class="form-group"><label>Dominio / IP pública Relay (<code>hbbs -r</code>, para Internet):</label><div style="display:flex; gap:6px;"><input type="text" id="rd-relay-host" class="form-control" placeholder="nas.midominio.com (opcional)"><button type="button" class="wb-btn" onclick="fillDDNSInto('rd-relay-host')" title="Rellenar con tu dominio DDNS">🌐 DDNS</button></div></div>
+              <div class="form-group"><label>Carpeta de datos y claves Ed25519 (en volumen):</label><div style="display:flex; gap:6px;"><input type="text" id="rd-datadir" class="form-control" value="/data/rustdesk"><button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('rd-datadir')">📂 Examinar</button></div></div>
+              <div class="form-group"><label>Dominio / IP pública Relay (<code>hbbs -r</code>, para Internet):</label><div style="display:flex; gap:6px;"><input type="text" id="rd-relay-host" class="form-control" placeholder="nas.midominio.com (opcional)"><button type="button" class="wb-btn" style="white-space:nowrap;" onclick="fillDDNSInto('rd-relay-host')" title="Rellenar con tu dominio DDNS">🌐 DDNS</button></div></div>
             </div>
             <div class="form-row" style="align-items:flex-end;">
               <div class="form-group" style="flex:1;">
@@ -1421,16 +1421,16 @@
             <div id="rd-private-ip-warn" class="rd-warn-box" style="display:none;">
               ⚠ Has elegido modo <b>Internet</b> pero el destino parece una IP/nombre de red privada (<code>192.168.x</code> / <code>10.x</code> / <code>.local</code>). Fuera de casa los clientes no podrán conectar salvo que uses un dominio DDNS, tu IP pública o WireGuard.
             </div>
-            <div class="form-row" style="align-items:flex-end; margin-bottom:8px;">
-              <div class="form-group" style="flex:1; min-width:260px;">
+            <div class="form-row" style="align-items:flex-end; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+              <div class="form-group" style="flex:1 1 320px; min-width:240px;">
                 <label>IP pública / DDNS / IP VPN para el cliente:</label>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
                   <input type="text" id="rd-client-host" class="form-control" style="flex:1; min-width:170px;" placeholder="ej. minass.duckdns.org o 192.168.1.50" oninput="checkRustDeskPrivateIPWarning()">
-                  <button type="button" class="wb-btn" onclick="fillDDNSInto('rd-client-host', '', () => setRustDeskAccessMode('internet'))" title="Usar dominio DDNS">🌐 DDNS</button>
-                  <button type="button" class="wb-btn" onclick="detectPublicIPInto('rd-client-host', () => setRustDeskAccessMode('internet'))" title="Detectar IP pública WAN">📡 IP WAN</button>
+                  <button type="button" class="wb-btn" style="white-space:nowrap;" onclick="fillDDNSInto('rd-client-host', '', () => setRustDeskAccessMode('internet'))" title="Usar dominio DDNS">🌐 DDNS</button>
+                  <button type="button" class="wb-btn" style="white-space:nowrap;" onclick="detectPublicIPInto('rd-client-host', () => setRustDeskAccessMode('internet'))" title="Detectar IP pública WAN">📡 IP WAN</button>
                 </div>
               </div>
-              <div class="form-group" style="flex:0 0 auto; display:flex; gap:6px; flex-wrap:wrap;">
+              <div class="form-group" style="flex:1 1 100%; display:flex; gap:6px; flex-wrap:wrap;">
                 <button type="button" class="wb-btn" onclick="runRustDeskExternalCheck()">🔍 Comprobar acceso externo</button>
                 <button type="button" class="wb-btn primary" onclick="downloadRustDeskSetup()">⬇ Auto-Configurador Windows (.exe)</button>
                 <button type="button" class="wb-btn" onclick="copyRustDeskConfigString()">📋 Copiar cadena config</button>
@@ -2003,7 +2003,7 @@
           <div class="wb-card-header">
             <span>HISTORIAL DE CAMBIOS (CHANGELOG — SEMVER X.Y.Z)</span>
             <div style="display:flex; gap:6px; align-items:center;">
-              <span class="status-tag status-green" id="chg-current-badge">v1.9.1</span>
+              <span class="status-tag status-green" id="chg-current-badge">v1.12.0</span>
               <button type="button" class="wb-btn" onclick="loadChangelog()">Refrescar</button>
             </div>
           </div>
@@ -2022,12 +2022,12 @@
             <div class="grid-2">
               <div style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:10px;">
                 <div style="font-weight:600; margin-bottom:4px;">Reinstalar Sistema (OS Reinstall)</div>
-                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Reinstala JecoNAS 1.9.1 limpio en <code>/dev/md0</code>, restablece <code>eth0</code> a DHCP y la clave de <code>admin</code> a <code>password</code>. <b>Conserva tus volúmenes de datos intactos.</b></p>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Reinstala JecoNAS OS limpio en <code>/dev/md0</code>, restablece <code>eth0</code> a DHCP y la clave de administrador a <code>password</code>. <b>Conserva tus volúmenes de datos intactos.</b></p>
                 <button type="button" class="wb-btn" onclick="triggerSystemReset('os_reinstall')">Reinstalar Sistema (conservar datos)</button>
               </div>
               <div style="background:rgba(239, 68, 68, 0.08); border:1px solid var(--danger); border-radius:3px; padding:10px;">
                 <div style="font-weight:600; color:var(--danger); margin-bottom:4px;">Restablecimiento de Fábrica (Factory Reset)</div>
-                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Limpia las particiones de todos los discos insertados (<code>wipefs</code>/<code>sgdisk -Z</code>), recrea RAID desde cero e instala JecoNAS 1.9.1 limpio. <b>Borra todos los datos.</b></p>
+                <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Limpia las particiones de todos los discos insertados (<code>wipefs</code>/<code>sgdisk -Z</code>), recrea RAID desde cero e instala JecoNAS OS limpio. <b>Borra todos los datos.</b></p>
                 <button type="button" class="wb-btn danger" onclick="triggerSystemReset('factory_reset')">Factory Reset (BORRAR TODO)</button>
               </div>
             </div>
@@ -2339,6 +2339,9 @@
       <div class="modal-header"><span>⚡ Autenticación JecoNAS</span></div>
       <div class="modal-body">
         <form onsubmit="submitLogin(event)">
+          <div id="login-firstboot" style="display:none; background:rgba(245,158,11,0.12); border:1px solid var(--warning); color:var(--warning); padding:8px 10px; border-radius:4px; margin-bottom:10px; font-size:11px; line-height:1.45;">
+            <b>Primer arranque detectado:</b> inicia sesión con el usuario <code id="login-fb-user">admin</code> y contraseña inicial <code id="login-fb-pass">password</code> para abrir el Asistente de Configuración.
+          </div>
           <div class="form-group">
             <label>Usuario:</label>
             <input type="text" id="login-user" class="form-control" value="admin" required autofocus>
@@ -3022,6 +3025,10 @@
             <div style="font-weight:700; color:var(--accent-text); margin-bottom:6px; font-size:11px;" id="wiz-pass-hdr">SEGURIDAD — CONTRASEÑA DE ADMINISTRADOR (admin)</div>
             <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;" id="wiz-pass-hint">La contraseña inicial por defecto es <code>password</code>. Debes elegir una clave nueva (mínimo 8 caracteres; también se sincroniza con SSH/Samba).</div>
             <div class="form-row">
+              <div class="form-group">
+                <label>Usuario administrador:</label>
+                <input type="text" id="wiz-admin-user" class="form-control" value="admin" placeholder="admin" pattern="[a-z][a-z0-9_-]{1,31}">
+              </div>
               <div class="form-group">
                 <label>Contraseña actual:</label>
                 <input type="password" id="wiz-old-pass" class="form-control" placeholder="password (si no se cambió)">
