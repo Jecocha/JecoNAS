@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -395,8 +396,16 @@ func validateCloudRemote(req *CloudRemote, prev *CloudRemote) error {
 	if !reRemoteName.MatchString(req.Name) {
 		return bad("nombre de remoto inválido (1-32 caracteres alfanuméricos, _ o -)")
 	}
-	if strings.ContainsAny(req.Bucket+req.Endpoint+req.Region+req.AccessKey+req.Host+req.User, "\r\n\x00") {
+	if strings.ContainsAny(req.Bucket+req.Endpoint+req.Region+req.AccessKey+req.SecretKey+req.Host+req.User, "\r\n\x00") {
 		return bad("caracteres inválidos en la configuración del remoto")
+	}
+	if req.TokenJSON != "" {
+		if strings.ContainsAny(req.TokenJSON, "\r\n\x00") {
+			return bad("Token JSON contiene saltos de línea o caracteres de control inválidos")
+		}
+		if !json.Valid([]byte(req.TokenJSON)) {
+			return bad("Token JSON inválido")
+		}
 	}
 	if prev != nil {
 		if req.SecretKey == "" {

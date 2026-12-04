@@ -121,5 +121,13 @@ func OpenDefaultBrowser(rawURL string) error {
 
 // OpenSMB opens the UNC share root in Windows Explorer for a validated private IPv4 address.
 func OpenSMB(ip string) error {
-	return exec.Command("explorer.exe", `\\`+ip).Start()
+	cleanIP, ok := IsValidPrivateIPv4(ip)
+	if !ok {
+		return fmt.Errorf("IP privada inválida para SMB: %s", ip)
+	}
+	sr := os.Getenv("SystemRoot")
+	if sr == "" {
+		sr = `C:\Windows`
+	}
+	return exec.Command(filepath.Join(sr, "explorer.exe"), `\\`+cleanIP.String()).Start()
 }

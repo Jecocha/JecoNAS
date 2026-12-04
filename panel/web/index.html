@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.13.1 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.13.1">
-  <link rel="stylesheet" href="style.css?v=1.13.1">
+  <title>JecoNAS OS 1.14.0 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.14.0">
+  <link rel="stylesheet" href="style.css?v=1.14.0">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.13.1</span>
+      <span class="badge" id="top-version">1.14.0</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px; white-space:nowrap;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -396,8 +396,7 @@
     <!-- 2. ALMACENAMIENTO -->
     <section id="view-almacenamiento" class="view">
       <div class="subtab-bar">
-        <button class="subtab-btn active" id="stor-subtab-disks" onclick="switchStorageSubtab('disks')">Discos y RAID</button>
-        <button class="subtab-btn" id="stor-subtab-vols" onclick="switchStorageSubtab('vols')">Volúmenes</button>
+        <button class="subtab-btn active" id="stor-subtab-disks" onclick="switchStorageSubtab('disks')">Unidades y Volúmenes</button>
         <button class="subtab-btn" id="stor-subtab-files" onclick="switchStorageSubtab('files')">Explorador de Archivos</button>
         <button class="subtab-btn" id="stor-subtab-snaps" onclick="switchStorageSubtab('snaps')">Snapshots <span class="subtab-dot" id="dot-stor-snaps"></span></button>
         <button class="subtab-btn" id="stor-subtab-maint" onclick="switchStorageSubtab('maint')">SMART y Scrub <span class="subtab-dot" id="dot-stor-maint"></span></button>
@@ -405,12 +404,15 @@
       </div>
 
       <div id="stor-panel-disks">
-      <!-- Discos físicos -->
-      <div class="wb-card">
-        <div class="wb-card-header">
-          <span id="stor-disks-title">DISCOS SATA / BAHÍAS FÍSICAS</span>
-          <button class="wb-btn" onclick="loadStorage()">Refrescar</button>
-        </div>
+      <!-- Unidades físicas -->
+      <details class="wb-card stor-sec-details" id="sec-stor-disks" open>
+        <summary class="wb-card-header stor-sec-summary">
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span class="stor-sec-title" id="stor-disks-title">UNIDADES FÍSICAS / BAHÍAS SATA</span>
+            <span class="status-tag" id="badge-stor-disks">0</span>
+          </div>
+          <button type="button" class="wb-btn" onclick="event.preventDefault(); event.stopPropagation(); loadStorage();">Refrescar</button>
+        </summary>
         <div class="wb-card-body" style="padding:0; overflow-x:auto;">
           <table class="wb-table" id="table-disks">
             <thead>
@@ -420,29 +422,31 @@
                 <th>Modelo</th>
                 <th>S/N</th>
                 <th>Capacidad</th>
-                <th>RPM</th>
+                <th>Tipo / RPM</th>
                 <th>Temp</th>
-                <th>SMART</th>
+                <th>SMART / Vida</th>
                 <th>Reasig.</th>
                 <th>Horas</th>
-                <th>RAID</th>
+                <th>Estado</th>
                 <th>Acciones</th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
         </div>
-      </div>
+      </details>
 
       <!-- Arrays RAID mdadm (Datos) -->
-      <div class="wb-card">
-        <div class="wb-card-header">
-          <span>ARRAYS RAID DE DATOS (MDADM)</span>
-          <div style="display:flex; gap:6px; align-items:center;">
-            <button class="wb-btn" onclick="loadStorage()">Refrescar</button>
-            <button class="wb-btn primary" onclick="openCreateVolModal()">+ Crear Array / Volumen</button>
+      <details class="wb-card stor-sec-details" id="sec-stor-arrays" open>
+        <summary class="wb-card-header stor-sec-summary">
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span class="stor-sec-title">ARRAYS RAID DE DATOS (MDADM)</span>
+            <span class="status-tag" id="badge-stor-arrays">0</span>
           </div>
-        </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button type="button" class="wb-btn primary" onclick="event.preventDefault(); event.stopPropagation(); openCreateVolModal();">+ Crear Array / Volumen</button>
+          </div>
+        </summary>
         <div class="wb-card-body" style="padding:0; overflow-x:auto;">
           <table class="wb-table" id="table-arrays">
             <thead>
@@ -450,34 +454,7 @@
                 <th>Array</th>
                 <th>Nivel</th>
                 <th>Estado</th>
-                <th>Dispositivos Miembro</th>
-                <th>Capacidad</th>
-                <th>Sincronización / Rebuild</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Particiones internas del sistema (SO / Swap) -->
-      <details class="wb-card sys-arrays-details" id="sys-arrays-details" style="display:none;">
-        <summary class="wb-card-header sys-arrays-summary">
-          <span class="sys-arrays-title">PARTICIONES DEL SISTEMA (SO / SWAP)</span>
-          <span class="status-tag status-green" id="sys-arrays-badge">SO OK</span>
-        </summary>
-        <div class="wb-card-body" style="padding:0; overflow-x:auto;">
-          <div style="padding:8px 12px; font-size:11px; color:var(--text-dim); border-bottom:1px solid var(--border);">
-            Particiones internas del sistema operativo Debian/JecoNAS (4 GB raíz en <code>/dev/md0</code> y 512 MB swap en <code>/dev/md1</code>) en espejo automático RAID1 para permitir añadir discos o cambiar bahías sin reinstalar. El resto de la capacidad de cada disco queda libre para tus volúmenes de datos.
-          </div>
-          <table class="wb-table" id="table-sys-arrays">
-            <thead>
-              <tr>
-                <th>Partición</th>
-                <th>Nivel</th>
-                <th>Estado</th>
-                <th>Dispositivos Miembro</th>
+                <th>Unidades Miembro</th>
                 <th>Capacidad</th>
                 <th>Sincronización / Rebuild</th>
                 <th>Acciones</th>
@@ -488,15 +465,15 @@
         </div>
       </details>
 
-      </div> <!-- /stor-panel-disks -->
-
-      <div id="stor-panel-vols" style="display:none;">
       <!-- Volúmenes (Btrfs + NTFS/ext4/exFAT/FAT32) -->
-      <div class="wb-card">
-        <div class="wb-card-header">
-          <span>VOLÚMENES DE ARCHIVOS (BTRFS / NTFS / EXT4 / EXFAT / FAT32)</span>
-          <button class="wb-btn" onclick="loadStorage()">Refrescar</button>
-        </div>
+      <details class="wb-card stor-sec-details" id="sec-stor-volumes" open>
+        <summary class="wb-card-header stor-sec-summary">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <span class="stor-sec-title">VOLÚMENES DE ARCHIVOS (BTRFS / NTFS / EXT4 / EXFAT / FAT32)</span>
+            <span class="status-tag" id="badge-stor-volumes">0</span>
+            <span class="status-tag" id="stor-trim-badge" style="display:none;"></span>
+          </div>
+        </summary>
         <div class="wb-card-body" style="padding:0; overflow-x:auto;">
           <table class="wb-table" id="table-volumes">
             <thead>
@@ -516,14 +493,17 @@
             <tbody></tbody>
           </table>
         </div>
-      </div>
+      </details>
 
       <!-- Cuotas Btrfs (qgroups) y resumen por carpeta compartida -->
-      <div class="wb-card" style="margin-top:12px;">
-        <div class="wb-card-header">
-          <span>CUOTAS DE ESPACIO (BTRFS QGROUPS / SMB)</span>
-          <button type="button" class="wb-btn" onclick="loadQuotas()">Refrescar</button>
-        </div>
+      <details class="wb-card stor-sec-details" id="sec-stor-quotas" open style="margin-top:12px;">
+        <summary class="wb-card-header stor-sec-summary">
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span class="stor-sec-title">CUOTAS DE ESPACIO (BTRFS QGROUPS / SMB)</span>
+            <span class="status-tag" id="badge-stor-quotas">0</span>
+          </div>
+          <button type="button" class="wb-btn" onclick="event.preventDefault(); event.stopPropagation(); loadQuotas();">Refrescar</button>
+        </summary>
         <div class="wb-card-body">
           <div id="quotas-vols-bar" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;"></div>
           <div style="overflow-x:auto;">
@@ -533,9 +513,36 @@
             </table>
           </div>
         </div>
-      </div>
+      </details>
 
-      </div> <!-- /stor-panel-vols -->
+      <!-- Particiones internas del sistema (SO / Swap) -->
+      <details class="wb-card sys-arrays-details" id="sys-arrays-details" style="display:none;">
+        <summary class="wb-card-header sys-arrays-summary">
+          <span class="sys-arrays-title">PARTICIONES DEL SISTEMA (SO / SWAP)</span>
+          <span class="status-tag status-green" id="sys-arrays-badge">SO OK</span>
+        </summary>
+        <div class="wb-card-body" style="padding:0; overflow-x:auto;">
+          <div style="padding:8px 12px; font-size:11px; color:var(--text-dim); border-bottom:1px solid var(--border);">
+            Particiones internas del sistema operativo Debian/JecoNAS (4 GB raíz en <code>/dev/md0</code> y 512 MB swap en <code>/dev/md1</code>) en espejo automático RAID1 para permitir añadir unidades o cambiar bahías sin reinstalar. El resto de la capacidad de cada unidad queda libre para tus volúmenes de datos.
+          </div>
+          <table class="wb-table" id="table-sys-arrays">
+            <thead>
+              <tr>
+                <th>Partición</th>
+                <th>Nivel</th>
+                <th>Estado</th>
+                <th>Unidades Miembro</th>
+                <th>Capacidad</th>
+                <th>Sincronización / Rebuild</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </details>
+
+      </div> <!-- /stor-panel-disks -->
 
       <div id="stor-panel-snaps" style="display:none;">
       <!-- Snapshots Btrfs -->
@@ -2579,10 +2586,10 @@
         <div class="wb-card">
           <div class="wb-card-header">REPOSO DE DISCOS SATA (HDPARM -S)</div>
           <div class="wb-card-body">
-            <p style="color:var(--text-dim); margin-bottom:10px;">Reduce consumo eléctrico y ruido poniendo en reposo los discos SATA tras inactividad.</p>
+            <p style="color:var(--text-dim); margin-bottom:10px;">Reduce consumo eléctrico y ruido poniendo en reposo los discos mecánicos (HDD) tras inactividad. Los SSD se excluyen automáticamente.</p>
             <form onsubmit="saveGlobalSpindown(event)" style="display:flex; gap:8px; align-items:flex-end;">
               <div class="form-group" style="margin:0; flex:1;">
-                <label>Tiempo de inactividad (todos los discos SATA):</label>
+                <label>Tiempo de inactividad (solo HDD mecánicos):</label>
                 <select id="global-spindown" class="form-control">
                   <option value="0">Desactivado (siempre activos)</option>
                   <option value="60">5 minutos (-S 60)</option>
@@ -2749,35 +2756,52 @@
       </div>
       <div class="modal-body">
         <form onsubmit="submitCreateVolume(event)">
-          <div class="form-row">
-            <div class="form-group">
-              <label>Nombre del Volumen (punto de montaje /nombre):</label>
-              <input type="text" id="vol-name" class="form-control" placeholder="data" required>
-            </div>
-            <div class="form-group">
-              <label>Nivel RAID:</label>
-              <select id="vol-level" class="form-control">
-                <option value="raid5">RAID 5 (mín. 3 discos, tolera 1 fallo)</option>
-                <option value="raid1">RAID 1 (mín. 2 discos, espejo)</option>
-                <option value="raid6">RAID 6 (mín. 4 discos, tolera 2 fallos)</option>
-                <option value="raid10">RAID 10 (mín. 4 discos)</option>
-                <option value="raid0">RAID 0 (mín. 2 discos, sin redundancia)</option>
-                <option id="raid-jbod-opt" value="jbod">JBOD (1-4 discos, suma capacidad, Btrfs)</option>
-                <option value="single">Single (1 disco, sin RAID)</option>
-              </select>
+          <div class="form-group">
+            <label>Destino de la operación:</label>
+            <select id="vol-target-mode" class="form-control" onchange="onVolTargetModeChange()">
+              <option value="__new__">Crear volumen nuevo</option>
+            </select>
+          </div>
+          <div id="vol-new-fields">
+            <div class="form-row">
+              <div class="form-group">
+                <label>Nombre del Volumen (punto de montaje /nombre):</label>
+                <input type="text" id="vol-name" class="form-control" placeholder="data">
+                <div id="vol-existing-hint" style="font-size:10px; color:var(--text-dim); margin-top:3px;"></div>
+              </div>
+              <div class="form-group">
+                <label>Nivel RAID:</label>
+                <select id="vol-level" class="form-control">
+                  <option value="raid5">RAID 5 (mín. 3 unidades, tolera 1 fallo)</option>
+                  <option value="raid1">RAID 1 (mín. 2 unidades, espejo)</option>
+                  <option value="raid6">RAID 6 (mín. 4 unidades, tolera 2 fallos)</option>
+                  <option value="raid10">RAID 10 (mín. 4 unidades)</option>
+                  <option value="raid0">RAID 0 (mín. 2 unidades, sin redundancia)</option>
+                  <option id="raid-jbod-opt" value="jbod">JBOD (1-4 unidades, suma capacidad, Btrfs)</option>
+                  <option value="single">Single (1 unidad, sin RAID)</option>
+                </select>
+              </div>
             </div>
           </div>
+          <div id="vol-add-profile-wrap" class="form-group" style="display:none;">
+            <label>Perfil Btrfs al añadir unidades al volumen existente:</label>
+            <select id="vol-add-profile" class="form-control">
+              <option value="none">Solo añadir capacidad (JBOD / Single)</option>
+              <option value="meta-raid1">Rebalancear metadatos a RAID1 (recomendado si pasa a ≥2 unidades)</option>
+              <option value="full-raid1">Migrar datos y metadatos completos a RAID1 (espejo Btrfs)</option>
+            </select>
+          </div>
           <div class="form-group">
-            <label>Discos libres disponibles (marca los que quieras usar):</label>
+            <label>Unidades libres disponibles (marca las que quieras usar):</label>
             <div id="vol-free-disks" style="background:var(--bg-darker); border:1px solid var(--border); padding:8px; border-radius:3px;"></div>
           </div>
           <div class="form-group">
-            <label style="color:var(--warning);">Confirmación (escribe el nombre del volumen — BORRARÁ los discos seleccionados):</label>
+            <label id="vol-confirm-label" style="color:var(--warning);">Confirmación (escribe el nombre del volumen — BORRARÁ las unidades seleccionadas):</label>
             <input type="text" id="vol-confirm" class="form-control" placeholder="Repite el nombre del volumen" required>
           </div>
           <div class="modal-footer" style="padding:10px 0 0 0;">
             <button type="button" class="wb-btn" onclick="closeModal('modal-create-vol')">Cancelar</button>
-            <button type="submit" class="wb-btn danger">Crear y Formatear</button>
+            <button type="submit" id="vol-submit-btn" class="wb-btn danger">Crear y Formatear</button>
           </div>
         </form>
       </div>
@@ -3334,30 +3358,30 @@
     </div>
   </div>
 
-  <!-- Modal: Añadir disco / Expandir volumen Btrfs -->
+  <!-- Modal: Añadir unidad / Expandir volumen Btrfs -->
   <div class="modal-overlay" id="modal-btrfs-add-disk">
     <div class="modal-box" style="max-width:480px;">
       <div class="modal-header">
-        <span>+ Añadir Disco a Volumen Btrfs</span>
+        <span>+ Añadir Unidad a Volumen Btrfs</span>
         <button type="button" class="modal-close" onclick="closeModal('modal-btrfs-add-disk')">&times;</button>
       </div>
       <div class="modal-body">
         <form onsubmit="submitBtrfsAddDisk(event)">
           <input type="hidden" id="badd-mount">
-          <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;">Volumen destino: <b id="badd-mount-lbl"></b>. En ReadyNAS RN104, si el disco es nuevo se creará automáticamente la tabla GPT de 3 particiones y el espejo del SO (<code>md0/md1</code>) antes de añadir la partición de datos.</div>
-          <div class="form-group"><label>Disco libre a añadir (se borrará):</label><select id="badd-dev" class="form-control" required></select></div>
+          <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;">Volumen destino: <b id="badd-mount-lbl"></b>. En ReadyNAS RN104, si la unidad es nueva se creará automáticamente la tabla GPT de 3 particiones y el espejo del SO (<code>md0/md1</code>) antes de añadir la partición de datos.</div>
+          <div class="form-group"><label>Unidad libre a añadir (se borrará):</label><select id="badd-dev" class="form-control" required></select></div>
           <div class="form-group">
             <label>Perfil Btrfs tras añadir:</label>
             <select id="badd-profile" class="form-control">
               <option value="none">Solo añadir capacidad (JBOD / Single)</option>
-              <option value="meta-raid1">Rebalancear metadatos a RAID1 (recomendado si pasa a ≥2 discos)</option>
+              <option value="meta-raid1">Rebalancear metadatos a RAID1 (recomendado si pasa a ≥2 unidades)</option>
               <option value="full-raid1">Migrar datos y metadatos completos a RAID1 (espejo Btrfs)</option>
             </select>
           </div>
           <div class="form-group"><label style="color:var(--warning);">Confirmación (escribe el nombre del dispositivo seleccionado):</label><input type="text" id="badd-confirm" class="form-control" required></div>
           <div class="modal-footer" style="padding:10px 0 0 0;">
             <button type="button" class="wb-btn" onclick="closeModal('modal-btrfs-add-disk')">Cancelar</button>
-            <button type="submit" class="wb-btn danger">Añadir Disco</button>
+            <button type="submit" class="wb-btn danger">Añadir Unidad</button>
           </div>
         </form>
       </div>
@@ -3832,6 +3856,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.13.1"></script>
+  <script src="app.js?v=1.14.0"></script>
 </body>
 </html>

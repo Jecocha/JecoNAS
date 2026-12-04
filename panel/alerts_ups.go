@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -402,9 +403,9 @@ func postAlertsTest(r *http.Request) (any, error) {
 		msg += " (errores: " + strings.Join(errs, "; ") + ")"
 	}
 	saved.LastAlertTime = time.Now().Format("2006-01-02 15:04:05")
-	saved.LastAlertMsg = msg
+	saved.LastAlertMsg = redactSecrets(msg)
 	_ = saveJSON("alerts.json", saved)
-	return H{"ok": true, "msg": msg}, nil
+	return H{"ok": true, "msg": saved.LastAlertMsg}, nil
 }
 
 func notifyAlert(key, subject, body string) {
@@ -435,7 +436,7 @@ func notifyAlert(key, subject, body string) {
 	}
 	if sentAny {
 		c.LastAlertTime = time.Now().Format("2006-01-02 15:04:05")
-		c.LastAlertMsg = subject
+		c.LastAlertMsg = redactSecrets(subject)
 		_ = saveJSON("alerts.json", c)
 	}
 }
@@ -469,7 +470,11 @@ func alertMonitorLoop() {
 					}
 					if d.Temp > 0 && int(d.Temp) >= c.MaxTempC {
 						notifyAlert("temp-"+d.Name, fmt.Sprintf("ALERTA TEMPERATURA: /dev/%s (%.0f °C)", d.Name, d.Temp),
-							fmt.Sprintf("El disco /dev/%s alcanzó %.1f °C (umbral: %d °C).\n", d.Name, d.Temp, c.MaxTempC))
+							fmt.Sprintf("La unidad /dev/%s alcanzó %.1f °C (umbral: %d °C).\n", d.Name, d.Temp, c.MaxTempC))
+					}
+					if !d.Rota && d.SSDLifePct >= 0 && d.SSDLifePct <= 15 {
+						notifyAlert("ssd-wear-"+d.Name, fmt.Sprintf("ALERTA DESGASTE SSD: /dev/%s (%d%% vida)", d.Name, d.SSDLifePct),
+							fmt.Sprintf("La unidad SSD /dev/%s (%s, %s) reporta %d%% de vida útil restante en SMART.\n", d.Name, d.Model, d.Serial, d.SSDLifePct))
 					}
 				}
 			}
@@ -867,7 +872,7 @@ func sendTelegram(c AlertConfig, subject, body string) error {
 	defer closeIdle()
 	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return errors.New(redactSecrets(err.Error()))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
@@ -893,7 +898,7 @@ func sendDiscord(c AlertConfig, subject, body string) error {
 	defer closeIdle()
 	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return errors.New(redactSecrets(err.Error()))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
@@ -918,7 +923,7 @@ func sendNtfy(c AlertConfig, subject, body string) error {
 	defer closeIdle()
 	resp, err := hc.Do(req)
 	if err != nil {
-		return err
+		return errors.New(redactSecrets(err.Error()))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

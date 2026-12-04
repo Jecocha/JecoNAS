@@ -52,6 +52,7 @@ var (
 	reDevJSONSecret   = regexp.MustCompile(`(?i)"(password|passwd|pass|pwd|token|tokenjson|secret|secretkey|cryptpass|cryptsalt|totp|recoverycodes|webhook|priv|privatekey|psk|cookie|authorization|jnsid|smbpass|old|new|clientsecret|apikey)"\s*:\s*"(?:[^"\\]|\\.)*"`)
 	reDevKVSecret     = regexp.MustCompile(`(?i)\b(password|passwd|pass|pwd|token|secret|totp|webhook|psk|cookie|authorization|jnsid|smbpass)\s*([=:])\s*([^\s,&;"]+)`)
 	reDevBearerSecret = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*`)
+	reDevTelegramBot  = regexp.MustCompile(`(?i)/bot[0-9]+:[A-Za-z0-9_-]+`)
 	reDevPassPrefix   = regexp.MustCompile(`(?i)\bpass:[^\s"']+`)
 	reDevSafeHost     = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 )
@@ -83,15 +84,25 @@ func devLogInit() {
 	}
 }
 
+// redactSecrets enmascara tokens/secretos en mensajes de error o URLs persistidas.
+func redactSecrets(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = reDevJSONSecret.ReplaceAllString(s, `"$1":"[REDACTED]"`)
+	s = reDevBearerSecret.ReplaceAllString(s, "Bearer [REDACTED]")
+	s = reDevTelegramBot.ReplaceAllString(s, "/bot[REDACTED]")
+	s = reDevKVSecret.ReplaceAllString(s, `$1$2[REDACTED]`)
+	s = reDevPassPrefix.ReplaceAllString(s, "pass:[REDACTED]")
+	return s
+}
+
 func sanitizeDevText(s string) string {
 	if s == "" {
 		return ""
 	}
 	s = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(s)
-	s = reDevJSONSecret.ReplaceAllString(s, `"$1":"[REDACTED]"`)
-	s = reDevBearerSecret.ReplaceAllString(s, "Bearer [REDACTED]")
-	s = reDevKVSecret.ReplaceAllString(s, `$1$2[REDACTED]`)
-	s = reDevPassPrefix.ReplaceAllString(s, "pass:[REDACTED]")
+	s = redactSecrets(s)
 	s = strings.TrimSpace(s)
 	r := []rune(s)
 	if len(r) > 600 {

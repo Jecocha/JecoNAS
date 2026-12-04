@@ -22,7 +22,7 @@ chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
 WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
-WIN_DRV_SHA="db259a79cafe6551978a667afe63d7483953b2cffd6c5e08f016cc8d21335fea"
+WIN_DRV_SHA="4675f5bb7e1b8657b46dd521d9a1eaaf7e9360bee31a9d774f09385d4db30896"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
@@ -293,8 +293,7 @@ chmod 755 "$ROOTFS/usr/local/sbin/jeconas-mount-btrfs.sh"
 cat > "$ROOTFS/lib/systemd/system/jeconas-mount-btrfs.service" <<'EOF'
 [Unit]
 Description=JecoNAS Multi-Device Btrfs Automount
-Wants=systemd-udev-settle.service
-After=local-fs.target systemd-udev-trigger.service systemd-udev-settle.service
+After=local-fs.target systemd-udev-trigger.service
 Before=smbd.service nfs-server.service vsftpd.service rsync.service jeconas-panel.service
 
 [Service]
@@ -364,9 +363,15 @@ JCFGEOF
 
 if [ -f "$ROOTFS/etc/smartd.conf" ]; then
     cat > "$ROOTFS/etc/smartd.conf" <<'SMARTEOF'
-# JecoNAS: no despertar discos en reposo (STANDBY) al comprobar SMART cada hora
-DEVICESCAN -n standby,q -i 3600
+# JecoNAS: no despertar discos en reposo (STANDBY) al comprobar SMART
+DEVICESCAN -n standby,q
 SMARTEOF
+fi
+if [ -d "$ROOTFS/etc/default" ]; then
+    cat > "$ROOTFS/etc/default/smartmontools" <<'SMARTDEF'
+# Intervalo de comprobacion smartd (3600 s = 1 h)
+smartd_opts="--interval=3600"
+SMARTDEF
 fi
 
 # Mantener servicios de comparticion de red, SSH y SAI desactivados hasta que el administrador los active
@@ -377,6 +382,8 @@ for svc in ssh smbd nmbd samba-ad-dc nfs-server vsftpd rsync nut-server nut-moni
 done
 if [ -d "$ROOTFS/etc/nut" ]; then
     echo "MODE=none" > "$ROOTFS/etc/nut/nut.conf"
+    chmod 0750 "$ROOTFS/etc/nut" 2>/dev/null || true
+    chown 0:nut "$ROOTFS/etc/nut" 2>/dev/null || true
 fi
 
 # Servicio systemd para Cliente PPPoE (desactivado por defecto hasta habilitarlo en RED)

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -150,15 +154,17 @@ const finderHTML = `<!DOCTYPE html>
     <div class="ping-log" id="ping-log"></div>
   </div>
 <script>
+const CSRF='__CSRF__';
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 let pingTimer=null, pingCfg=null, pingLastState=null, pingOk=0, pingFail=0;
+async function apiFetch(u,o={}){o.headers=Object.assign({'X-JNF':CSRF},o.headers||{});return fetch(u,o);}
 async function scan(){
   const b=document.getElementById('btn-scan');
   const st=document.getElementById('st');
   b.disabled=true; b.innerText='Buscando...';
   st.innerText='Enviando broadcast en tu red local...';
   try{
-    const r=await fetch('/api/scan');
+    const r=await apiFetch('/api/scan');
     const devs=await r.json();
     const tb=document.getElementById('rows');
     if(!devs.length){
@@ -169,7 +175,7 @@ async function scan(){
     tb.innerHTML=devs.map(d=>{
       const webUrl=(d.mode==='installer'||!d.httpsPort)?('http://'+d.ip+(d.httpPort&&d.httpPort!==80?':'+d.httpPort:'')):('https://'+d.ip+(d.httpsPort&&d.httpsPort!==443?':'+d.httpsPort:''));
       const badge=d.mode==='installer'?'<span class="warn">'+esc(d.status)+'</span>':'<span class="ok">'+esc(d.status)+'</span>';
-      const smbBtn=d.mode==='installer'?'':'<button class="btn" onclick="openSMB(\''+esc(d.ip)+'\')">📂 Carpeta Red</button>';
+      const smbBtn=d.mode==='installer'?'':'<button type="button" class="btn" data-act="smb" data-ip="'+esc(d.ip)+'">📂 Carpeta Red</button>';
       const hp=Number(d.httpsPort||0), htp=Number(d.httpPort||80);
       return '<tr>'+
         '<td><b>'+esc(d.hostname||'jeconas')+'</b><div class="sub">'+esc(d.model||d.platform)+'</div></td>'+
@@ -178,10 +184,10 @@ async function scan(){
         '<td><code>'+esc(d.mac||'-')+'</code></td>'+
         '<td>'+badge+'</td>'+
         '<td style="display:flex;gap:6px;flex-wrap:wrap;">'+
-          '<button type="button" class="btn prim" onclick="openPanel(\''+esc(webUrl)+'\')">🌐 Abrir Panel</button>'+
-          '<button class="btn" onclick="startPing(\''+esc(d.ip)+'\',\''+esc(d.hostname||'jeconas')+'\','+hp+','+htp+',\''+esc(webUrl)+'\')">📡 Ping</button>'+
+          '<button type="button" class="btn prim" data-act="panel" data-url="'+esc(webUrl)+'">🌐 Abrir Panel</button>'+
+          '<button type="button" class="btn" data-act="ping" data-ip="'+esc(d.ip)+'" data-host="'+esc(d.hostname||'jeconas')+'" data-hp="'+hp+'" data-htp="'+htp+'" data-url="'+esc(webUrl)+'">📡 Ping</button>'+
           smbBtn+
-          '<button class="btn" onclick="copyIP(\''+esc(d.ip)+'\')">📋 Copiar IP</button>'+
+          '<button type="button" class="btn" data-act="copy" data-ip="'+esc(d.ip)+'">📋 Copiar IP</button>'+
         '</td></tr>';
     }).join('');
     st.innerText=devs.length+' dispositivo(s) encontrado(s)';
@@ -225,7 +231,7 @@ async function runPingTick(){
   if(!pingCfg) return;
   const cfg=pingCfg;
   try{
-    const r=await fetch('/api/host-ping?ip='+encodeURIComponent(cfg.ip)+'&httpsPort='+cfg.httpsPort+'&httpPort='+cfg.httpPort);
+    const r=await apiFetch('/api/host-ping?ip='+encodeURIComponent(cfg.ip)+'&httpsPort='+cfg.httpsPort+'&httpPort='+cfg.httpPort);
     const d=await r.json();
     if(pingCfg!==cfg) return;
     const pill=document.getElementById('ping-pill');
@@ -262,11 +268,20 @@ async function copyIP(ip){
 }
 async function openPanel(u){
   if(!u) return;
-  try{await fetch('/api/open-url?url='+encodeURIComponent(u),{method:'POST'});}catch(_){}
+  try{await apiFetch('/api/open-url?url='+encodeURIComponent(u),{method:'POST'});}catch(_){}
 }
 async function openSMB(ip){
-  await fetch('/api/open-smb?ip='+encodeURIComponent(ip),{method:'POST'});
+  await apiFetch('/api/open-smb?ip='+encodeURIComponent(ip),{method:'POST'});
 }
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-act]');
+  if(!b) return;
+  const act=b.dataset.act;
+  if(act==='panel') openPanel(b.dataset.url||'');
+  else if(act==='smb') openSMB(b.dataset.ip||'');
+  else if(act==='copy') copyIP(b.dataset.ip||'');
+  else if(act==='ping') startPing(b.dataset.ip||'', b.dataset.host||'jeconas', Number(b.dataset.hp||0), Number(b.dataset.htp||80), b.dataset.url||'');
+});
 try{ const ka=new EventSource('/api/keepalive'); ka.onerror=()=>{}; }catch(_){}
 setInterval(()=>{fetch('/api/ping').catch(()=>{});}, 5000);
 window.addEventListener('beforeunload', ()=>{navigator.sendBeacon('/api/bye');});
@@ -274,6 +289,35 @@ scan();
 </script>
 </body>
 </html>`
+
+func genFinderCSRF() string {
+	b := make([]byte, 24)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func finderSecMW(boundAddr string, next http.Handler) http.Handler {
+	baseOrigin := "http://" + boundAddr
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != boundAddr {
+			http.Error(w, "Host no autorizado", http.StatusForbidden)
+			return
+		}
+		if sfs := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); sfs == "cross-site" {
+			http.Error(w, "Cross-site bloqueado", http.StatusForbidden)
+			return
+		}
+		if orig := r.Header.Get("Origin"); orig != "" && orig != baseOrigin {
+			http.Error(w, "Origen no autorizado", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
 
 func runGUI() error {
 	if !finderlib.EnsureSingleInstance("Local\\JecoNASFinderSingleInstance") {
@@ -283,6 +327,16 @@ func runGUI() error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
+	}
+	boundAddr := ln.Addr().String()
+	csrf := genFinderCSRF()
+	checkCSRF := func(w http.ResponseWriter, r *http.Request) bool {
+		got := r.Header.Get("X-JNF")
+		if len(got) != len(csrf) || subtle.ConstantTimeCompare([]byte(got), []byte(csrf)) != 1 {
+			http.Error(w, "CSRF invalido", http.StatusForbidden)
+			return false
+		}
+		return true
 	}
 	var lastPing atomic.Int64
 	var activeConns atomic.Int32
@@ -295,7 +349,8 @@ func runGUI() error {
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		lastPing.Store(time.Now().Unix())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, finderHTML)
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, strings.ReplaceAll(finderHTML, "__CSRF__", csrf))
 	})
 	mux.HandleFunc("GET /api/keepalive", func(w http.ResponseWriter, r *http.Request) {
 		fl, ok := w.(http.Flusher)
@@ -313,12 +368,18 @@ func runGUI() error {
 		<-r.Context().Done()
 	})
 	mux.HandleFunc("GET /api/scan", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
 		lastPing.Store(time.Now().Unix())
 		devs := discoverAll(1100 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(devs)
 	})
 	mux.HandleFunc("GET /api/host-ping", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
 		lastPing.Store(time.Now().Unix())
 		ip, ok := isValidPrivateIPv4(r.URL.Query().Get("ip"))
 		if !ok {
@@ -354,6 +415,9 @@ func runGUI() error {
 		})
 	})
 	mux.HandleFunc("POST /api/open-smb", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
 		lastPing.Store(time.Now().Unix())
 		ip, ok := isValidPrivateIPv4(r.URL.Query().Get("ip"))
 		if !ok {
@@ -364,6 +428,9 @@ func runGUI() error {
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("POST /api/open-url", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
 		lastPing.Store(time.Now().Unix())
 		cleanURL, ok := finderlib.ValidatePrivatePanelURL(r.URL.Query().Get("url"))
 		if !ok {
@@ -390,7 +457,7 @@ func runGUI() error {
 		}()
 	})
 
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: finderSecMW(boundAddr, mux)}
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			shutdown()

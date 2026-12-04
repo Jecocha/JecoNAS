@@ -561,10 +561,11 @@ func postACMEIssue(r *http.Request) (any, error) {
 	exp, err := issueACMECertificate(req)
 	nowStr := time.Now().Format("2006-01-02 15:04:05")
 	if err != nil {
+		safeErr := redactSecrets(err.Error())
 		req.LastStatus = "error"
-		req.LastError = err.Error()
+		req.LastError = safeErr
 		_ = saveACMEConfig(req)
-		return nil, bad("error emitiendo certificado Let's Encrypt: %v", err)
+		return nil, bad("error emitiendo certificado Let's Encrypt: %s", safeErr)
 	}
 	req.LastIssue = nowStr
 	req.ExpiresAt = exp.Format("2006-01-02 15:04:05")
@@ -613,7 +614,7 @@ func acmeRenewalLoop() {
 					_ = saveACMEConfig(c)
 				} else {
 					c.LastStatus = "error"
-					c.LastError = err.Error()
+					c.LastError = redactSecrets(err.Error())
 					_ = saveACMEConfig(c)
 				}
 			}

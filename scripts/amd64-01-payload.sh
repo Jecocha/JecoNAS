@@ -185,8 +185,7 @@ chmod 0755 /usr/local/sbin/jeconas-mount-btrfs.sh
 cat > /lib/systemd/system/jeconas-mount-btrfs.service <<'MTSVCEOF'
 [Unit]
 Description=JecoNAS Multi-Device Btrfs Automount
-Wants=systemd-udev-settle.service
-After=local-fs.target systemd-udev-trigger.service systemd-udev-settle.service
+After=local-fs.target systemd-udev-trigger.service
 Before=smbd.service nfs-server.service vsftpd.service rsync.service jeconas-panel.service
 
 [Service]
@@ -301,8 +300,22 @@ done
 
 if [ -d /etc/nut ]; then
     echo "MODE=none" > /etc/nut/nut.conf
+    chmod 0750 /etc/nut 2>/dev/null || true
     chmod 640 /etc/nut/*.conf /etc/nut/upsd.users 2>/dev/null || true
     chown 0:nut /etc/nut /etc/nut/* 2>/dev/null || true
+fi
+
+if [ -f /etc/smartd.conf ]; then
+    cat > /etc/smartd.conf <<'SMARTEOF'
+# JecoNAS: no despertar discos en reposo (STANDBY) al comprobar SMART
+DEVICESCAN -n standby,q
+SMARTEOF
+fi
+if [ -d /etc/default ]; then
+    cat > /etc/default/smartmontools <<'SMARTDEF'
+# Intervalo de comprobacion smartd (3600 s = 1 h)
+smartd_opts="--interval=3600"
+SMARTDEF
 fi
 
 echo "=== [JecoNAS \${JN_VERSION}] Directorios, zram, sysctl, os-release y GRUB ==="

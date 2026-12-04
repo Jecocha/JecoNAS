@@ -42,8 +42,9 @@ var (
 
 const dfreeScriptContent = `#!/bin/sh
 # JecoNAS dfree helper for Samba per-share quotas (POSIX /bin/sh + awk + du, sin python3)
-DIR="$1"
-QFILE="/etc/jeconas/quotas.tsv"
+RAW_DIR="$1"
+DIR=$(cd -- "$RAW_DIR" 2>/dev/null && pwd -P || printf '%s' "$RAW_DIR")
+QFILE="/run/jeconas/quotas.tsv"
 if [ -r "$QFILE" ] && [ -n "$DIR" ]; then
   BEST_PATH=""
   BEST_QGB=0
@@ -70,6 +71,10 @@ fi
 df -kP "$DIR" | awk 'NR==2 {print $2, $4}'
 `
 
+func quotasTSVPath() string {
+	return sysPath("/run/jeconas/quotas.tsv")
+}
+
 func syncQuotasAndDfreeHelperLocked() error {
 	quotasMu.Lock()
 	defer quotasMu.Unlock()
@@ -88,7 +93,10 @@ func syncQuotasAndDfreeHelperLocked() error {
 	if err := saveJSON("quotas.json", list); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(dataDir, "quotas.tsv"), []byte(tsv.String()), 0o644); err != nil {
+	qPath := quotasTSVPath()
+	_ = os.MkdirAll(filepath.Dir(qPath), 0o755)
+	_ = os.Chmod(filepath.Dir(qPath), 0o755)
+	if err := writeFileAtomic(qPath, []byte(tsv.String()), 0o644); err != nil {
 		return err
 	}
 	_ = writeSys("/usr/local/sbin/jeconas-dfree", dfreeScriptContent, 0o755)

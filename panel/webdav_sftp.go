@@ -153,6 +153,11 @@ func newWebDAVHandler(cfg WebDAVConfig) http.Handler {
 		ip := clientIP(r)
 		now := time.Now()
 		failMu.Lock()
+		for k, ts := range fails {
+			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) > 30*time.Minute {
+				delete(fails, k)
+			}
+		}
 		var recent []time.Time
 		for _, t := range fails[ip] {
 			if now.Sub(t) < 2*time.Minute {
@@ -236,6 +241,10 @@ func newWebDAVHandler(cfg WebDAVConfig) http.Handler {
 				}
 				b.WriteString("</ul>")
 				_, _ = w.Write([]byte(b.String()))
+				return
+			}
+			if !fi.Mode().IsRegular() {
+				http.NotFound(w, r)
 				return
 			}
 			f, err := os.Open(hostPath)
@@ -654,6 +663,8 @@ func postSFTP(r *http.Request) (any, error) {
 		if req.Enabled {
 			_, _ = run("systemctl", "enable", "--now", "ssh")
 			_, _ = run("systemctl", "reload-or-restart", "ssh")
+		} else if _, activeErr := run("systemctl", "is-active", "--quiet", "ssh"); activeErr == nil {
+			_, _ = run("systemctl", "reload", "ssh")
 		}
 	}
 	if err := saveJSON("sftp.json", req); err != nil {

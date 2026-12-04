@@ -43,11 +43,11 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
   const cpuLbl = document.getElementById('sys-cpu-lbl');
   if (cpuLbl) cpuLbl.innerText = 'CPU:';
   const bt = document.getElementById('home-bays-title');
-  if (bt) bt.innerText = 'DISCOS Y PUERTOS EXTERNOS';
+  if (bt) bt.innerText = 'UNIDADES Y PUERTOS EXTERNOS';
   const sdt = document.getElementById('stor-disks-title');
-  if (sdt) sdt.innerText = 'DISCOS DETECTADOS';
+  if (sdt) sdt.innerText = 'UNIDADES DETECTADAS';
   const jbodOpt = document.getElementById('raid-jbod-opt');
-  if (jbodOpt) jbodOpt.text = 'JBOD (sin límite de discos, suma capacidad, Btrfs)';
+  if (jbodOpt) jbodOpt.text = 'JBOD (sin límite de unidades, suma capacidad, Btrfs)';
   const lcdTab = document.getElementById('home-subtab-lcdbtn');
   if (lcdTab) lcdTab.style.display = 'none';
 
@@ -1525,27 +1525,101 @@ async function testButton(press) {
 }
 
 // ---------------------------------------------------------------- 2. ALMACENAMIENTO
+let storSecListenersInit = false;
+let syncingStorSection = false;
+let createVolBusy = false;
+
+function initStorageSectionPrefs() {
+  if (storSecListenersInit) return;
+  storSecListenersInit = true;
+  ['sec-stor-disks', 'sec-stor-arrays', 'sec-stor-volumes', 'sec-stor-quotas'].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('toggle', () => {
+      if (syncingStorSection) return;
+      try { localStorage.setItem('jn_stor_sec_' + id, el.open ? 'open' : 'closed'); } catch (_) {}
+    });
+  });
+}
+
+function syncStorSectionState(secId, badgeId, count) {
+  initStorageSectionPrefs();
+  const el = document.getElementById(secId);
+  const badge = document.getElementById(badgeId);
+  const n = Number(count || 0);
+  if (badge) {
+    badge.className = 'status-tag ' + (n > 0 ? 'status-green' : '');
+    badge.innerText = n > 0 ? String(n) : '0 · vacío';
+  }
+  if (!el) return;
+  let pref = null;
+  try { pref = localStorage.getItem('jn_stor_sec_' + secId); } catch (_) {}
+  syncingStorSection = true;
+  if (pref === 'open') el.open = true;
+  else if (pref === 'closed') el.open = false;
+  else el.open = n > 0;
+  setTimeout(() => { syncingStorSection = false; }, 0);
+}
+
+function formatScrubStatus(raw) {
+  const txt = String(raw || '').trim();
+  if (!txt || txt === '-') return '<span style="color:var(--text-dim);">-</span>';
+  const uuidM = txt.match(/UUID:\s*([0-9a-f-]{8,})/i);
+  const totalM = txt.match(/Total to scrub:\s*([^\n]+?)(?=\s+(?:Rate|Error|Bytes|Limit|$))/i);
+  const rateM = txt.match(/Rate:\s*([^\s\n]+)/i);
+  const errM = txt.match(/Error summary:\s*([^\n]+)/i);
+  const durM = txt.match(/Scrub started:[\s\S]*?Status:\s*([^\n]+?)(?=\s+Duration:|$)/i);
+  const lines = [];
+  if (errM) {
+    const errTxt = errM[1].trim();
+    const okErr = /no errors/i.test(errTxt);
+    lines.push(`<span class="status-tag ${okErr ? 'status-green' : 'status-red'}" style="font-size:9px;">${esc(errTxt)}</span>`);
+  } else if (durM) {
+    lines.push(`<b>${esc(durM[1].trim())}</b>`);
+  } else if (/no stats available/i.test(txt)) {
+    lines.push('<span style="color:var(--text-dim);">Sin ejecución previa</span>');
+  }
+  if (totalM || rateM) {
+    const parts = [];
+    if (totalM) parts.push('Total: ' + totalM[1].trim());
+    if (rateM) parts.push('Vel: ' + rateM[1].trim());
+    lines.push(`<div>${esc(parts.join(' · '))}</div>`);
+  }
+  if (uuidM) {
+    lines.push(`<div class="scrub-uuid" title="UUID: ${esc(uuidM[1])}">UUID: ${esc(uuidM[1].slice(0, 8))}…</div>`);
+  }
+  if (lines.length === 0) return `<div class="scrub-cell">${esc(txt)}</div>`;
+  return `<div class="scrub-cell">${lines.join('')}</div>`;
+}
+
 async function loadStorage() {
   loadMaintenance();
   try {
     const s = await req('/api/storage');
     storageCache = s;
 
-    // Discos
-    document.querySelector('#table-disks tbody').innerHTML = (s.disks || []).map(d => {
+    // Unidades físicas (HDD / SSD)
+    const disksList = s.disks || [];
+    document.querySelector('#table-disks tbody').innerHTML = disksList.map(d => {
       const inRaid = (d.members && d.members.length > 0);
       const dn = esc(d.name);
       const stateLbl = d.system ? '<span class="badge-flag">SISTEMA</span>' : (inRaid ? esc(d.members.join(', ')) : '<span style="color:var(--success);">Libre</span>');
-      const bayCol = currentPlatform === 'pc' ? (d.system ? 'OS' : 'Disco ' + Number(d.bay)) : ('Bahía ' + Number(d.bay));
+      const bayCol = currentPlatform === 'pc' ? (d.system ? 'OS' : 'Unidad ' + Number(d.bay)) : ('Bahía ' + Number(d.bay));
+      const isSSD = !d.rota;
+      const typeTags = (isSSD ? '<span class="badge-flag" style="border-color:var(--accent);color:var(--accent-text);">SSD</span>' : (d.rpm ? Number(d.rpm) + ' RPM' : 'HDD')) +
+        (d.trimSupported ? ' <span class="badge-flag" title="Soporta TRIM / discard">TRIM</span>' : '');
+      const lifeBadge = isSSD && typeof d.ssdLifePct === 'number' && d.ssdLifePct >= 0
+        ? `<div style="margin-top:3px;"><span class="status-tag ${d.ssdLifePct > 30 ? 'status-green' : (d.ssdLifePct > 15 ? 'status-yellow' : 'status-red')}" style="font-size:9px;">Vida SSD: ${Number(d.ssdLifePct)}%</span></div>`
+        : '';
       return `<tr>
         <td><b>${bayCol}</b></td>
         <td><code>${dn}</code></td>
         <td>${esc(d.model)}</td>
         <td><code>${esc(d.serial)}</code></td>
         <td>${formatBytes(d.size)}</td>
-        <td>${d.rpm ? Number(d.rpm) + ' RPM' : (d.rota ? 'HDD' : 'SSD')}</td>
+        <td>${typeTags}</td>
         <td>${d.temp ? Number(d.temp) + ' °C' : '-'}</td>
-        <td><span class="status-tag ${d.health === 'PASSED' ? 'status-green' : 'status-yellow'}">${esc(d.health)}</span></td>
+        <td><span class="status-tag ${d.health === 'PASSED' ? 'status-green' : 'status-yellow'}">${esc(d.health)}</span>${lifeBadge}</td>
         <td>${Number(d.realloc || 0)}</td>
         <td>${Number(d.powerOnHours || 0)} h</td>
         <td>${stateLbl}</td>
@@ -1558,7 +1632,8 @@ async function loadStorage() {
           </div>
         </td>
       </tr>`;
-    }).join('') || '<tr><td colspan="12">No se detectaron discos</td></tr>';
+    }).join('') || '<tr><td colspan="12">No se detectaron unidades físicas</td></tr>';
+    syncStorSectionState('sec-stor-disks', 'badge-stor-disks', disksList.length);
 
     // Arrays RAID (separar volúmenes de datos vs particiones internas del sistema md0/md1)
     const isSysArr = a => !!(a.system || a.name === 'md0' || a.name === 'md1');
@@ -1588,7 +1663,8 @@ async function loadStorage() {
     const sysArrays = allArrays.filter(isSysArr);
 
     document.querySelector('#table-arrays tbody').innerHTML = dataArrays.map(a => renderArrRow(a, false)).join('') ||
-      '<tr><td colspan="7" style="color:var(--text-dim);">No hay arrays RAID de datos creados — usa "+ Crear Array / Volumen" para configurar tus discos en Single, JBOD o RAID.</td></tr>';
+      '<tr><td colspan="7" style="color:var(--text-dim);">No hay arrays RAID mdadm de datos — JBOD y Single usan Btrfs nativo y aparecen en Volúmenes. Usa "+ Crear Array / Volumen" para crear uno.</td></tr>';
+    syncStorSectionState('sec-stor-arrays', 'badge-stor-arrays', dataArrays.length);
 
     const sysDetails = document.getElementById('sys-arrays-details');
     const sysTbody = document.querySelector('#table-sys-arrays tbody');
@@ -1617,8 +1693,24 @@ async function loadStorage() {
       }
     }
 
+    // Estado global fstrim.timer
+    const trimBadge = document.getElementById('stor-trim-badge');
+    const volsList = s.volumes || [];
+    const anyTrimVol = volsList.some(v => v.trimSupported) || disksList.some(d => d.trimSupported);
+    if (trimBadge) {
+      const tr = s.trim || {};
+      if (anyTrimVol) {
+        trimBadge.style.display = '';
+        trimBadge.className = 'status-tag ' + (tr.timerEnabled ? 'status-green' : 'status-yellow');
+        const lastTxt = tr.lastManualRun ? ` · Último manual: ${tr.lastManualRun}` : (tr.lastTrigger ? ` · Último timer: ${tr.lastTrigger}` : '');
+        trimBadge.innerText = `TRIM semanal: ${tr.timerEnabled ? 'Activo' : 'Inactivo'}${lastTxt}`;
+      } else {
+        trimBadge.style.display = 'none';
+      }
+    }
+
     // Volúmenes (Btrfs + NTFS / ext4 / exFAT / FAT32)
-    document.querySelector('#table-volumes tbody').innerHTML = (s.volumes || []).map(v => {
+    document.querySelector('#table-volumes tbody').innerHTML = volsList.map(v => {
       const pct = v.size > 0 ? Math.min(100, Math.max(0, v.used / v.size * 100)).toFixed(1) : '0';
       const vm = esc(v.mount);
       const vd = esc(v.dev);
@@ -1627,8 +1719,10 @@ async function loadStorage() {
       const vlbl = esc((v.mount || v.dev || '').replace(/^\//, ''));
       const roTag = v.mounted && v.readOnly ? ' <span class="status-tag status-yellow">RO</span>' : '';
       const usbTag = v.removable ? ' <span class="badge-flag">USB</span>' : '';
+      const trimTag = v.trimSupported ? ' <span class="badge-flag" title="Soporta TRIM / discard">TRIM</span>' : '';
+      const raidTrimWarn = v.trimRaidWarn ? '<div style="margin-top:3px;"><span class="status-tag status-yellow" style="font-size:9px;" title="mdadm RAID 5/6 no propaga TRIM a SSD por defecto">RAID 5/6 sin pass-through TRIM</span></div>' : '';
       return `<tr>
-        <td><code>${esc(v.source)}</code>${usbTag}</td>
+        <td><code>${esc(v.source)}</code>${usbTag}${trimTag}${raidTrimWarn}</td>
         <td><b>${esc(v.label || '-')}</b> <span class="badge-flag ${isBtrfs ? 'flag-r' : ''}">${esc(fs || 'BTRFS')}</span></td>
         <td><b>${v.mounted ? vm + roTag : '<span style="color:var(--warning);">(Desmontado)</span>'}</b></td>
         <td>${formatBytes(v.size)}</td>
@@ -1638,14 +1732,14 @@ async function loadStorage() {
           <div class="prog-bar"><div class="prog-fill green" style="width:${pct}%;"></div></div>
           <div style="font-size:9px; text-align:center;">${v.mounted ? pct + '%' : '-'}</div>
         </td>
-        <td><span style="font-size:10px;">${isBtrfs ? esc(v.scrub || '-') : '-'}</span></td>
+        <td>${isBtrfs ? formatScrubStatus(v.scrub) : '-'}</td>
         <td><span style="font-size:10px;">${isBtrfs ? esc(v.balance || '-') : '-'}</span></td>
         <td>
           <div class="btn-group">
             ${v.mounted ? (
               `<button class="wb-btn primary" data-act="vol-explore" data-mount="${vm}">📂 Explorar</button>` +
               (isBtrfs ? (
-                `<button class="wb-btn" data-act="vol-add-disk" data-mount="${vm}">+ Añadir disco</button>` +
+                `<button class="wb-btn" data-act="vol-add-disk" data-mount="${vm}">+ Añadir unidad</button>` +
                 (v.scrubRunning
                   ? `<button class="wb-btn danger" data-act="scrub-cancel" data-mount="${vm}">Parar Scrub</button>`
                   : `<button class="wb-btn" data-act="scrub-start" data-mount="${vm}">Scrub</button>`) +
@@ -1653,6 +1747,7 @@ async function loadStorage() {
                   ? `<button class="wb-btn danger" data-act="bal-cancel" data-mount="${vm}">Parar Balance</button>`
                   : `<button class="wb-btn" data-act="bal-start" data-mount="${vm}">Balance</button>`)
               ) : '') +
+              (v.trimSupported ? `<button class="wb-btn" data-act="vol-trim" data-mount="${vm}" title="Ejecutar fstrim -v en ${vm}">TRIM</button>` : '') +
               `<button class="wb-btn" data-act="umount" data-mount="${vm}">Desmontar</button>`
             ) : `<button class="wb-btn primary" data-act="mount" data-dev="${vd}">Montar</button>`}
             ${isBtrfs && !(v.dev || '').startsWith('md') ? `<button class="wb-btn danger" data-act="vol-del" data-uuid="${esc(v.uuid)}" data-label="${vlbl}">Eliminar</button>` : ''}
@@ -1660,6 +1755,7 @@ async function loadStorage() {
         </td>
       </tr>`;
     }).join('') || '<tr><td colspan="10">No hay volúmenes detectados</td></tr>';
+    syncStorSectionState('sec-stor-volumes', 'badge-stor-volumes', volsList.length);
     loadQuotas();
 
     // Snapshots Btrfs
@@ -1782,40 +1878,121 @@ async function umountVolume(mount) {
   } catch (e) { toast(e.message, 'err'); }
 }
 
+async function runVolumeTrim(mount) {
+  try {
+    const r = await req('/api/storage/trim', { method: 'POST', body: JSON.stringify({ mount }) });
+    toast(`TRIM completado en ${mount}: ${r.output || 'OK'}`, 'ok');
+    loadStorage();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
 function openCreateVolModal() {
   const free = storageCache.free || [];
   const box = document.getElementById('vol-free-disks');
   if (free.length === 0) {
-    box.innerHTML = '<span style="color:var(--warning);">No hay discos libres. Elimina antes un array existente o añade discos nuevos.</span>';
+    box.innerHTML = '<span style="color:var(--warning);">No hay unidades libres. Elimina antes un array existente o conecta unidades nuevas.</span>';
   } else {
     box.innerHTML = free.map(f => {
       const label = f.prep
-        ? `<b>/dev/${esc(f.disk)} → creará /dev/${esc(f.part)}</b> — ${esc(f.model || 'SATA')} (${formatBytes(f.size)} libres en disco de sistema)`
+        ? `<b>/dev/${esc(f.disk)} → creará /dev/${esc(f.part)}</b> — ${esc(f.model || 'SATA')} (${formatBytes(f.size)} libres en unidad de sistema)`
         : `<b>/dev/${esc(f.name)}</b> — ${esc(f.model || 'SATA')} (${formatBytes(f.size)})`;
       return `<label class="form-check" style="margin:4px 0;"><input type="checkbox" class="vol-disk-chk" value="${esc(f.name)}" checked> ${label}</label>`;
     }).join('');
   }
-  document.getElementById('vol-name').value = 'data';
+  const existingVols = (storageCache.volumes || []).filter(v => v.mounted && v.mount && v.mount !== '/');
+  const existingBtrfs = existingVols.filter(v => v.isBtrfs !== false && (!v.fstype || v.fstype === 'btrfs'));
+  const sel = document.getElementById('vol-target-mode');
+  if (sel) {
+    sel.innerHTML = '<option value="__new__">Crear volumen nuevo</option>' +
+      existingBtrfs.map(v => `<option value="${esc(v.mount)}">Añadir a volumen existente: ${esc(v.mount)} (${esc(v.label || v.source)})</option>`).join('');
+    sel.value = '__new__';
+  }
+  const hint = document.getElementById('vol-existing-hint');
+  if (hint) {
+    const usedNames = existingVols.map(v => v.mount.replace(/^\//, ''));
+    hint.innerText = usedNames.length ? ('Nombres ya ocupados: ' + usedNames.join(', ')) : '';
+  }
+  let defName = 'data';
+  const usedSet = new Set(existingVols.map(v => v.mount.replace(/^\//, '')));
+  if (usedSet.has(defName)) {
+    let idx = 2;
+    while (usedSet.has('data' + idx)) idx++;
+    defName = 'data' + idx;
+  }
+  document.getElementById('vol-name').value = defName;
   document.getElementById('vol-confirm').value = '';
+  onVolTargetModeChange();
   showModal('modal-create-vol');
+}
+
+function onVolTargetModeChange() {
+  const mode = document.getElementById('vol-target-mode')?.value || '__new__';
+  const isNew = mode === '__new__';
+  const newWrap = document.getElementById('vol-new-fields');
+  const addWrap = document.getElementById('vol-add-profile-wrap');
+  const lbl = document.getElementById('vol-confirm-label');
+  const btn = document.getElementById('vol-submit-btn');
+  if (newWrap) newWrap.style.display = isNew ? 'block' : 'none';
+  if (addWrap) addWrap.style.display = isNew ? 'none' : 'block';
+  const targetShort = mode.replace(/^\//, '');
+  if (lbl) {
+    lbl.innerText = isNew
+      ? 'Confirmación (escribe el nombre del volumen — BORRARÁ las unidades seleccionadas):'
+      : `Confirmación (escribe "${targetShort}" para confirmar — se añadirán al volumen ${mode} borrando las unidades seleccionadas):`;
+  }
+  if (btn) btn.innerText = isNew ? 'Crear y Formatear' : `Añadir a ${mode}`;
 }
 
 async function submitCreateVolume(e) {
   e.preventDefault();
+  if (createVolBusy) return;
   const devices = Array.from(document.querySelectorAll('.vol-disk-chk:checked')).map(c => c.value);
-  if (devices.length === 0) { toast('Selecciona al menos un disco libre', 'warn'); return; }
-  const payload = {
-    name: document.getElementById('vol-name').value.trim(),
-    level: document.getElementById('vol-level').value,
-    devices,
-    confirm: document.getElementById('vol-confirm').value.trim()
-  };
+  if (devices.length === 0) { toast('Selecciona al menos una unidad libre', 'warn'); return; }
+  const mode = document.getElementById('vol-target-mode')?.value || '__new__';
+  const confirmVal = document.getElementById('vol-confirm').value.trim();
+  const btn = document.getElementById('vol-submit-btn');
+  createVolBusy = true;
+  if (btn) btn.disabled = true;
   try {
-    await req('/api/storage/volume', { method: 'POST', body: JSON.stringify(payload) });
-    closeModal('modal-create-vol');
-    toast(`Volumen /${payload.name} (${payload.level}) creado correctamente`, 'ok');
-    loadStorage();
-  } catch (err) { toast(err.message, 'err'); }
+    if (mode === '__new__') {
+      const volName = document.getElementById('vol-name').value.trim();
+      if (!volName) { toast('Indica un nombre para el volumen', 'warn'); return; }
+      const existing = (storageCache.volumes || []).some(v => v.mount === '/' + volName);
+      if (existing) { toast(`Ya existe el volumen /${volName}; elígelo en el desplegable superior para ampliarlo o usa otro nombre`, 'warn'); return; }
+      const payload = {
+        name: volName,
+        level: document.getElementById('vol-level').value,
+        devices,
+        confirm: confirmVal
+      };
+      await req('/api/storage/volume', { method: 'POST', body: JSON.stringify(payload) });
+      closeModal('modal-create-vol');
+      toast(`Volumen /${payload.name} (${payload.level}) creado correctamente`, 'ok');
+      loadStorage();
+    } else {
+      const expected = mode.replace(/^\//, '');
+      if (confirmVal !== expected) {
+        toast(`Escribe "${expected}" para confirmar añadir las unidades a ${mode}`, 'warn');
+        return;
+      }
+      const profile = document.getElementById('vol-add-profile')?.value || 'meta-raid1';
+      for (let i = 0; i < devices.length; i++) {
+        const dev = devices[i];
+        await req('/api/storage/volume/add-disk', {
+          method: 'POST',
+          body: JSON.stringify({ mount: mode, device: dev, profile: (i === devices.length - 1 ? profile : 'none'), confirm: dev })
+        });
+      }
+      closeModal('modal-create-vol');
+      toast(`${devices.length} unidad(es) añadida(s) a ${mode}`, 'ok');
+      loadStorage();
+    }
+  } catch (err) {
+    toast(err.message, 'err');
+  } finally {
+    createVolBusy = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function deleteArray(name) {
@@ -1823,17 +2000,17 @@ async function deleteArray(name) {
   if (typed === null) return;
   try {
     await req('/api/storage/array/delete', { method: 'POST', body: JSON.stringify({ name, confirm: typed.trim() }) });
-    toast(`Array /dev/${name} eliminado. Sus discos están ahora libres.`, 'ok');
+    toast(`Array /dev/${name} eliminado. Sus unidades están ahora libres.`, 'ok');
     loadStorage();
   } catch (err) { toast(err.message, 'err'); }
 }
 
 async function deleteVolume(uuid, label) {
-  const typed = await uiPrompt('Eliminar Volumen Btrfs', `ACCIÓN DESTRUCTIVA: Se desmontará y borrará el volumen "${label}" y sus firmas en disco.\nEscribe "${label}" para confirmar:`, '', 'text', true);
+  const typed = await uiPrompt('Eliminar Volumen Btrfs', `ACCIÓN DESTRUCTIVA: Se desmontará y borrará el volumen "${label}" y sus firmas en unidad.\nEscribe "${label}" para confirmar:`, '', 'text', true);
   if (typed === null) return;
   try {
     await req('/api/storage/volume/delete', { method: 'POST', body: JSON.stringify({ uuid, confirm: typed.trim() }) });
-    toast(`Volumen '${label}' eliminado. Sus discos están ahora libres.`, 'ok');
+    toast(`Volumen '${label}' eliminado. Sus unidades están ahora libres.`, 'ok');
     loadStorage();
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -1888,11 +2065,11 @@ async function arrayAction(array, device, action) {
 }
 
 async function wipeDisk(dev) {
-  const typed = await uiPrompt('Limpiar Disco (wipefs)', `Se borrarán todas las firmas de particiones/RAID de /dev/${dev}.\nEscribe "${dev}" para confirmar:`, '', 'text', true);
+  const typed = await uiPrompt('Limpiar Unidad (wipefs)', `Se borrarán todas las firmas de particiones/RAID de /dev/${dev}.\nEscribe "${dev}" para confirmar:`, '', 'text', true);
   if (typed === null) return;
   try {
     await req('/api/storage/disk/wipe', { method: 'POST', body: JSON.stringify({ dev, confirm: typed.trim() }) });
-    toast(`Disco /dev/${dev} limpiado`, 'ok');
+    toast(`Unidad /dev/${dev} limpiada`, 'ok');
     loadStorage();
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -1951,9 +2128,10 @@ async function saveSnapSchedule(e) {
 }
 
 function switchStorageSubtab(sub) {
-  if (!['disks', 'vols', 'files', 'snaps', 'maint', 'backups'].includes(sub)) sub = 'disks';
+  if (sub === 'vols') sub = 'disks';
+  if (!['disks', 'files', 'snaps', 'maint', 'backups'].includes(sub)) sub = 'disks';
   activeStorSubtab = sub;
-  ['disks', 'vols', 'files', 'snaps', 'maint', 'backups'].forEach(s => {
+  ['disks', 'files', 'snaps', 'maint', 'backups'].forEach(s => {
     document.getElementById('stor-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('stor-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
@@ -5215,6 +5393,7 @@ function initDelegatedActions() {
         case 'mount': mountVolume(actEl.dataset.dev); break;
         case 'vol-explore': currentFilesDir = actEl.dataset.mount; switchStorageSubtab('files'); break;
         case 'vol-add-disk': openBtrfsAddDiskModal(actEl.dataset.mount); break;
+        case 'vol-trim': runVolumeTrim(actEl.dataset.mount); break;
         case 'vol-del': deleteVolume(actEl.dataset.uuid, actEl.dataset.label); break;
         case 'snap-del': deleteSnapshot(actEl.dataset.mount, actEl.dataset.name); break;
         case 'bk-run': runBackupJob(actEl.dataset.id); break;
@@ -5351,10 +5530,11 @@ const TASK_LABELS = {
   '/api/auth/2fa/enable': 'Activar autenticación 2FA',
   '/api/auth/2fa/disable': 'Desactivar autenticación 2FA',
   '/api/storage/scrub': 'Btrfs Scrub',
+  '/api/storage/trim': 'Ejecutar TRIM (SSD)',
   '/api/storage/balance': 'Btrfs Balance',
-  '/api/storage/smarttest': 'Test SMART disco',
-  '/api/storage/disk/wipe': 'Limpiar disco',
-  '/api/storage/disk/spindown': 'Configurar suspensión de discos',
+  '/api/storage/smarttest': 'Test SMART unidad',
+  '/api/storage/disk/wipe': 'Limpiar unidad',
+  '/api/storage/disk/spindown': 'Configurar suspensión HDD',
   '/api/storage/snapshots': 'Gestionar snapshot Btrfs',
   '/api/storage/snapshots/schedule': 'Programar snapshots Btrfs',
   '/api/backups/save': 'Guardar tarea de copia',
@@ -7610,6 +7790,7 @@ async function loadQuotas() {
       <td>${s.quotaGB > 0 ? `<span class="status-tag status-green">${Number(s.quotaGB)} GB</span>` : '<span style="color:var(--text-dim);">Sin límite</span>'}</td>
       <td><button type="button" class="wb-btn" data-act="quota-set" data-name="${esc(s.name)}" data-q="${Number(s.quotaGB || 0)}">Ajustar Cuota</button></td>
     </tr>`).join('') || '<tr><td colspan="5">No hay carpetas compartidas</td></tr>';
+    syncStorSectionState('sec-stor-quotas', 'badge-stor-quotas', (r.volumes || []).length + (r.shares || []).length);
   } catch (_) {}
 }
 

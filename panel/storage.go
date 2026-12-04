@@ -26,18 +26,20 @@ type Disk struct {
 	Model    string   `json:"model"`
 	Serial   string   `json:"serial"`
 	HCTL     string   `json:"hctl"`
-	Tran     string   `json:"tran"`
-	Rota     bool     `json:"rota"`
-	Temp     float64  `json:"temp"`
-	Health   string   `json:"health"` // PASSED / FAILED / STANDBY / ?
-	PowerOn  int64    `json:"powerOnHours"`
-	Realloc  int64    `json:"realloc"`
-	Pending  int64    `json:"pending"`
-	Firmware string   `json:"firmware"`
-	RPM      int      `json:"rpm"`
-	Members  []string `json:"members"` // arrays md a los que pertenece
-	Spindown int      `json:"spindown"`
-	System   bool     `json:"system"`
+	Tran          string   `json:"tran"`
+	Rota          bool     `json:"rota"`
+	Temp          float64  `json:"temp"`
+	Health        string   `json:"health"` // PASSED / FAILED / STANDBY / ?
+	PowerOn       int64    `json:"powerOnHours"`
+	Realloc       int64    `json:"realloc"`
+	Pending       int64    `json:"pending"`
+	SSDLifePct    int      `json:"ssdLifePct"`    // -1 si HDD o sin dato; 0-100 (% vida restante SSD)
+	TrimSupported bool     `json:"trimSupported"` // true si disc-gran/disc-max > 0
+	Firmware      string   `json:"firmware"`
+	RPM           int      `json:"rpm"`
+	Members       []string `json:"members"` // arrays md a los que pertenece
+	Spindown      int      `json:"spindown"`
+	System        bool     `json:"system"`
 }
 
 type lsblkDev struct {
@@ -50,6 +52,8 @@ type lsblkDev struct {
 	Tran       string      `json:"tran"`
 	Hctl       string      `json:"hctl"`
 	Rota       any         `json:"rota"`
+	DiscGran   any         `json:"disc-gran"`
+	DiscMax    any         `json:"disc-max"`
 	Fstype     string      `json:"fstype"`
 	Label      string      `json:"label"`
 	UUID       string      `json:"uuid"`
@@ -58,7 +62,7 @@ type lsblkDev struct {
 }
 
 func lsblk() []lsblkDev {
-	out, err := run("lsblk", "-J", "-b", "-o", "NAME,KNAME,SIZE,MODEL,SERIAL,TYPE,TRAN,HCTL,ROTA,FSTYPE,LABEL,UUID,MOUNTPOINT", "-e", "1,7,31,179")
+	out, err := run("lsblk", "-J", "-b", "-o", "NAME,KNAME,SIZE,MODEL,SERIAL,TYPE,TRAN,HCTL,ROTA,DISC-GRAN,DISC-MAX,FSTYPE,LABEL,UUID,MOUNTPOINT", "-e", "1,7,31,179")
 	if err != nil {
 		return nil
 	}
@@ -67,6 +71,24 @@ func lsblk() []lsblkDev {
 	}
 	json.Unmarshal([]byte(out), &v)
 	return v.Blockdevices
+}
+
+func jsonBytesVal(v any) int64 {
+	switch t := v.(type) {
+	case json.Number:
+		n, _ := t.Int64()
+		return n
+	case float64:
+		return int64(t)
+	case int64:
+		return t
+	case int:
+		return int64(t)
+	case string:
+		n, _ := strconv.ParseInt(strings.TrimSpace(t), 10, 64)
+		return n
+	}
+	return 0
 }
 
 func truthy(v any) bool {
@@ -169,17 +191,55 @@ func smartAttr(m map[string]any, id int) int64 {
 	return 0
 }
 
+// extractSSDLifeLeft devuelve % de vida útil restante del SSD (0-100) o -1 si no está disponible.
+func extractSSDLifeLeft(m map[string]any) int {
+	if len(m) == 0 {
+		return -1
+	}
+	if nv, ok := jget(m, "nvme_smart_health_information_log").(map[string]any); ok {
+		if pu, exists := nv["percentage_used"]; exists {
+			used := int(jnum(pu))
+			rem := 100 - used
+			if rem < 0 {
+				rem = 0
+			} else if rem > 100 {
+				rem = 100
+			}
+			return rem
+		}
+	}
+	tbl, _ := jget(m, "ata_smart_attributes", "table").([]any)
+	prefOrder := []int{231, 233, 177, 202}
+	byID := map[int]int{}
+	for _, a := range tbl {
+		am, _ := a.(map[string]any)
+		id := int(jnum(am["id"]))
+		val := int(jnum(am["value"]))
+		if val >= 0 && val <= 100 {
+			byID[id] = val
+		}
+	}
+	for _, id := range prefOrder {
+		if v, ok := byID[id]; ok {
+			return v
+		}
+	}
+	return -1
+}
+
 const defaultSpindown = 60 // 5 minutos (-S 60)
 
 func loadSpindownMap() map[string]int {
 	m := map[string]int{}
 	err := loadJSON("spindown.json", &m)
 	if os.IsNotExist(err) {
-		m["sda"] = defaultSpindown
 		for _, d := range lsblk() {
-			if d.Type == "disk" && isBlockDiskName(d.Name) && d.Tran != "usb" {
+			if d.Type == "disk" && isBlockDiskName(d.Name) && d.Tran != "usb" && truthy(d.Rota) {
 				m[d.Name] = defaultSpindown
 			}
+		}
+		if len(m) == 0 && mock {
+			m["sda"] = defaultSpindown
 		}
 	}
 	return m
@@ -200,7 +260,16 @@ func applySavedSpindown() {
 	if mock {
 		return
 	}
+	rotaMap := map[string]bool{}
+	for _, d := range lsblk() {
+		if d.Type == "disk" {
+			rotaMap[d.Name] = truthy(d.Rota)
+		}
+	}
 	for dev, val := range loadSpindownMap() {
+		if rota, known := rotaMap[dev]; known && !rota {
+			continue // No aplicar hdparm spindown a SSD
+		}
 		if reDev.MatchString(dev) && val >= 0 && val <= 255 {
 			if err := applyHdparmStandby(dev, val); err != nil {
 				log.Printf("spindown hdparm -S %d /dev/%s: %v", val, dev, err)
@@ -258,7 +327,9 @@ func disksFrom(allDevs []lsblkDev) []Disk {
 		}
 		size, _ := d.Size.Int64()
 		sysDisk := deviceHasSystemMount(d)
-		x := Disk{Name: d.Name, Dev: "/dev/" + d.Name, Size: size, Model: strings.TrimSpace(d.Model), Serial: d.Serial, HCTL: d.Hctl, Tran: d.Tran, Rota: truthy(d.Rota), Spindown: sp[d.Name], System: sysDisk}
+		rota := truthy(d.Rota)
+		trimOK := jsonBytesVal(d.DiscGran) > 0 && jsonBytesVal(d.DiscMax) > 0
+		x := Disk{Name: d.Name, Dev: "/dev/" + d.Name, Size: size, Model: strings.TrimSpace(d.Model), Serial: d.Serial, HCTL: d.Hctl, Tran: d.Tran, Rota: rota, SSDLifePct: -1, TrimSupported: trimOK, Spindown: sp[d.Name], System: sysDisk}
 		if x.Tran == "usb" && !sysDisk {
 			continue
 		}
@@ -276,6 +347,9 @@ func disksFrom(allDevs []lsblkDev) []Disk {
 		x.RPM = int(jnum(jget(s, "rotation_rate")))
 		x.Realloc = smartAttr(s, 5)
 		x.Pending = smartAttr(s, 197)
+		if !rota {
+			x.SSDLifePct = extractSSDLifeLeft(s)
+		}
 		for _, a := range md {
 			for _, m := range a.Devices {
 				if strings.HasPrefix(m.Name, d.Name) {
@@ -429,6 +503,8 @@ type Volume struct {
 	IsBtrfs        bool   `json:"isBtrfs"`
 	ReadOnly       bool   `json:"readOnly"`
 	Removable      bool   `json:"removable"`
+	TrimSupported  bool   `json:"trimSupported"`
+	TrimRaidWarn   bool   `json:"trimRaidWarn"`
 	Size           uint64 `json:"size"`
 	Used           uint64 `json:"used"`
 	Avail          uint64 `json:"avail"`
@@ -489,11 +565,26 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 	roMap := procMountROMap()
 	sysMds := map[string]bool{"md0": true, "md1": true}
 	sysParts := map[string]bool{}
+	diskSSDOrTrim := map[string]bool{}
+	for _, d := range allDevs {
+		if d.Type == "disk" && (!truthy(d.Rota) || (jsonBytesVal(d.DiscGran) > 0 && jsonBytesVal(d.DiscMax) > 0)) {
+			diskSSDOrTrim[d.Name] = true
+		}
+	}
+	mdRaid56SSDWarn := map[string]bool{}
 	for _, a := range parseMdstat() {
-		if isSystemArray(a.Name) {
+		if isSystemArrayFrom(a.Name, allDevs) {
 			sysMds[a.Name] = true
 			for _, m := range a.Devices {
 				sysParts[m.Name] = true
+			}
+		} else if a.Level == "raid5" || a.Level == "raid6" {
+			for _, m := range a.Devices {
+				base := strings.TrimRight(m.Name, "0123456789p")
+				if diskSSDOrTrim[m.Name] || diskSSDOrTrim[base] {
+					mdRaid56SSDWarn[a.Name] = true
+					break
+				}
 			}
 		}
 	}
@@ -517,27 +608,31 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 			v.Balance = "-"
 		}
 	}
-	var walk func(ds []lsblkDev, parentTran string)
-	walk = func(ds []lsblkDev, parentTran string) {
+	var walk func(ds []lsblkDev, parentTran string, parentTrim bool)
+	walk = func(ds []lsblkDev, parentTran string, parentTrim bool) {
 		for _, d := range ds {
 			tran := strings.ToLower(d.Tran)
 			if tran == "" {
 				tran = parentTran
 			}
+			trimOK := (jsonBytesVal(d.DiscGran) > 0 && jsonBytesVal(d.DiscMax) > 0) || (parentTrim && !strings.HasPrefix(d.Name, "md"))
 			fst := strings.ToLower(strings.TrimSpace(d.Fstype))
 			if supportedVolumeFS[fst] && !sysMds[d.Name] && !sysParts[d.Name] {
 				if d.Mountpoint != "" && (isSystemMount(d.Mountpoint) || strings.HasPrefix(d.Mountpoint, "/boot/") || isForbiddenSystemPrefix(d.Mountpoint)) {
-					walk(d.Children, tran)
+					walk(d.Children, tran, trimOK)
 					continue
 				}
 				// Omitir particiones EFI pequeñas no montadas
 				if fst == "vfat" && strings.EqualFold(d.Label, "EFI") && d.Mountpoint == "" {
-					walk(d.Children, tran)
+					walk(d.Children, tran, trimOK)
 					continue
 				}
 				if fst == "btrfs" && d.UUID != "" {
 					if idx, ok := idxByUUID[d.UUID]; ok {
 						// En JBOD Btrfs multi-disco, lsblk solo informa mountpoint en uno de los miembros
+						if trimOK {
+							vs[idx].TrimSupported = true
+						}
 						if !vs[idx].Mounted && d.Mountpoint != "" {
 							vs[idx].Source = "/dev/" + d.Name
 							vs[idx].Dev = d.Name
@@ -550,6 +645,7 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 						v := Volume{
 							Source: "/dev/" + d.Name, Dev: d.Name, Label: d.Label, UUID: d.UUID,
 							Fstype: "btrfs", IsBtrfs: true, Removable: tran == "usb",
+							TrimSupported: trimOK, TrimRaidWarn: mdRaid56SSDWarn[d.Name],
 							Mount: d.Mountpoint, Mounted: d.Mountpoint != "", Size: uint64(sz),
 						}
 						if v.Mounted {
@@ -563,6 +659,7 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 					v := Volume{
 						Source: "/dev/" + d.Name, Dev: d.Name, Label: d.Label, UUID: d.UUID,
 						Fstype: fst, IsBtrfs: false, Removable: tran == "usb",
+						TrimSupported: trimOK, TrimRaidWarn: mdRaid56SSDWarn[d.Name],
 						Mount: d.Mountpoint, Mounted: d.Mountpoint != "", Size: uint64(sz),
 					}
 					if v.Mounted {
@@ -571,10 +668,10 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 					vs = append(vs, v)
 				}
 			}
-			walk(d.Children, tran)
+			walk(d.Children, tran, trimOK)
 		}
 	}
-	walk(allDevs, "")
+	walk(allDevs, "", false)
 	return vs
 }
 
@@ -765,17 +862,19 @@ func prepareRN104DiskMirror(diskName string) (string, error) {
 		if _, err := run("sgdisk", "-Z", devPath); err != nil {
 			return "", fmt.Errorf("error limpiando tabla GPT de %s: %w", devPath, err)
 		}
-		if _, err := run("sgdisk", "-o", devPath); err != nil {
-			return "", fmt.Errorf("error creando cabecera GPT en %s: %w", devPath, err)
-		}
-		if _, err := run("sgdisk", "-n", "1:2048:+4096M", "-t", "1:fd00", "-c", "1:root", devPath); err != nil {
-			return "", fmt.Errorf("error creando partición sistema en %s: %w", devPath, err)
-		}
-		if _, err := run("sgdisk", "-n", "2:0:+512M", "-t", "2:fd00", "-c", "2:swap", devPath); err != nil {
-			return "", fmt.Errorf("error creando partición swap en %s: %w", devPath, err)
-		}
-		if _, err := run("sgdisk", "-n", "3:0:0", "-t", "3:fd00", "-c", "3:data", devPath); err != nil {
-			return "", fmt.Errorf("error creando partición datos en %s: %w", devPath, err)
+		if _, err := run("sgdisk", "-o",
+			"-n", "1:0:+4096M", "-t", "1:fd00", "-c", "1:root",
+			"-n", "2:0:+512M", "-t", "2:fd00", "-c", "2:swap",
+			"-n", "3:0:0", "-t", "3:fd00", "-c", "3:data",
+			devPath,
+		); err != nil {
+			if _, sfErr := exec.LookPath("sfdisk"); sfErr == nil {
+				if _, sfRunErr := runStdin(sfdiskScriptRN104Mirror(), "sfdisk", "--wipe", "always", "--wipe-partitions", "always", devPath); sfRunErr != nil {
+					return "", fmt.Errorf("error creando particiones en %s (sgdisk: %v; sfdisk: %w)", devPath, err, sfRunErr)
+				}
+			} else {
+				return "", fmt.Errorf("error creando tabla GPT en %s: %w", devPath, err)
+			}
 		}
 	} else if _, err := exec.LookPath("sfdisk"); err == nil {
 		if _, err := runStdin(sfdiskScriptRN104Mirror(), "sfdisk", "--wipe", "always", "--wipe-partitions", "always", devPath); err != nil {
@@ -1016,6 +1115,16 @@ func isSystemArray(name string) bool {
 	if mock {
 		return false
 	}
+	return isSystemArrayFrom(name, lsblk())
+}
+
+func isSystemArrayFrom(name string, allDevs []lsblkDev) bool {
+	if name == "md0" || name == "md1" {
+		return true
+	}
+	if mock {
+		return false
+	}
 	var walk func(ds []lsblkDev) bool
 	walk = func(ds []lsblkDev) bool {
 		for _, d := range ds {
@@ -1028,20 +1137,94 @@ func isSystemArray(name string) bool {
 		}
 		return false
 	}
-	return walk(lsblk())
+	return walk(allDevs)
+}
+
+var (
+	storageOpMu      sync.Mutex
+	storageOpLabelMu sync.Mutex
+	storageOpActive  string
+)
+
+// acquireStorageOp serializa operaciones destructivas o exclusivas de almacenamiento (HTTP 409 si ya hay una en curso).
+func acquireStorageOp(label string) (func(), error) {
+	if !storageOpMu.TryLock() {
+		storageOpLabelMu.Lock()
+		cur := storageOpActive
+		storageOpLabelMu.Unlock()
+		if cur == "" {
+			cur = "operación de almacenamiento"
+		}
+		return nil, apiErr{code: 409, msg: fmt.Sprintf("ya hay otra operación de almacenamiento en curso (%s); espera a que termine", cur)}
+	}
+	storageOpLabelMu.Lock()
+	storageOpActive = label
+	storageOpLabelMu.Unlock()
+	return func() {
+		storageOpLabelMu.Lock()
+		storageOpActive = ""
+		storageOpLabelMu.Unlock()
+		storageOpMu.Unlock()
+	}, nil
+}
+
+type trimStatusRecord struct {
+	LastManualRun string `json:"lastManualRun"`
+	LastManualOut string `json:"lastManualOut"`
+	Mount         string `json:"mount"`
+}
+
+func getTrimStatus() H {
+	var rec trimStatusRecord
+	_ = loadJSON("trim.json", &rec)
+	if mock {
+		return H{
+			"timerEnabled":  true,
+			"timerActive":   true,
+			"lastTrigger":   "Semanal (fstrim.timer)",
+			"lastManualRun": rec.LastManualRun,
+			"lastManualOut": rec.LastManualOut,
+			"lastMount":     rec.Mount,
+		}
+	}
+	out, _ := run("systemctl", "show", "fstrim.timer", "--no-pager", "--property=UnitFileState,ActiveState,LastTriggerUSec")
+	kv := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			kv[k] = strings.TrimSpace(v)
+		}
+	}
+	enabled := strings.EqualFold(kv["UnitFileState"], "enabled")
+	active := strings.EqualFold(kv["ActiveState"], "active")
+	lastTrig := strings.TrimSpace(kv["LastTriggerUSec"])
+	if lastTrig == "" || lastTrig == "n/a" {
+		lastTrig = ""
+	}
+	return H{
+		"timerEnabled":  enabled,
+		"timerActive":   active,
+		"lastTrigger":   lastTrig,
+		"lastManualRun": rec.LastManualRun,
+		"lastManualOut": rec.LastManualOut,
+		"lastMount":     rec.Mount,
+	}
 }
 
 func getStorage(r *http.Request) (any, error) {
 	arrs := parseMdstat()
-	for i := range arrs {
-		arrs[i].Detail = mdDetail(arrs[i].Name)
-		arrs[i].System = isSystemArray(arrs[i].Name)
-	}
 	if mock {
+		for i := range arrs {
+			arrs[i].Detail = mdDetail(arrs[i].Name)
+			arrs[i].System = isSystemArrayFrom(arrs[i].Name, nil)
+		}
 		vols := volumesFrom(nil)
-		return H{"disks": disks(), "arrays": arrs, "volumes": vols, "free": freeDevices(), "snapshots": listAllSnapshotsFor(vols), "snapSchedule": loadSnapSchedule()}, nil
+		return H{"disks": disks(), "arrays": arrs, "volumes": vols, "free": freeDevices(), "snapshots": listAllSnapshotsFor(vols), "snapSchedule": loadSnapSchedule(), "trim": getTrimStatus()}, nil
 	}
 	allDevs := lsblk()
+	for i := range arrs {
+		arrs[i].Detail = mdDetail(arrs[i].Name)
+		arrs[i].System = isSystemArrayFrom(arrs[i].Name, allDevs)
+	}
 	vols := volumesFrom(allDevs)
 	return H{
 		"disks":        disksFrom(allDevs),
@@ -1050,6 +1233,7 @@ func getStorage(r *http.Request) (any, error) {
 		"free":         freeDevicesFrom(allDevs),
 		"snapshots":    listAllSnapshotsFor(vols),
 		"snapSchedule": loadSnapSchedule(),
+		"trim":         getTrimStatus(),
 	}, nil
 }
 
@@ -1621,8 +1805,60 @@ func createVolumeInternal(name, level string, devices []string) ([]string, error
 	return steps, nil
 }
 
+// postVolumeTrim ejecuta fstrim -v manualmente en un volumen montado que soporte TRIM/discard.
+func postVolumeTrim(r *http.Request) (any, error) {
+	rel, err := acquireStorageOp("TRIM")
+	if err != nil {
+		return nil, err
+	}
+	defer rel()
+	var req struct {
+		Mount string `json:"mount"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	req.Mount = filepath.Clean(strings.TrimSpace(req.Mount))
+	if req.Mount == "/" || !strings.HasPrefix(req.Mount, "/") {
+		return nil, bad("punto de montaje inválido para TRIM")
+	}
+	var target *Volume
+	for _, v := range volumes() {
+		if v.Mounted && v.Mount == req.Mount && v.Mount != "/" {
+			vc := v
+			target = &vc
+			break
+		}
+	}
+	if target == nil {
+		return nil, bad("volumen montado no encontrado: %s", req.Mount)
+	}
+	var out string
+	if mock {
+		out = fmt.Sprintf("%s: 12.4 GiB (13314398617 bytes) trimmed", req.Mount)
+	} else {
+		rawOut, trimErr := runCtx(5*time.Minute, "", "fstrim", "-v", req.Mount)
+		out = strings.TrimSpace(rawOut)
+		if trimErr != nil {
+			return nil, fmt.Errorf("error ejecutando fstrim en %s: %w (%s)", req.Mount, trimErr, out)
+		}
+	}
+	rec := trimStatusRecord{
+		LastManualRun: time.Now().Format("2006-01-02 15:04:05"),
+		LastManualOut: out,
+		Mount:         req.Mount,
+	}
+	_ = saveJSON("trim.json", rec)
+	return H{"ok": true, "mount": req.Mount, "output": out, "trim": getTrimStatus()}, nil
+}
+
 // postCreateVolume: mdadm (si >1 dispositivo) + mkfs.btrfs + fstab. Destructivo.
 func postCreateVolume(r *http.Request) (any, error) {
+	rel, err := acquireStorageOp("crear volumen")
+	if err != nil {
+		return nil, err
+	}
+	defer rel()
 	defer invalidateHomeCache()
 	var req struct {
 		Name    string   `json:"name"`
@@ -1648,6 +1884,11 @@ func postCreateVolume(r *http.Request) (any, error) {
 
 // postDeleteVolume: desmonta y borra un volumen Btrfs (incluidos JBOD y Single)
 func postDeleteVolume(r *http.Request) (any, error) {
+	rel, err := acquireStorageOp("eliminar volumen")
+	if err != nil {
+		return nil, err
+	}
+	defer rel()
 	defer invalidateHomeCache()
 	var req struct {
 		UUID    string `json:"uuid"`
@@ -1706,6 +1947,11 @@ func postDeleteVolume(r *http.Request) (any, error) {
 
 // postDeleteArray: desmonta volumen asociado, para mdadm, limpia superbloques y fstab.
 func postDeleteArray(r *http.Request) (any, error) {
+	rel, err := acquireStorageOp("eliminar array")
+	if err != nil {
+		return nil, err
+	}
+	defer rel()
 	defer invalidateHomeCache()
 	var req struct {
 		Name    string `json:"name"`
@@ -1786,6 +2032,11 @@ func postArrayMember(r *http.Request) (any, error) {
 		err := os.WriteFile("/sys/block/"+req.Array+"/md/sync_action", []byte(req.Action+"\n"), 0o644)
 		return H{"ok": err == nil}, err
 	case "fail", "remove", "add":
+		rel, err := acquireStorageOp("miembro RAID")
+		if err != nil {
+			return nil, err
+		}
+		defer rel()
 		if !reDevOrPart.MatchString(req.Device) {
 			return nil, bad("dispositivo invalido")
 		}
@@ -1804,7 +2055,7 @@ func postArrayMember(r *http.Request) (any, error) {
 			devTarget = part
 		}
 		flag := "--" + req.Action
-		_, err := run("mdadm", "/dev/"+req.Array, flag, "/dev/"+devTarget)
+		_, err = run("mdadm", "/dev/"+req.Array, flag, "/dev/"+devTarget)
 		return H{"ok": err == nil}, err
 	default:
 		return nil, bad("accion invalida")
@@ -1812,6 +2063,11 @@ func postArrayMember(r *http.Request) (any, error) {
 }
 
 func postArrayGrow(r *http.Request) (any, error) {
+	rel, err := acquireStorageOp("expandir/migrar array")
+	if err != nil {
+		return nil, err
+	}
+	defer rel()
 	defer invalidateHomeCache()
 	var req struct {
 		Array       string `json:"array"`
@@ -1969,6 +2225,11 @@ func prepareFreeDeviceForData(d string) (string, error) {
 
 // postVolumeAddDisk añade un disco libre a un volumen Btrfs montado (ampliando JBOD/Single y replicando SO en RN104).
 func postVolumeAddDisk(r *http.Request) (any, error) {
+	rel, err := acquireStorageOp("añadir unidad a volumen")
+	if err != nil {
+		return nil, err
+	}
+	defer rel()
 	defer invalidateHomeCache()
 	var req struct {
 		Mount   string `json:"mount"`
@@ -2039,6 +2300,11 @@ func postVolumeAddDisk(r *http.Request) (any, error) {
 
 // postDiskWipe: limpia firmas de sistema de archivos y superbloque RAID de un disco libre
 func postDiskWipe(r *http.Request) (any, error) {
+	rel, err := acquireStorageOp("limpiar unidad")
+	if err != nil {
+		return nil, err
+	}
+	defer rel()
 	defer invalidateHomeCache()
 	var req struct {
 		Dev     string `json:"dev"`
@@ -2105,11 +2371,11 @@ func postDiskWipe(r *http.Request) (any, error) {
 		return H{"ok": true}, nil
 	}
 	_, _ = run("mdadm", "--zero-superblock", "/dev/"+req.Dev)
-	_, err := run("wipefs", "-a", "/dev/"+req.Dev)
+	_, err = run("wipefs", "-a", "/dev/"+req.Dev)
 	return H{"ok": err == nil}, err
 }
 
-// postDiskSpindown: configura reposo de discos con hdparm -S
+// postDiskSpindown: configura reposo de discos mecánicos (HDD) con hdparm -S, excluyendo SSD.
 func postDiskSpindown(r *http.Request) (any, error) {
 	var req struct {
 		Dev   string `json:"dev"`   // sdX o "all"
@@ -2122,14 +2388,28 @@ func postDiskSpindown(r *http.Request) (any, error) {
 		return nil, bad("valor hdparm -S fuera de rango (0-255)")
 	}
 	sp := loadSpindownMap()
+	allDisks := disks()
+	isRota := map[string]bool{}
+	for _, d := range allDisks {
+		isRota[d.Name] = d.Rota
+	}
 	targets := []string{}
+	skippedSSD := 0
 	if req.Dev == "all" {
-		for _, d := range disks() {
+		for _, d := range allDisks {
+			if !d.Rota {
+				delete(sp, d.Name)
+				skippedSSD++
+				continue
+			}
 			targets = append(targets, d.Name)
 		}
 	} else {
 		if !reDev.MatchString(req.Dev) {
 			return nil, bad("dispositivo invalido")
+		}
+		if rota, known := isRota[req.Dev]; known && !rota {
+			return nil, bad("/dev/%s es un SSD y no utiliza reposo mecánico hdparm", req.Dev)
 		}
 		targets = []string{req.Dev}
 	}
@@ -2146,7 +2426,7 @@ func postDiskSpindown(r *http.Request) (any, error) {
 		return nil, bad("hdparm falló al aplicar reposo: %s", strings.Join(errs, "; "))
 	}
 	_ = saveJSON("spindown.json", sp)
-	res := H{"ok": true, "spindown": sp}
+	res := H{"ok": true, "spindown": sp, "skippedSSD": skippedSSD}
 	if len(errs) > 0 {
 		res["warnings"] = errs
 	}

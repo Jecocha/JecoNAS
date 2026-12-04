@@ -131,7 +131,7 @@ async function detectNASForSync(){
     }
   }catch(e){if(m){m.style.color='#f85149';m.innerText='✗ '+e.message;}}finally{if(b)b.disabled=false;}
 }let remoteFolders=[];
-function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 async function api(u,o={}){o.headers=Object.assign({'X-JBD':CSRF,'Content-Type':'application/json'},o.headers||{});const r=await fetch(u,o);const d=await r.json();if(!r.ok)throw new Error(d.error||'Error');return d;}
 function modeLabel(m){return m==='backup'?'Solo copia (PC → NAS)':(m==='download'?'Solo descarga (NAS → PC)':'Bidireccional (PC ↔ NAS)');}
 async function loadState(fill){const s=await api('/api/state');

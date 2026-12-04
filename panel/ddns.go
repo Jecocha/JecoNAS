@@ -256,7 +256,9 @@ func validateDDNSConfig(req *DDNSConfig, cur DDNSConfig) error {
 	req.RecordID = strings.TrimSpace(req.RecordID)
 	req.CustomURL = strings.TrimSpace(req.CustomURL)
 
-	if req.Token == "" && cur.Token != "" {
+	canPreserveToken := (cur.Provider == "" || req.Provider == cur.Provider) &&
+		(req.Provider != "custom" || cur.CustomURL == "" || req.CustomURL == cur.CustomURL)
+	if req.Token == "" && cur.Token != "" && canPreserveToken {
 		req.Token = cur.Token
 	}
 	if req.IntervalMin == 0 {
@@ -379,8 +381,9 @@ func runDDNSProviderUpdate(cfg *DDNSConfig, publicIP string) error {
 	cfg.LastUpdate = time.Now().Format("2006-01-02 15:04:05")
 	if err != nil {
 		cfg.LastStatus = "error"
-		cfg.LastError = err.Error()
-		return err
+		safeErr := redactSecrets(err.Error())
+		cfg.LastError = safeErr
+		return errors.New(safeErr)
 	}
 	cfg.LastIP = publicIP
 	cfg.LastStatus = "ok"
@@ -657,7 +660,7 @@ func ddnsSetACMETXT(domain, txtVal string) (func(), error) {
 			strings.TrimRight(ddnsDuckDNSBase, "/"), url.QueryEscape(sub), url.QueryEscape(c.Token), url.QueryEscape(txtVal))
 		resp, err := cli.Get(u)
 		if err != nil {
-			return nil, err
+			return nil, errors.New(redactSecrets(err.Error()))
 		}
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
 		_ = resp.Body.Close()

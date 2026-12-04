@@ -201,6 +201,11 @@ if [ -d "$ROOTFS" ] && [ -f "$ROOTFS/usr/local/bin/jeconas-panel" ]; then
   else
     fail "Falta sgdisk (paquete gdisk) en RootFS ARM"
   fi
+  if [ -f "$ROOTFS/etc/smartd.conf" ] && grep -Eq 'DEVICESCAN.*-i[[:space:]]+[0-9]{4}' "$ROOTFS/etc/smartd.conf"; then
+    fail "smartd.conf contiene directiva invalida -i 3600 (usar smartd_opts en /etc/default/smartmontools)"
+  else
+    pass "smartd.conf valido en RootFS ARM"
+  fi
 else
   warn "RootFS no ensamblado todavía (ejecutar scripts/03-rootfs-assemble.sh)"
 fi

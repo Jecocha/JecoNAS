@@ -12,6 +12,8 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.14.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Unidades y Volúmenes unificados, soporte SSD/TRIM, bloqueo concurrente de almacenamiento, arranque limpio y endurecimiento Cloudflare |
+| **1.13.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-03 | Corrección de sgdisk/particionado GPT en almacenamiento y ventana única en JecoNAS Sync y Finder |
 | **1.13.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-03 | Volúmenes no-Btrfs, ampliación Btrfs/RAID, cuotas y purga papelera, nube rclone, puertos/ACME/2FA/Firewall, WebDAV/SFTP, Time Machine y enlaces temporales |
 | **1.12.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-03 | Espejo automático del SO al añadir discos, reposo SATA por defecto, sesión única, usuario admin editable y JecoNAS Finder integrado en Sync |
 | **1.11.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-11-29 | Modo Desarrollo v2 en Consola y Logs y optimización de Servicios, Shares y Almacenamiento en RN104 |
@@ -34,6 +36,19 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.14.0 — Unidades y Volúmenes unificados, soporte SSD/TRIM, bloqueo concurrente de almacenamiento, arranque limpio y endurecimiento Cloudflare (2026-12-04)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Almacenamiento y Concurrencia: serialización de operaciones destructivas/exclusivas (HTTP 409 si hay otra operación en curso + bloqueo de doble clic en modal), particionado GPT atómico con sgdisk (1:0:+4096M) y despliegue automático de la fila sin fallos en /dev/sdb.
+- Interfaz Unidades y Volúmenes: unificación de Discos y RAID + Volúmenes en la pestaña Unidades y Volúmenes, secciones plegables persistentes con autoplegado cuando están vacías, formato multilínea en Estado Scrub, selector en modal para crear volumen nuevo o añadir unidades a un volumen existente, y terminología unificada (Unidad / Array / Volumen / Partición).
+- Soporte completo para SSD y TRIM: detección automática HDD vs SSD, porcentaje de vida útil SSD en SMART con alerta por desgaste <= 15%, indicador de soporte TRIM, estado de fstrim.timer, botón TRIM manual (POST /api/storage/trim), aviso pass-through RAID 5/6 y exclusión automática de SSD en reposo mecánico hdparm.
+- Sistema y Arranque RN104/amd64: corregido error fatal de sintaxis (-i 3600) en /etc/smartd.conf moviendo el intervalo a smartd_opts en /etc/default/smartmontools, y eliminado aviso deprecated de systemd-udev-settle.service en jeconas-mount-btrfs.service.
+- Endurecimiento de seguridad (Auditoría Cloudflare): corrección de cuotas SMB jeconas-dfree (/run/jeconas/quotas.tsv + resolución pwd -P), prevención de inyección INI en rclone.conf, bloqueo de reutilización de token DDNS al cambiar proveedor, enmascaramiento de tokens DuckDNS/Telegram en logs/errores, recarga de sshd al desactivar SFTP, eliminación de XSS + añadido CSRF/Host check en JecoNAS Finder, verificación IsRegular() y poda anti-DoS.
+
+## v1.13.1 — Corrección de sgdisk/particionado GPT en almacenamiento y ventana única en JecoNAS Sync y Finder (2026-12-03)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Almacenamiento (RN104 + amd64): incluido el paquete gdisk (sgdisk) en el rootfs RN104 y en el instalador amd64, añadido respaldo automático con sfdisk + relectura de tabla de particiones (partx -u/blockdev/partprobe) al crear volúmenes o ampliar discos, y corregido mdadm --grow al reemplazar un disco faltante en espejos RAID-1 degradados.
+- JecoNAS Sync y JecoNAS Finder (Windows): limpieza automática de sesiones acumuladas de Edge/Chrome (--app) al abrir e instalar, instancia única señalizada al icono de bandeja sin lanzar decenas de pestañas ni disparar múltiples clics en doble clic, y apertura de enlaces al Panel NAS en el navegador predeterminado normal con validación estricta de URL LAN privada.
 
 ## v1.13.0 — Volúmenes no-Btrfs, ampliación Btrfs/RAID, cuotas y purga papelera, nube rclone, puertos/ACME/2FA/Firewall, WebDAV/SFTP, Time Machine y enlaces temporales (2026-12-03)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

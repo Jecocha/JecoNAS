@@ -155,8 +155,8 @@ func TestQuotasAndRecycleAutoPurge(t *testing.T) {
 	if smb := readSys("/etc/samba/smb.conf"); !strings.Contains(smb, "dfree command = /usr/local/sbin/jeconas-dfree") {
 		t.Fatalf("expected dfree command in smb.conf, got:\n%s", smb)
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "quotas.tsv")); err != nil {
-		t.Fatalf("expected quotas.tsv generated: %v", err)
+	if _, err := os.Stat(sysPath("/run/jeconas/quotas.tsv")); err != nil {
+		t.Fatalf("expected /run/jeconas/quotas.tsv generated: %v", err)
 	}
 
 	// Crear papelera .recycle con un fichero antiguo (40 días), uno reciente (1 día) y un symlink hacia fuera

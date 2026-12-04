@@ -19,7 +19,9 @@ func TestSafeLocalSyncPathSecurity(t *testing.T) {
 		"C:evil.txt",
 		"a\x00b.txt",
 		"CON",
+		"CON .txt",
 		"NUL.txt",
+		"NUL .",
 		"docs/COM1",
 		"docs/LPT9.log",
 	}

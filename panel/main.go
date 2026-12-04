@@ -201,6 +201,7 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/storage", api(getStorage))
 	m.HandleFunc("GET /api/storage/smart", api(getSmartDetail))
 	m.HandleFunc("POST /api/storage/scrub", api(postScrub))
+	m.HandleFunc("POST /api/storage/trim", api(postVolumeTrim))
 	m.HandleFunc("POST /api/storage/balance", api(postBalance))
 	m.HandleFunc("POST /api/storage/smarttest", api(postSmartTest))
 	m.HandleFunc("POST /api/storage/mount", api(postMount))
@@ -428,7 +429,7 @@ func validRequestHost(hostHeader string) bool {
 		h = parsed
 	}
 	h = strings.Trim(strings.ToLower(h), "[]")
-	if h == "" || strings.ContainsAny(h, "/\\ \t\r\n") {
+	if h == "" || strings.ContainsAny(h, "/\\ \t\r\n@") {
 		return false
 	}
 	if net.ParseIP(h) != nil {

@@ -269,6 +269,11 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 		}
 		ip := clientIP(r)
 		linkFailMu.Lock()
+		for k, ts := range linkFails {
+			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) > 30*time.Minute {
+				delete(linkFails, k)
+			}
+		}
 		var rec []time.Time
 		for _, t := range linkFails[ip] {
 			if now.Sub(t) < 5*time.Minute {
@@ -307,7 +312,7 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fi, err := os.Lstat(hostPath)
-	if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || (!fi.IsDir() && !fi.Mode().IsRegular()) {
 		http.NotFound(w, r)
 		return
 	}
@@ -382,6 +387,9 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 			}
 			if lfi.IsDir() {
 				addDir(full, rel, depth+1)
+				continue
+			}
+			if !lfi.Mode().IsRegular() {
 				continue
 			}
 			entries++

@@ -734,8 +734,9 @@ func safeLocalSyncPath(rootDir, rel string) (string, string, error) {
 		if seg == "" || seg == "." || seg == ".." {
 			return "", "", errors.New("segmento invalido")
 		}
-		base := strings.ToUpper(strings.TrimSuffix(seg, filepath.Ext(seg)))
-		if winReservedNames[base] {
+		trimmed := strings.TrimRight(seg, " .")
+		base := strings.ToUpper(strings.TrimRight(strings.TrimSuffix(trimmed, filepath.Ext(trimmed)), " ."))
+		if trimmed == "" || winReservedNames[base] || winReservedNames[strings.ToUpper(trimmed)] {
 			return "", "", errors.New("nombre reservado de Windows")
 		}
 	}

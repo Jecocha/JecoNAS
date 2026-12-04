@@ -540,11 +540,15 @@ func verifyPCUpdateArchive(tgzPath, extractDir string) (*pcUpdateManifest, []str
 	if !strings.EqualFold(panelSha, man.PanelSha256) {
 		return nil, nil, bad("SHA-256 de jeconas-panel inválido: esperado=%s, calculado=%s", man.PanelSha256, panelSha)
 	}
-	if man.WinDriveSha256 != "" && exeSha != "" && !strings.EqualFold(exeSha, man.WinDriveSha256) {
-		return nil, nil, bad("SHA-256 de JecoNAS-Sync-Setup.exe inválido")
+	if man.WinDriveSha256 != "" {
+		if exeSha == "" || !strings.EqualFold(exeSha, man.WinDriveSha256) {
+			return nil, nil, bad("SHA-256 de JecoNAS-Sync-Setup.exe inválido o archivo ausente")
+		}
 	}
-	if man.WinRustDeskSha256 != "" && rdExeSha != "" && !strings.EqualFold(rdExeSha, man.WinRustDeskSha256) {
-		return nil, nil, bad("SHA-256 de JecoNAS-RustDesk-Setup.exe inválido")
+	if man.WinRustDeskSha256 != "" {
+		if rdExeSha == "" || !strings.EqualFold(rdExeSha, man.WinRustDeskSha256) {
+			return nil, nil, bad("SHA-256 de JecoNAS-RustDesk-Setup.exe inválido o archivo ausente")
+		}
 	}
 	return man, files, nil
 }

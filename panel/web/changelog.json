@@ -8,6 +8,24 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.14.0",
+      "type": "minor",
+      "date": "2026-12-04",
+      "title": "Unidades y Volúmenes unificados, soporte SSD/TRIM, bloqueo concurrente de almacenamiento, arranque limpio y endurecimiento Cloudflare",
+      "changes": [
+        "Almacenamiento y Concurrencia: serialización de operaciones destructivas/exclusivas (HTTP 409 si hay otra operación en curso + bloqueo de doble clic en modal), particionado GPT atómico con sgdisk (1:0:+4096M) y despliegue automático de la fila sin fallos en /dev/sdb.",
+        "Interfaz Unidades y Volúmenes: unificación de Discos y RAID + Volúmenes en la pestaña Unidades y Volúmenes, secciones plegables persistentes con autoplegado cuando están vacías, formato multilínea en Estado Scrub, selector en modal para crear volumen nuevo o añadir unidades a un volumen existente, y terminología unificada (Unidad / Array / Volumen / Partición).",
+        "Soporte completo para SSD y TRIM: detección automática HDD vs SSD, porcentaje de vida útil SSD en SMART con alerta por desgaste <= 15%, indicador de soporte TRIM, estado de fstrim.timer, botón TRIM manual (POST /api/storage/trim), aviso pass-through RAID 5/6 y exclusión automática de SSD en reposo mecánico hdparm.",
+        "Sistema y Arranque RN104/amd64: corregido error fatal de sintaxis (-i 3600) en /etc/smartd.conf moviendo el intervalo a smartd_opts en /etc/default/smartmontools, y eliminado aviso deprecated de systemd-udev-settle.service en jeconas-mount-btrfs.service.",
+        "Endurecimiento de seguridad (Auditoría Cloudflare): corrección de cuotas SMB jeconas-dfree (/run/jeconas/quotas.tsv + resolución pwd -P), prevención de inyección INI en rclone.conf, bloqueo de reutilización de token DDNS al cambiar proveedor, enmascaramiento de tokens DuckDNS/Telegram en logs/errores, recarga de sshd al desactivar SFTP, eliminación de XSS + añadido CSRF/Host check en JecoNAS Finder, verificación IsRegular() y poda anti-DoS."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.13.1",
       "type": "patch",
       "date": "2026-12-03",

@@ -824,6 +824,37 @@ select.form-control option { background-color: var(--bg-darker); color: var(--te
   content: "▾ ";
 }
 
+.stor-sec-details:not([open]) .stor-sec-summary {
+  border-bottom: none;
+}
+.stor-sec-summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.stor-sec-summary::-webkit-details-marker {
+  display: none;
+}
+.stor-sec-title::before {
+  content: "▸ ";
+  color: var(--accent-text);
+  font-weight: 700;
+}
+.stor-sec-details[open] .stor-sec-title::before {
+  content: "▾ ";
+}
+.scrub-cell {
+  font-size: 10px;
+  line-height: 1.38;
+  white-space: normal;
+  max-width: 245px;
+}
+.scrub-uuid {
+  color: var(--text-dim);
+  font-size: 9px;
+  font-family: var(--font-mono);
+}
+
 /* Toast coalescing & Notification Center */
 .toast { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .toast-msg { flex: 1; word-break: break-word; }
