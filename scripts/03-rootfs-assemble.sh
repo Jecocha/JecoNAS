@@ -22,7 +22,7 @@ chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
 WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
-WIN_DRV_SHA="4675f5bb7e1b8657b46dd521d9a1eaaf7e9360bee31a9d774f09385d4db30896"
+WIN_DRV_SHA="9146e984f720ee6e63b253b5b33e9dbb98db4d2448d7118f91eb079767382e49"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
@@ -315,7 +315,9 @@ PasswordAuthentication yes
 EOF
 cat > "$ROOTFS/etc/systemd/system/ssh.service.d/jeconas-keys.conf" <<'EOF'
 [Service]
+ExecStartPre=
 ExecStartPre=/usr/bin/ssh-keygen -A
+ExecStartPre=/usr/sbin/sshd -t
 EOF
 rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/ssh.service" \
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/nfs-server.service" \

@@ -20,18 +20,24 @@ func hiddenCommand(name string, args ...string) *exec.Cmd {
 }
 
 var (
-	k32              = syscall.NewLazyDLL("kernel32.dll")
-	u32              = syscall.NewLazyDLL("user32.dll")
-	pCreateMutexW    = k32.NewProc("CreateMutexW")
-	pEnumWindows     = u32.NewProc("EnumWindows")
-	pIsWindowVisible = u32.NewProc("IsWindowVisible")
-	pGetWindowTextW  = u32.NewProc("GetWindowTextW")
-	pIsIconic        = u32.NewProc("IsIconic")
-	pShowWindow      = u32.NewProc("ShowWindow")
-	pBringWindowToTop = u32.NewProc("BringWindowToTop")
-	pSetForeground   = u32.NewProc("SetForegroundWindow")
-	pFindWindowW     = u32.NewProc("FindWindowW")
-	pPostMessageW    = u32.NewProc("PostMessageW")
+	k32                      = syscall.NewLazyDLL("kernel32.dll")
+	u32                      = syscall.NewLazyDLL("user32.dll")
+	pCreateMutexW            = k32.NewProc("CreateMutexW")
+	pGetCurrentThreadId      = k32.NewProc("GetCurrentThreadId")
+	pEnumWindows             = u32.NewProc("EnumWindows")
+	pIsWindowVisible         = u32.NewProc("IsWindowVisible")
+	pGetWindowTextW          = u32.NewProc("GetWindowTextW")
+	pIsIconic                = u32.NewProc("IsIconic")
+	pShowWindow              = u32.NewProc("ShowWindow")
+	pBringWindowToTop        = u32.NewProc("BringWindowToTop")
+	pSetForeground           = u32.NewProc("SetForegroundWindow")
+	pGetForegroundWindow     = u32.NewProc("GetForegroundWindow")
+	pGetWindowThreadProcId   = u32.NewProc("GetWindowThreadProcessId")
+	pAttachThreadInput       = u32.NewProc("AttachThreadInput")
+	pSetWindowPos            = u32.NewProc("SetWindowPos")
+	pAllowSetForegroundWin   = u32.NewProc("AllowSetForegroundWindow")
+	pFindWindowW             = u32.NewProc("FindWindowW")
+	pPostMessageW            = u32.NewProc("PostMessageW")
 
 	enumMu     sync.Mutex
 	enumOnce   sync.Once
@@ -71,13 +77,31 @@ func FocusWindowByTitle(substr string) bool {
 			}
 			title := syscall.UTF16ToString(buf[:n])
 			if strings.Contains(strings.ToLower(title), enumTarget) {
+				fgWin, _, _ := pGetForegroundWindow.Call()
+				curTID, _, _ := pGetCurrentThreadId.Call()
+				var fgTID uintptr
+				if fgWin != 0 {
+					fgTID, _, _ = pGetWindowThreadProcId.Call(fgWin, 0)
+				}
+				attached := false
+				if fgTID != 0 && fgTID != curTID {
+					if r, _, _ := pAttachThreadInput.Call(curTID, fgTID, 1); r != 0 {
+						attached = true
+					}
+				}
 				if ic, _, _ := pIsIconic.Call(hwnd); ic != 0 {
 					pShowWindow.Call(hwnd, 9) // SW_RESTORE
 				} else {
 					pShowWindow.Call(hwnd, 5) // SW_SHOW
 				}
+				const swpNoMoveSizeShow = 0x0002 | 0x0001 | 0x0040
+				pSetWindowPos.Call(hwnd, ^uintptr(0), 0, 0, 0, 0, swpNoMoveSizeShow) // HWND_TOPMOST
+				pSetWindowPos.Call(hwnd, ^uintptr(1), 0, 0, 0, 0, swpNoMoveSizeShow) // HWND_NOTOPMOST
 				pBringWindowToTop.Call(hwnd)
 				pSetForeground.Call(hwnd)
+				if attached {
+					pAttachThreadInput.Call(curTID, fgTID, 0)
+				}
 				enumFound = true
 				return 0
 			}
@@ -101,6 +125,7 @@ func SignalTrayWindow(className string, msg uint32) bool {
 	if hwnd == 0 {
 		return false
 	}
+	pAllowSetForegroundWin.Call(^uintptr(0)) // ASFW_ANY
 	pPostMessageW.Call(hwnd, uintptr(msg), 0, 0)
 	return true
 }

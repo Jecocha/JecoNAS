@@ -20,7 +20,7 @@ var appPayload []byte
 
 const (
 	appName       = "JecoNAS Sync"
-	appVersion    = "1.14.0"
+	appVersion    = "1.14.1"
 	legacyAppName = "JecoBackUp Drive"
 	mbOK          = 0x00000000
 	mbYesNo       = 0x00000004

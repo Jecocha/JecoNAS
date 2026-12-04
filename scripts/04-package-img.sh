@@ -89,7 +89,26 @@ for d in "$@"; do
     esac
 done
 N=$(set -- $DISKS; echo $#)
+
+lcd_msg() {
+    if [ -c /dev/lcd ]; then
+        printf '\033[L+\014%-16.16s\n%-16.16s' "$1" "$2" >/dev/lcd 2>/dev/null || true
+    elif [ -w /proc/LCD ]; then
+        printf '1 "%-16.16s"\n2 "%-16.16s"\n' "$1" "$2" >/proc/LCD 2>/dev/null || true
+    fi
+}
+
+: > /tmp/jeconas-lcd-busy
+if [ -f /tmp/jeconas-lcd-loop.pid ]; then
+    kill "$(cat /tmp/jeconas-lcd-loop.pid 2>/dev/null || true)" >/dev/null 2>&1 || true
+    rm -f /tmp/jeconas-lcd-loop.pid
+fi
+
+DONE=0
+trap '[ "$DONE" -eq 1 ] || lcd_msg "Error init disco" "Revisa la web"' EXIT
+
 echo "[disk-init] Inicializando $N disco(s):$DISKS"
+lcd_msg "Inicializando..." "$N unidad(es)"
 
 mdadm --stop --scan >/dev/null 2>&1 || true
 for m in /dev/md*; do
@@ -98,8 +117,11 @@ done
 
 P1=""
 P2=""
+idx=0
 for d in $DISKS; do
+    idx=$((idx + 1))
     echo "[disk-init] Limpiando /dev/$d..."
+    lcd_msg "Limpiando $d..." "Unidad $idx/$N"
     for p in /dev/${d}[0-9]*; do
         [ -b "$p" ] || continue
         mdadm --zero-superblock --force "$p" >/dev/null 2>&1 || true
@@ -110,6 +132,7 @@ for d in $DISKS; do
     sgdisk -Z "/dev/$d" >/dev/null 2>&1 || true
     dd if=/dev/zero of="/dev/$d" bs=1M count=4 >/dev/null 2>&1 || true
     echo "[disk-init] Particionando GPT /dev/$d (4 GiB root + 512 MiB swap + particion datos)..."
+    lcd_msg "Partic. $d..." "GPT ($idx/$N)"
     sgdisk -o "/dev/$d" >/dev/null
     sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null
     sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
@@ -135,10 +158,13 @@ done
 sleep 2
 
 echo "[disk-init] Creando RAID-1 sistema /dev/md0 (raid-devices=$N)..."
+lcd_msg "Creando md0..." "RAID-1 sistema"
 mdadm --create /dev/md0 --level=1 --raid-devices="$N" --metadata=1.2 --name=jeconas:0 --force --run $P1
+lcd_msg "Formateando..." "ext4 /dev/md0"
 mkfs.ext4 -F -q -L root /dev/md0
 
 echo "[disk-init] Creando RAID-1 swap /dev/md1..."
+lcd_msg "Creando md1..." "RAID-1 swap"
 mdadm --create /dev/md1 --level=1 --raid-devices="$N" --metadata=1.2 --name=jeconas:1 --force --run $P2 >/dev/null 2>&1 || true
 [ -b /dev/md1 ] && mkswap /dev/md1 >/dev/null 2>&1 || true
 
@@ -149,6 +175,8 @@ sync
 umount /sysroot
 mdadm --stop /dev/md0 >/dev/null 2>&1 || true
 mdadm --stop /dev/md1 >/dev/null 2>&1 || true
+DONE=1
+lcd_msg "Listo! Reinicio" "Instalando SO..."
 echo "[disk-init] Particionado completo. Reiniciando para instalar JecoNAS OS..."
 sleep 2
 /sbin/reboot -f
@@ -198,14 +226,17 @@ rescue_shell() {
     RIP=$(ifconfig 2>/dev/null | awk '/inet addr:/ && $2 != "addr:127.0.0.1" {sub(/addr:/,"",$2); print $2; exit}')
     (
         while :; do
+            [ -f /tmp/jeconas-lcd-busy ] && break
             lcd_msg "$e1" "$e2"
             sleep 4
+            [ -f /tmp/jeconas-lcd-busy ] && break
             if [ -n "$RIP" ]; then
                 lcd_msg "$e1" "http://$RIP"
                 sleep 4
             fi
         done
     ) &
+    echo $! > /tmp/jeconas-lcd-loop.pid
     exec /bin/sh
 }
 

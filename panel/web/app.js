@@ -4286,8 +4286,10 @@ async function loadServices() {
         <td style="color:var(--text-dim);">${esc(s.description || '-')}</td>
         <td>
           <div class="btn-group">
-            <button class="wb-btn" data-act="svc-act" data-svc="${sn}" data-op="${isAct ? 'restart' : 'start'}">${isAct ? 'Reiniciar' : 'Arrancar'}</button>
-            <button class="wb-btn ${isAct ? 'danger' : 'success'}" data-act="svc-act" data-svc="${sn}" data-op="${isAct ? 'stop' : 'start'}">${isAct ? 'Detener' : 'Iniciar'}</button>
+            ${isAct
+              ? `<button class="wb-btn" data-act="svc-act" data-svc="${sn}" data-op="restart">Reiniciar</button>
+                 <button class="wb-btn danger" data-act="svc-act" data-svc="${sn}" data-op="stop">Detener</button>`
+              : `<button class="wb-btn success" data-act="svc-act" data-svc="${sn}" data-op="start">Iniciar</button>`}
             <button class="wb-btn" data-act="svc-act" data-svc="${sn}" data-op="${s.enabled ? 'disable' : 'enable'}">${s.enabled ? 'Disable' : 'Enable'}</button>
           </div>
         </td>

@@ -291,7 +291,9 @@ PasswordAuthentication yes
 SSHEOF
 cat > /etc/systemd/system/ssh.service.d/jeconas-keys.conf <<'SSHKEYEOF'
 [Service]
+ExecStartPre=
 ExecStartPre=/usr/bin/ssh-keygen -A
+ExecStartPre=/usr/sbin/sshd -t
 SSHKEYEOF
 
 for svc in ssh smbd nmbd nfs-server vsftpd rsync nut-server nut-monitor nut.target apt-daily.timer apt-daily-upgrade.timer; do

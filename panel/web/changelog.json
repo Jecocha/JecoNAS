@@ -8,6 +8,24 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.14.1",
+      "type": "patch",
+      "date": "2026-12-04",
+      "title": "Corrección de arranque SSH, progreso LCD en disk-init y foco Win32 de bandeja",
+      "changes": [
+        "SSH en primer arranque (RN104 y amd64): corregido ssh.service.d/jeconas-keys.conf reiniciando ExecStartPre= y ejecutando ssh-keygen -A antes que sshd -t para que ssh.service arranque sin fallos en instalaciones limpias.",
+        "LCD en vivo durante jeconas-disk-init (RN104): detenido el bucle LCD de rescate al iniciar jeconas-disk-init para mostrar el progreso real por unidad/etapa en /dev/lcd (limpieza, particionado GPT, md0, ext4, md1, reinicio y error).",
+        "Panel Web (Avanzado -> Servicios): eliminado el botón duplicado Arrancar en servicios detenidos dejando únicamente Iniciar.",
+        "JecoNAS Sync y JecoNAS Finder (Windows): añadido AllowSetForegroundWindow(ASFW_ANY), AttachThreadInput y SetWindowPos en tools/finderlib/cmd_windows.go para traer la ventana al frente aunque ya esté abierta detrás de otras ventanas o minimizada.",
+        "Auditoría de Release: añadida en scripts/audit-release.sh la validación automática del orden de ExecStartPre= en ssh-keygen, binarios de unidades jeconas-*.service y ficheros de configuración de demonios en RootFS."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.14.0",
       "type": "minor",
       "date": "2026-12-04",

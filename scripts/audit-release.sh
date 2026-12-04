@@ -206,6 +206,60 @@ if [ -d "$ROOTFS" ] && [ -f "$ROOTFS/usr/local/bin/jeconas-panel" ]; then
   else
     pass "smartd.conf valido en RootFS ARM"
   fi
+  if python3 - "$TOP" "$ROOTFS" <<'PY' >/tmp/jn_svc.log 2>&1
+import glob, os, re, sys
+top, rootfs = sys.argv[1], sys.argv[2]
+errs = []
+
+for rel in ["scripts/03-rootfs-assemble.sh", "scripts/amd64-01-payload.sh"]:
+    txt = open(os.path.join(top, rel), encoding="utf-8").read()
+    m = re.search(r"jeconas-keys\.conf.*?\n(.*?)\n[A-Z]*EOF", txt, re.S)
+    blk = m.group(1) if m else ""
+    lines = [l.strip() for l in blk.splitlines() if l.strip()]
+    if "ExecStartPre=" not in lines or "ExecStartPre=/usr/bin/ssh-keygen -A" not in lines or "ExecStartPre=/usr/sbin/sshd -t" not in lines:
+        errs.append(f"{rel}: ssh.service.d/jeconas-keys.conf debe limpiar ExecStartPre= y ejecutar ssh-keygen -A antes de sshd -t")
+    elif lines.index("ExecStartPre=") > lines.index("ExecStartPre=/usr/bin/ssh-keygen -A") or lines.index("ExecStartPre=/usr/bin/ssh-keygen -A") > lines.index("ExecStartPre=/usr/sbin/sshd -t"):
+        errs.append(f"{rel}: orden invalido en ExecStartPre de ssh.service.d/jeconas-keys.conf")
+
+ssh_dropin = os.path.join(rootfs, "etc/systemd/system/ssh.service.d/jeconas-keys.conf")
+if os.path.isfile(ssh_dropin):
+    lines = [l.strip() for l in open(ssh_dropin, encoding="utf-8") if l.strip()]
+    if "ExecStartPre=" not in lines or "ExecStartPre=/usr/bin/ssh-keygen -A" not in lines or "ExecStartPre=/usr/sbin/sshd -t" not in lines:
+        errs.append("RootFS ssh.service.d/jeconas-keys.conf incompleto")
+    elif lines.index("ExecStartPre=") > lines.index("ExecStartPre=/usr/bin/ssh-keygen -A") or lines.index("ExecStartPre=/usr/bin/ssh-keygen -A") > lines.index("ExecStartPre=/usr/sbin/sshd -t"):
+        errs.append("RootFS ssh.service.d/jeconas-keys.conf orden invalido")
+else:
+    errs.append("Falta etc/systemd/system/ssh.service.d/jeconas-keys.conf en RootFS")
+
+for unit in sorted(glob.glob(os.path.join(rootfs, "lib/systemd/system/jeconas-*.service"))):
+    for line in open(unit, encoding="utf-8"):
+        m = re.match(r"^Exec(?:Start|StartPre|StartPost|Reload|Stop)=(.+)$", line.strip())
+        if m:
+            exe = m.group(1).lstrip("-+@!").split()[0]
+            if not (os.path.exists(rootfs + exe) or os.path.exists(rootfs + "/usr" + exe)):
+                errs.append(f"{os.path.basename(unit)}: binario faltante {exe}")
+
+for cfg in [
+    "/etc/smartd.conf",
+    "/etc/default/smartmontools",
+    "/etc/ssh/sshd_config.d/jeconas.conf",
+    "/etc/rsyncd.conf",
+    "/etc/vsftpd.conf",
+    "/etc/samba/smb.conf",
+]:
+    if not os.path.isfile(rootfs + cfg):
+        errs.append(f"Falta configuracion de servicio: {cfg}")
+
+if errs:
+    print("\n".join(errs))
+    sys.exit(1)
+PY
+  then
+    pass "Unidades systemd, ExecStartPre (ssh-keygen) y configs de demonios OK"
+  else
+    fail "Fallo validando servicios systemd/configs en RootFS:"
+    cat /tmp/jn_svc.log || true
+  fi
 else
   warn "RootFS no ensamblado todavía (ejecutar scripts/03-rootfs-assemble.sh)"
 fi
