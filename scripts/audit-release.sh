@@ -287,8 +287,8 @@ else
   warn "build/payload aún no generado"
 fi
 
-FW_DIR="/mnt/j/Google Antigravity/JecoNAS OS/firmware"
-APP_WIN_DIR="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows"
+FW_DIR="/mnt/y/JecoNAS OS/firmware"
+APP_WIN_DIR="/mnt/y/JecoNAS OS/apps/windows"
 if [ -f "$FW_DIR/SHA256SUMS.txt" ]; then
   if python3 - "$FW_DIR" "$APP_WIN_DIR" <<'PY' >/tmp/jn_sha.log 2>&1
 import hashlib, sys

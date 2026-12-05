@@ -21,7 +21,7 @@ cp -f "$TOP/panel/jeconas-panel-arm" "$ROOTFS/usr/local/bin/jeconas-panel"
 chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
-WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
+WIN_DRV_EXE="/mnt/y/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
 WIN_DRV_SHA="e9eb733c8470a39ea6b4f535aea3745c1451083b048a71e030ad405fb71d6f04"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
@@ -31,7 +31,7 @@ chmod 644 "$ROOTFS/usr/share/jeconas/JecoNAS-Sync-Setup.exe"
 echo "[rootfs] JecoNAS-Sync-Setup.exe incluido (SHA256 OK)"
 
 # Auto-configurador Windows RustDesk (personalizado al vuelo con IP y clave publica al descargar)
-WIN_RD_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-RustDesk-Setup.exe"
+WIN_RD_EXE="/mnt/y/JecoNAS OS/apps/windows/JecoNAS-RustDesk-Setup.exe"
 WIN_RD_SHA="3c95a052a4dde8499350d312294aa9b700d2320481e61cd1adda8f8240f95751"
 [ -f "$WIN_RD_EXE" ] || { echo "ERROR: falta $WIN_RD_EXE"; exit 1; }
 echo "${WIN_RD_SHA}  ${WIN_RD_EXE}" | sha256sum -c -

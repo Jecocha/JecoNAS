@@ -4,15 +4,15 @@
 set -euo pipefail
 . "$(dirname "$0")/../config.env"
 
-OFF_ARM="/mnt/j/Google Antigravity/JecoNAS OS/usbrecovery.v2.0.T14.support/arm"
+OFF_ARM="/mnt/y/JecoNAS OS/usbrecovery.v2.0.T14.support/arm"
 OFF_UIMAGE="$OFF_ARM/rn10x/uImage-recovery"
 OFF_INITRD="$OFF_ARM/initrd-recovery.gz"
 OFF_INFO="$OFF_ARM/NTGR_USBBOOT_INFO.txt"
 
-USB_REC_DIR="/mnt/j/Google Antigravity/JecoNAS OS/RECUPERACION-JECONAS"
+USB_REC_DIR="/mnt/y/JecoNAS OS/RECUPERACION-JECONAS"
 USB_INITRD_WORK="$BUILD/initrd-usb-recovery"
 USB_CPIO_LZMA="$BUILD/initrd-usb-recovery.cpio.lzma"
-SRC_IMG="/mnt/j/Google Antigravity/JecoNAS OS/firmware/JecoNAS-${JN_VERSION}-arm.img"
+SRC_IMG="/mnt/y/JecoNAS OS/firmware/JecoNAS-${JN_VERSION}-arm.img"
 OUT_IMG_USB="$USB_REC_DIR/ReadyNASOS-${JN_HDR_VERSION}-arm.img"
 
 echo "=== [1/4] Verificando binarios oficiales USB Recovery y .img JecoNAS ==="

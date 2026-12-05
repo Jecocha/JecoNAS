@@ -3,7 +3,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../config.env"
 
-APPS_OUT="/mnt/j/Google Antigravity/JecoNAS OS/apps"
+APPS_OUT="/mnt/y/JecoNAS OS/apps"
 mkdir -p "$BUILD/cache" "$APPS_OUT"
 
 # 1. RustDesk Server 1.1.16 (hbbs + hbbr estáticos ARMv7)

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "panel/web/changelog.json"
-DST = Path("/mnt/j/Google Antigravity/JecoNAS OS/CHANGELOG.md")
+DST = Path("/mnt/y/JecoNAS OS/CHANGELOG.md")
 
 TYPE_LABELS = {
     "major": "MAJOR (X.0.0 — Cambio mayor)",
