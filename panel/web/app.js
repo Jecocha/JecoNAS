@@ -544,9 +544,9 @@ function switchAdvSubtab(sub) {
 }
 
 function switchNetSubtab(sub) {
-  if (!['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'fw', 'diag'].includes(sub)) sub = 'ifaces';
+  if (!['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'fw', 'pxe', 'diag'].includes(sub)) sub = 'ifaces';
   activeNetSubtab = sub;
-  ['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'fw', 'diag'].forEach(s => {
+  ['ifaces', 'link', 'pppoe', 'router', 'wg', 'ddns', 'fw', 'pxe', 'diag'].forEach(s => {
     document.getElementById('net-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('net-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
@@ -554,6 +554,7 @@ function switchNetSubtab(sub) {
   if (sub === 'wg') loadWG();
   else if (sub === 'ddns') loadDDNS();
   else if (sub === 'fw') loadFirewall();
+  else if (sub === 'pxe') loadPXE();
   else loadNetwork();
 }
 
@@ -5610,7 +5611,62 @@ const TASK_LABELS = {
   '/api/session/timeout': 'Configurar tiempo de sesión',
   '/api/firmware/online/check': 'Buscar actualización en GitHub',
   '/api/firmware/online/download': 'Descargar firmware desde GitHub',
+  '/api/pxe/install': 'Instalar componentes PXE / iPXE',
+  '/api/pxe/config': 'Configurar servidor PXE / iPXE',
 };
+
+const TASKS_BLOCKING = new Set([
+  '/api/storage/volume',
+  '/api/storage/volume/add-disk',
+  '/api/storage/volume/delete',
+  '/api/storage/array/delete',
+  '/api/storage/array/member',
+  '/api/storage/array/grow',
+  '/api/storage/disk/wipe',
+  '/api/storage/mount',
+  '/api/storage/umount',
+  '/api/firmware/upload',
+  '/api/firmware/online/download',
+  '/api/firmware/apply',
+  '/api/system/reset',
+  '/api/power/action',
+  '/api/system/ports',
+  '/api/system/cert/regen',
+  '/api/network/iface',
+  '/api/network/bond',
+  '/api/network/bridge',
+  '/api/network/router',
+  '/api/network/pppoe',
+  '/api/apps/packages/install',
+  '/api/apps/packages/upload',
+  '/api/apps/packages/uninstall',
+  '/api/backups/cloud/install-rclone',
+  '/api/updates/action',
+  '/api/pxe/install',
+]);
+
+function syncTaskLockOverlay() {
+  const box = document.getElementById('modal-task-lock');
+  if (!box) return;
+  const active = jnTasks.find(t => t.status === 'running' && TASKS_BLOCKING.has(t.url));
+  if (!active) {
+    box.classList.remove('open');
+    return;
+  }
+  const titleEl = document.getElementById('task-lock-title');
+  const phaseEl = document.getElementById('task-lock-phase');
+  const pctEl = document.getElementById('task-lock-pct');
+  const barEl = document.getElementById('task-lock-bar');
+  const elEl = document.getElementById('task-lock-elapsed');
+  const pct = Math.max(5, Math.min(99, Math.round(active.progress || 5)));
+  const sec = Math.max(0, (Date.now() - (active.startedAt || Date.now())) / 1000).toFixed(1);
+  if (titleEl) titleEl.innerText = active.label || 'Operación crítica';
+  if (phaseEl) phaseEl.innerText = (active.phase || 'Ejecutando...') + ' No cierres ni recargues la página.';
+  if (pctEl) pctEl.innerText = pct + '%';
+  if (barEl) barEl.style.width = pct + '%';
+  if (elEl) elEl.innerText = sec + ' s';
+  box.classList.add('open');
+}
 
 let jnTasks = [];
 let jnTaskSeq = 0;
@@ -5705,6 +5761,7 @@ async function pollTasksLiveProgress() {
   });
   updateTasksBadge();
   renderTasksModalIfOpen();
+  syncTaskLockOverlay();
 }
 
 function ensureTasksLiveTimer() {
@@ -5722,6 +5779,7 @@ function taskUpdate(id, pct, phase, isReal = true) {
   if (isReal) t.realProgress = true;
   updateTasksBadge();
   renderTasksModalIfOpen();
+  syncTaskLockOverlay();
 }
 
 function taskStart(method, url) {
@@ -5745,6 +5803,7 @@ function taskStart(method, url) {
   ensureTasksLiveTimer();
   updateTasksBadge();
   renderTasksModalIfOpen();
+  syncTaskLockOverlay();
   return id;
 }
 
@@ -5759,6 +5818,66 @@ function taskEnd(id, status, detail) {
   stopTasksLiveTimerIfIdle();
   updateTasksBadge();
   renderTasksModalIfOpen();
+  syncTaskLockOverlay();
+}
+
+// ---------------------------------------------------------------- PXE / IPXE
+async function loadPXE() {
+  try {
+    const r = await req('/api/pxe');
+    const c = (r && r.config) || {};
+    const en = document.getElementById('pxe-enabled');
+    const idir = document.getElementById('pxe-iso-dir');
+    const ifc = document.getElementById('pxe-iface');
+    const smb = document.getElementById('pxe-win-smb');
+    const tag = document.getElementById('pxe-status-tag');
+    const ibtn = document.getElementById('btn-pxe-install');
+    const burl = document.getElementById('pxe-boot-url');
+    if (en) en.checked = !!c.enabled;
+    if (idir) idir.value = c.isoDir || '/data';
+    if (ifc) ifc.value = c.iface || '';
+    if (smb) smb.value = c.winSmbShare || '';
+    if (tag) {
+      tag.className = 'status-tag ' + (r.active ? 'status-green' : (c.enabled ? 'status-yellow' : ''));
+      tag.innerText = r.active ? 'ACTIVO (PROXY-DHCP)' : (r.installed ? 'DETENIDO' : 'SIN INSTALAR');
+    }
+    if (ibtn) ibtn.style.display = r.installed ? 'none' : 'inline-flex';
+    if (burl) burl.innerText = r.bootURL ? ('Menú iPXE: ' + r.bootURL) : '';
+    setSubtabDot('dot-net-pxe', r.active ? 'on' : '');
+
+    const isos = (r && r.isos) || [];
+    const tb = document.querySelector('#table-pxe-isos tbody');
+    if (tb) {
+      tb.innerHTML = isos.length
+        ? isos.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>${formatBytes(Number(x.sizeBytes || 0))}</td><td><code>http://${esc(r.lanIP || '')}${esc(x.urlPath || '')}</code></td></tr>`).join('')
+        : '<tr><td colspan="3" style="color:var(--text-dim);">No hay archivos .iso en la carpeta configurada</td></tr>';
+    }
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function installPXE() {
+  try {
+    await req('/api/pxe/install', { method: 'POST', body: '{}' });
+    toast('Componentes PXE (dnsmasq + iPXE) instalados', 'ok');
+    loadPXE();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function savePXE(e) {
+  e.preventDefault();
+  try {
+    await req('/api/pxe/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        enabled: !!document.getElementById('pxe-enabled')?.checked,
+        isoDir: (document.getElementById('pxe-iso-dir')?.value || '').trim(),
+        iface: (document.getElementById('pxe-iface')?.value || '').trim(),
+        winSmbShare: (document.getElementById('pxe-win-smb')?.value || '').trim(),
+      }),
+    });
+    toast('Configuración PXE / iPXE aplicada', 'ok');
+    loadPXE();
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 function updateTasksBadge() {

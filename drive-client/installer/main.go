@@ -20,7 +20,7 @@ var appPayload []byte
 
 const (
 	appName       = "JecoNAS Sync"
-	appVersion    = "1.14.1"
+	appVersion    = "1.15.0"
 	legacyAppName = "JecoBackUp Drive"
 	mbOK          = 0x00000000
 	mbYesNo       = 0x00000004
@@ -99,21 +99,25 @@ func migrateLegacyInstall(base, newDir string) {
 	_ = os.RemoveAll(legacyDir)
 }
 
-func doInstall() {
+func doInstall(silent bool) {
 	base := installBase()
 	dir := installDir()
-	ans := msgBox(
-		"Instalador de "+appName,
-		fmt.Sprintf("Se instalara %s %s en:\n%s\n\n- Icono en la bandeja del sistema\n- Inicio automatico con Windows\n- Accesos directos en Menu Inicio y Escritorio\n- Desinstalador en Aplicaciones instaladas\n\n¿Deseas continuar?", appName, appVersion, dir),
-		mbYesNo|mbIconInfo,
-	)
-	if ans != idYes {
-		return
+	if !silent {
+		ans := msgBox(
+			"Instalador de "+appName,
+			fmt.Sprintf("Se instalara %s %s en:\n%s\n\n- Icono en la bandeja del sistema\n- Inicio automatico con Windows\n- Accesos directos en Menu Inicio y Escritorio\n- Desinstalador en Aplicaciones instaladas\n\n¿Deseas continuar?", appName, appVersion, dir),
+			mbYesNo|mbIconInfo,
+		)
+		if ans != idYes {
+			return
+		}
 	}
 	runHidden(sys32("taskkill.exe"), "/F", "/IM", "JecoNASSync.exe")
 	runHidden(sys32("taskkill.exe"), "/F", "/IM", "JecoBackUpDrive.exe")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		msgBox("Error de instalacion", "No se pudo crear la carpeta:\n"+err.Error(), mbOK|mbIconErr)
+		if !silent {
+			msgBox("Error de instalacion", "No se pudo crear la carpeta:\n"+err.Error(), mbOK|mbIconErr)
+		}
 		return
 	}
 	migrateLegacyInstall(base, dir)
@@ -121,7 +125,9 @@ func doInstall() {
 
 	appExe := filepath.Join(dir, "JecoNASSync.exe")
 	if err := os.WriteFile(appExe, appPayload, 0o755); err != nil {
-		msgBox("Error de instalacion", "No se pudo escribir JecoNASSync.exe:\n"+err.Error(), mbOK|mbIconErr)
+		if !silent {
+			msgBox("Error de instalacion", "No se pudo escribir JecoNASSync.exe:\n"+err.Error(), mbOK|mbIconErr)
+		}
 		return
 	}
 	if selfPath, err := os.Executable(); err == nil {
@@ -149,7 +155,9 @@ func doInstall() {
 	runHidden(regExe, "add", uninstKey, "/v", "NoRepair", "/t", "REG_DWORD", "/d", "1", "/f")
 
 	_ = exec.Command(appExe, "--open").Start()
-	msgBox(appName+" instalado", appName+" se ha instalado correctamente y ya esta ejecutandose en la bandeja del sistema.\n\nSe abrira la ventana de "+appName+" para vincular tu JecoNAS.", mbOK|mbIconInfo)
+	if !silent {
+		msgBox(appName+" instalado", appName+" se ha instalado correctamente y ya esta ejecutandose en la bandeja del sistema.\n\nSe abrira la ventana de "+appName+" para vincular tu JecoNAS.", mbOK|mbIconInfo)
+	}
 }
 
 func doUninstall() {
@@ -181,11 +189,15 @@ func doUninstall() {
 
 func main() {
 	_ = strings.TrimSpace("")
+	silent := false
 	for _, a := range os.Args[1:] {
 		if a == "--uninstall" {
 			doUninstall()
 			return
 		}
+		if a == "--silent" {
+			silent = true
+		}
 	}
-	doInstall()
+	doInstall(silent)
 }

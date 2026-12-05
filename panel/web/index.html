@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.14.1 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.14.1">
-  <link rel="stylesheet" href="style.css?v=1.14.1">
+  <title>JecoNAS OS 1.15.0 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.15.0">
+  <link rel="stylesheet" href="style.css?v=1.15.0">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.14.1</span>
+      <span class="badge" id="top-version">1.15.0</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px; white-space:nowrap;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -761,6 +761,7 @@
         <button class="subtab-btn" id="net-subtab-wg" onclick="switchNetSubtab('wg')">WireGuard VPN <span class="subtab-dot" id="dot-net-wg"></span></button>
         <button class="subtab-btn" id="net-subtab-ddns" onclick="switchNetSubtab('ddns')">DDNS <span class="subtab-dot" id="dot-net-ddns"></span></button>
         <button class="subtab-btn" id="net-subtab-fw" onclick="switchNetSubtab('fw')">Firewall y Bloqueos <span class="subtab-dot" id="dot-net-fw"></span></button>
+        <button class="subtab-btn" id="net-subtab-pxe" onclick="switchNetSubtab('pxe')">Servidor PXE <span class="subtab-dot" id="dot-net-pxe"></span></button>
         <button class="subtab-btn" id="net-subtab-diag" onclick="switchNetSubtab('diag')">DNS, Rutas y Diagnóstico</button>
       </div>
 
@@ -1268,6 +1269,57 @@
           </div>
         </div>
       </div> <!-- /net-panel-fw -->
+
+      <!-- Servidor PXE / iPXE -->
+      <div id="net-panel-pxe" style="display:none;">
+        <div class="wb-card">
+          <div class="wb-card-header">
+            <span>SERVIDOR PXE / IPXE (PROXY-DHCP + TFTP + HTTP — ARRANQUE E INSTALACIÓN EN RED)</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span class="status-tag" id="pxe-status-tag">DESACTIVADO</span>
+              <button type="button" class="wb-btn" id="btn-pxe-install" onclick="installPXE()">Instalar componentes PXE</button>
+            </div>
+          </div>
+          <div class="wb-card-body">
+            <p style="font-size:12px; color:var(--text-dim); margin-bottom:12px;">
+              Permite arrancar e instalar imágenes <code>.iso</code> (Linux / Windows en red) sin usar pendrives USB. Funciona en modo <b>proxy-DHCP</b> para no interferir con el servidor DHCP de tu router.
+            </p>
+            <form onsubmit="savePXE(event)" style="display:grid; gap:10px; max-width:720px;">
+              <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+                <input type="checkbox" id="pxe-enabled"> Activar servidor PXE / iPXE al iniciar el NAS
+              </label>
+              <div class="form-row" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+                <div class="form-group">
+                  <label>Carpeta con archivos .iso:</label>
+                  <div style="display:flex; gap:6px;">
+                    <input type="text" id="pxe-iso-dir" class="form-control" placeholder="/data/ISOs" required>
+                    <button type="button" class="wb-btn" onclick="openFolderPicker('pxe-iso-dir', 'Selecciona carpeta con ISOs PXE')">Examinar</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Interfaz LAN (opcional):</label>
+                  <input type="text" id="pxe-iface" class="form-control" placeholder="Todas (auto)">
+                </div>
+                <div class="form-group">
+                  <label>Recurso SMB instalador Windows (opcional):</label>
+                  <input type="text" id="pxe-win-smb" class="form-control" placeholder="Ej: ISOs/Windows">
+                </div>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <button type="submit" class="wb-btn primary">Guardar y aplicar PXE</button>
+                <span id="pxe-boot-url" style="font-size:11px; color:var(--text-dim); font-family:var(--font-mono);"></span>
+              </div>
+            </form>
+            <div style="margin-top:14px;">
+              <div style="font-size:11px; font-weight:700; color:var(--text-dim); text-transform:uppercase; margin-bottom:6px;">Imágenes ISO detectadas en el menú iPXE</div>
+              <table class="wb-table" id="table-pxe-isos">
+                <thead><tr><th>Archivo ISO</th><th>Tamaño</th><th>URL HTTP iPXE</th></tr></thead>
+                <tbody><tr><td colspan="3" style="color:var(--text-dim);">Sin archivos .iso detectados</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div> <!-- /net-panel-pxe -->
     </section>
 
     <!-- 4. USUARIOS -->
@@ -3301,6 +3353,22 @@
     </div>
   </div>
 
+  <!-- Blocking Critical Task Overlay -->
+  <div class="task-lock-overlay" id="modal-task-lock" aria-live="assertive" role="alertdialog">
+    <div class="task-lock-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span style="font-weight:700; font-size:14px; color:var(--accent-text);">⏳ Operación crítica en curso</span>
+        <span class="status-tag status-yellow" id="task-lock-pct">...</span>
+      </div>
+      <div id="task-lock-title" style="font-size:13px; font-weight:600; margin-bottom:4px;">Aplicando cambios en el NAS...</div>
+      <div id="task-lock-phase" style="font-size:11px; color:var(--text-dim); margin-bottom:10px;">Por favor espera y no cierres ni recargues la página hasta que termine.</div>
+      <div style="height:8px; background:var(--bg-darker); border-radius:4px; overflow:hidden; border:1px solid var(--border);">
+        <div id="task-lock-bar" style="height:100%; width:10%; background:var(--accent); transition:width 0.35s ease;"></div>
+      </div>
+      <div id="task-lock-elapsed" style="font-size:11px; color:var(--text-dim); margin-top:8px; text-align:right; font-family:var(--font-mono);">0.0 s</div>
+    </div>
+  </div>
+
   <!-- JecoNAS Sync Versions Modal -->
   <div class="modal-overlay" id="modal-drv-versions">
     <div class="modal-box" style="max-width: 760px; width: 92%;">
@@ -3856,6 +3924,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.14.1"></script>
+  <script src="app.js?v=1.15.0"></script>
 </body>
 </html>

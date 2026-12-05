@@ -21,9 +21,10 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;p
 .ok{background:rgba(46,160,67,.2);color:#3fb950}.err{background:rgba(248,81,73,.2);color:#f85149}.warn{background:rgba(210,153,34,.2);color:#d29922}
 #msg{font-size:12px;margin-top:6px;min-height:18px}
 </style></head><body><div class="wrap">
-<div class="hdr"><h1>⚡ JecoNAS Sync — Cliente Windows</h1>
+<div class="hdr"><h1>⚡ JecoNAS Sync — Cliente Windows <span id="st-ver" style="font-size:11px;color:#8b949e;font-weight:400"></span></h1>
 <div style="display:flex;gap:8px;align-items:center"><span id="st-badge" class="tag ok">Listo</span><span id="st-last" style="font-size:11px;color:#8b949e"></span>
 <button class="btn pri" onclick="doAct('sync')">↻ Sincronizar ahora</button><button class="btn" id="btn-pause" onclick="doAct('pause')">Pausar</button></div></div>
+<div id="upd-banner" class="card" style="display:none;border-color:#d29922"><div class="card-b" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span id="upd-txt" style="font-size:12px;color:#d29922;font-weight:600"></span><button type="button" class="btn pri" id="btn-self-upd" onclick="doSelfUpdate()">Actualizar ahora</button></div></div>
 <div class="tabs">
   <button type="button" class="tab-b act" id="tab-btn-sync" onclick="switchTab('sync')">🔄 Sincronización</button>
   <button type="button" class="tab-b" id="tab-btn-finder" onclick="switchTab('finder')">🔍 Buscar NAS (Finder)</button>
@@ -138,6 +139,8 @@ async function loadState(fill){const s=await api('/api/state');
 if(s.switchTab){switchTab(s.switchTab);}
 if(fill&&s.config){document.getElementById('c-url').value=s.config.serverURL||'';const tk=document.getElementById('c-tok');tk.value='';tk.placeholder=s.hasToken?'•••••••• (token guardado — dejar vacío para mantener)':'jb_...';document.getElementById('c-fp').value=s.config.fingerprint||'';document.getElementById('c-int').value=s.config.intervalSec||15;}
 const st=document.getElementById('st-badge');st.innerText=s.status||'Listo';st.className='tag '+(s.paused?'warn':'ok');
+const sv=document.getElementById('st-ver');if(sv&&s.clientVersion)sv.innerText='v'+s.clientVersion;
+const ub=document.getElementById('upd-banner');if(ub){if(s.updateAvailable&&s.latestClientVersion){ub.style.display='block';const ut=document.getElementById('upd-txt');if(ut)ut.innerText='⬆ Nueva versión de JecoNAS Sync disponible en tu NAS: v'+s.latestClientVersion;}else{ub.style.display='none';}}
 document.getElementById('btn-pause').innerText=s.paused?'Reanudar':'Pausar';document.getElementById('st-last').innerText=s.lastRun?('Última: '+s.lastRun):'';
 const pairs=(s.config&&s.config.pairs)||[];
 document.getElementById('tb-pairs').innerHTML=pairs.length?pairs.map(p=>`<tr><td><b>${esc(p.folderName||p.folderID)}</b></td><td><code>${esc(p.localPath)}</code></td><td><span class="tag ok">${esc(modeLabel(p.mode))}</span></td><td style="font-size:11px;color:#8b949e">${esc((p.excludes||[]).join(', ')||'-')}</td><td><button class="btn dan" data-del-id="${esc(p.id)}">Quitar</button></td></tr>`).join(''):'<tr><td colspan="5" style="color:#8b949e">Sin carpetas configuradas</td></tr>';
@@ -155,6 +158,7 @@ async function browseLocal(){const b=document.getElementById('btn-browse');if(b)
 async function addPair(){const fid=document.getElementById('p-folder').value;const f=remoteFolders.find(x=>x.id===fid);const excludes=(document.getElementById('p-excl').value||'').split(/[,;\n]+/).map(s=>s.trim()).filter(Boolean);try{await api('/api/pair/add',{method:'POST',body:JSON.stringify({folderID:fid,folderName:f?f.name:fid,localPath:document.getElementById('p-local').value.trim(),mode:document.getElementById('p-mode').value,excludes})});document.getElementById('p-local').value='';document.getElementById('p-excl').value=DEFAULT_EXCLUDES;loadState(false);}catch(e){alert(e.message);}}
 async function delPair(id){if(!confirm('¿Dejar de sincronizar esta carpeta?'))return;await api('/api/pair/delete',{method:'POST',body:JSON.stringify({id})});loadState(false);}
 async function doAct(a){await api('/api/action',{method:'POST',body:JSON.stringify({action:a})});loadState(false);}
+async function doSelfUpdate(){const b=document.getElementById('btn-self-upd');const t=document.getElementById('upd-txt');if(b)b.disabled=true;if(t)t.innerText='Descargando instalador y verificando SHA-256...';try{await api('/api/update',{method:'POST',body:'{}'});if(t)t.innerText='✓ Actualizando y reiniciando JecoNAS Sync...';}catch(e){if(b)b.disabled=false;if(t)t.innerText='✗ '+e.message;}}
 document.addEventListener("click",e=>{const b=e.target.closest("button[data-del-id]");if(b)delPair(b.dataset.delId);});if(location.hash==='#finder'){switchTab('finder');}
 loadState(true);setInterval(()=>loadState(false),3000);
 </script></body></html>

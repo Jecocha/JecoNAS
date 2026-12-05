@@ -8,6 +8,24 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.15.0",
+      "type": "minor",
+      "date": "2026-12-04",
+      "title": "Auto-actualizador JecoNAS Sync, bloqueo visual en tareas críticas, servidor PXE/iPXE, Boot Menu LCD y banner JecoNAS",
+      "changes": [
+        "Auto-actualizador de JecoNAS Sync desde tu NAS: el panel expone clientVersion/clientSha256 en /api/drive/sync/info y descarga autenticada (/api/drive/sync/client); el cliente Windows avisa en interfaz y actualiza en modo --silent verificando SHA-256 (conservará vinculación y carpetas).",
+        "Bloqueo visual difuminado en tareas críticas (TASKS_BLOCKING): overlay no descartable con barra de progreso y tiempo transcurrido durante creación/eliminación/modificación de volúmenes y RAID, formateos, flasheos, reinicio/apagado, puertos, topología de red e instalación de paquetes/APT.",
+        "Servidor PXE / iPXE integrado en Red (dnsmasq en modo proxy-DHCP + TFTP + HTTP /pxe/boot.ipxe y /pxe/iso/): arranque e instalación en red de ISOs Linux/Windows sin usar pendrives USB ni interferir con el DHCP del router.",
+        "JecoNAS Boot Menu (6 opciones en LCD RN104) y montaje Volume Read-Only: menú interactivo al arrancar con botón frontal (Normal, Rescate Web, Volume Read-Only, OS Reinstall, Factory Reset con doble confirmación y USB Recovery JecoNAS).",
+        "Banner SSH/consola /etc/motd renovado con tipografía JecoNAS clara en RN104 y x86-64."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.14.1",
       "type": "patch",
       "date": "2026-12-04",

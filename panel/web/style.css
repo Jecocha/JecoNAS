@@ -963,3 +963,27 @@ select.form-control option { background-color: var(--bg-darker); color: var(--te
   border-bottom: 1px dashed var(--border);
 }
 .rd-check-row:last-child { border-bottom: none; }
+
+/* Blocking Task Lock Overlay */
+.task-lock-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(6, 10, 18, 0.72);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.task-lock-overlay.open { display: flex; }
+.task-lock-box {
+  width: 100%;
+  max-width: 480px;
+  background: var(--bg-panel);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 18px 20px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+}

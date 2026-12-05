@@ -12,6 +12,8 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.15.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Auto-actualizador JecoNAS Sync, bloqueo visual en tareas críticas, servidor PXE/iPXE, Boot Menu LCD y banner JecoNAS |
+| **1.14.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Corrección de arranque SSH, progreso LCD en disk-init y foco Win32 de bandeja |
 | **1.14.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Unidades y Volúmenes unificados, soporte SSD/TRIM, bloqueo concurrente de almacenamiento, arranque limpio y endurecimiento Cloudflare |
 | **1.13.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-03 | Corrección de sgdisk/particionado GPT en almacenamiento y ventana única en JecoNAS Sync y Finder |
 | **1.13.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-03 | Volúmenes no-Btrfs, ampliación Btrfs/RAID, cuotas y purga papelera, nube rclone, puertos/ACME/2FA/Firewall, WebDAV/SFTP, Time Machine y enlaces temporales |
@@ -36,6 +38,22 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.15.0 — Auto-actualizador JecoNAS Sync, bloqueo visual en tareas críticas, servidor PXE/iPXE, Boot Menu LCD y banner JecoNAS (2026-12-04)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Auto-actualizador de JecoNAS Sync desde tu NAS: el panel expone clientVersion/clientSha256 en /api/drive/sync/info y descarga autenticada (/api/drive/sync/client); el cliente Windows avisa en interfaz y actualiza en modo --silent verificando SHA-256 (conservará vinculación y carpetas).
+- Bloqueo visual difuminado en tareas críticas (TASKS_BLOCKING): overlay no descartable con barra de progreso y tiempo transcurrido durante creación/eliminación/modificación de volúmenes y RAID, formateos, flasheos, reinicio/apagado, puertos, topología de red e instalación de paquetes/APT.
+- Servidor PXE / iPXE integrado en Red (dnsmasq en modo proxy-DHCP + TFTP + HTTP /pxe/boot.ipxe y /pxe/iso/): arranque e instalación en red de ISOs Linux/Windows sin usar pendrives USB ni interferir con el DHCP del router.
+- JecoNAS Boot Menu (6 opciones en LCD RN104) y montaje Volume Read-Only: menú interactivo al arrancar con botón frontal (Normal, Rescate Web, Volume Read-Only, OS Reinstall, Factory Reset con doble confirmación y USB Recovery JecoNAS).
+- Banner SSH/consola /etc/motd renovado con tipografía JecoNAS clara en RN104 y x86-64.
+
+## v1.14.1 — Corrección de arranque SSH, progreso LCD en disk-init y foco Win32 de bandeja (2026-12-04)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- SSH en primer arranque (RN104 y amd64): corregido ssh.service.d/jeconas-keys.conf reiniciando ExecStartPre= y ejecutando ssh-keygen -A antes que sshd -t para que ssh.service arranque sin fallos en instalaciones limpias.
+- LCD en vivo durante jeconas-disk-init (RN104): detenido el bucle LCD de rescate al iniciar jeconas-disk-init para mostrar el progreso real por unidad/etapa en /dev/lcd (limpieza, particionado GPT, md0, ext4, md1, reinicio y error).
+- Panel Web (Avanzado -> Servicios): eliminado el botón duplicado Arrancar en servicios detenidos dejando únicamente Iniciar.
+- JecoNAS Sync y JecoNAS Finder (Windows): añadido AllowSetForegroundWindow(ASFW_ANY), AttachThreadInput y SetWindowPos en tools/finderlib/cmd_windows.go para traer la ventana al frente aunque ya esté abierta detrás de otras ventanas o minimizada.
+- Auditoría de Release: añadida en scripts/audit-release.sh la validación automática del orden de ExecStartPre= en ssh-keygen, binarios de unidades jeconas-*.service y ficheros de configuración de demonios en RootFS.
 
 ## v1.14.0 — Unidades y Volúmenes unificados, soporte SSD/TRIM, bloqueo concurrente de almacenamiento, arranque limpio y endurecimiento Cloudflare (2026-12-04)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

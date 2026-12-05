@@ -78,7 +78,7 @@ cd panel && go vet ./... && go test -race -v -count=1 ./...
 ### Compilar firmware ReadyNAS RN104 (`armhf`)
 ```bash
 cd panel && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-  go build -trimpath -ldflags "-s -w -X main.Version=1.14.0" -o jeconas-panel-arm .
+  go build -trimpath -ldflags "-s -w -X main.Version=1.15.0" -o jeconas-panel-arm .
 cd .. && bash scripts/03-rootfs-assemble.sh && bash scripts/04-package-img.sh
 ```
 

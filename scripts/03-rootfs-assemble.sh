@@ -22,7 +22,7 @@ chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
 WIN_DRV_EXE="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
-WIN_DRV_SHA="9146e984f720ee6e63b253b5b33e9dbb98db4d2448d7118f91eb079767382e49"
+WIN_DRV_SHA="e9eb733c8470a39ea6b4f535aea3745c1451083b048a71e030ad405fb71d6f04"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
@@ -255,6 +255,10 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 ENTRIES=$(awk '!/^[[:space:]]*#/ && $3=="btrfs" && $2 ~ /^\// {print $1 "|" $2}' /etc/fstab)
 [ -n "$ENTRIES" ] || exit 0
 
+RO_VOLUMES=0
+[ -f /run/jeconas-ro-volumes ] && RO_VOLUMES=1
+[ "$RO_VOLUMES" -eq 1 ] && logger -t jeconas-mount-btrfs "Modo Volume Read-Only activo: montando volumenes Btrfs en solo lectura" 2>/dev/null || true
+
 attempt=1
 while [ "$attempt" -le 15 ]; do
     mdadm --assemble --scan --config=partitions >/dev/null 2>&1 || true
@@ -268,14 +272,26 @@ while [ "$attempt" -le 15 ]; do
         [ -n "$mp" ] || continue
         mkdir -p "$mp" 2>/dev/null || true
         if ! mountpoint -q "$mp" 2>/dev/null; then
-            mount "$mp" >/dev/null 2>&1 || true
-            if ! mountpoint -q "$mp" 2>/dev/null; then
-                case "$spec" in
-                    UUID=*)
-                        dev=$(blkid -t "$spec" -o device 2>/dev/null | head -n 1 || true)
-                        [ -n "$dev" ] && mount -t btrfs -o defaults,noatime,nosuid,nodev "$dev" "$mp" >/dev/null 2>&1 || true
-                        ;;
-                esac
+            if [ "$RO_VOLUMES" -eq 1 ]; then
+                mount -o ro "$mp" >/dev/null 2>&1 || true
+                if ! mountpoint -q "$mp" 2>/dev/null; then
+                    case "$spec" in
+                        UUID=*)
+                            dev=$(blkid -t "$spec" -o device 2>/dev/null | head -n 1 || true)
+                            [ -n "$dev" ] && mount -t btrfs -o ro,degraded,noatime,nosuid,nodev "$dev" "$mp" >/dev/null 2>&1 || true
+                            ;;
+                    esac
+                fi
+            else
+                mount "$mp" >/dev/null 2>&1 || true
+                if ! mountpoint -q "$mp" 2>/dev/null; then
+                    case "$spec" in
+                        UUID=*)
+                            dev=$(blkid -t "$spec" -o device 2>/dev/null | head -n 1 || true)
+                            [ -n "$dev" ] && mount -t btrfs -o defaults,noatime,nosuid,nodev "$dev" "$mp" >/dev/null 2>&1 || true
+                            ;;
+                    esac
+                fi
             fi
         fi
         mountpoint -q "$mp" 2>/dev/null || pending=$((pending + 1))
@@ -500,15 +516,16 @@ Panel Web: https://<IP-DEL-NAS> | SSH: usuario 'admin' (sudo -i)
 
 EOF
 
-cat > "$ROOTFS/etc/motd" <<EOF
-  ______                    _   _           _____ 
- |___  /                   | \ | |   /\    / ____|
-    / /  ___  ___ ___      |  \| |  /  \  | (___  
-   / /  / _ \/ __/ _ \     | . \` | / /\ \  \___ \ 
-  / /__|  __/ (_| (_) |    | |\  |/ ____ \ ____) |
- /_____\___|\___\___/      |_| \_/_/    \_|_____/ 
-                    JecoNAS ${JN_VERSION}+armhf - ReadyNAS RN104
-              (Marvell Armada 370, armhf, Debian trixie)
+cat > "$ROOTFS/etc/motd" <<'EOF'
+      _                 _   _    _    ____
+     | | ___  ___ ___  | \ | |  / \  / ___|
+  _  | |/ _ \/ __/ _ \ |  \| | / _ \ \___ \
+ | |_| |  __/ (_| (_) || |\  |/ ___ \ ___) |
+  \___/ \___|\___\___/ |_| \_/_/   \_\____/
+EOF
+cat >> "$ROOTFS/etc/motd" <<EOF
+          JecoNAS ${JN_VERSION}+armhf - ReadyNAS RN104
+       (Marvell Armada 370, armhf, Debian 13 trixie)
 
  Panel Web activo en: http://<IP-DEL-NAS> / https://<IP-DEL-NAS>
  Acceso SSH: usuario admin (usa 'sudo -i' para root)

@@ -103,6 +103,7 @@ func startLocalUI() {
 		}
 		cfgMu.Lock()
 		c, st, lr, ps := appCfg, syncStatus, syncLastRun, syncPaused
+		cVer, lVer, updAvail := clientVersion, latestClientVer, updateAvailable
 		cfgMu.Unlock()
 		hasTok := c.Token != ""
 		c.Token = "" // Nunca exponer el token Bearer en claro por HTTP
@@ -111,8 +112,19 @@ func startLocalUI() {
 		logMu.Unlock()
 		writeJSON(w, 200, map[string]any{
 			"config": c, "hasToken": hasTok, "status": st, "lastRun": lr, "paused": ps, "logs": ls,
+			"clientVersion": cVer, "latestClientVersion": lVer, "updateAvailable": updAvail,
 			"switchTab": takePendingUITab(),
 		})
+	})
+	mux.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
+		if err := installUpdateFromNAS(); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /api/test", func(w http.ResponseWriter, r *http.Request) {
 		if !checkCSRF(w, r) {

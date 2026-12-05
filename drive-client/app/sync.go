@@ -13,12 +13,66 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+const clientVersion = "1.15.0"
+
+var (
+	latestClientVer string
+	latestClientSha string
+	updateAvailable bool
+	lastUpdateCheck time.Time
+)
+
+func parseSemVerParts(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimSpace(v)
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.IndexAny(v, "+-"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return out, false
+	}
+	for i := 0; i < len(parts); i++ {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+func isNewerVersion(remote, local string) bool {
+	rp, okR := parseSemVerParts(remote)
+	lp, okL := parseSemVerParts(local)
+	if !okR || !okL {
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		if rp[i] != lp[i] {
+			return rp[i] > lp[i]
+		}
+	}
+	return false
+}
+
+func updateClientVersionInfo(ver, sha string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	latestClientVer = strings.TrimSpace(ver)
+	latestClientSha = strings.ToLower(strings.TrimSpace(sha))
+	updateAvailable = isNewerVersion(latestClientVer, clientVersion) && len(latestClientSha) == 64
+	lastUpdateCheck = time.Now()
+}
 
 type SyncPair struct {
 	ID         string   `json:"id"`
@@ -257,11 +311,13 @@ func apiInfo(serverURL, token, fp string) (string, []RemoteFolder, string, error
 	}
 	defer resp.Body.Close()
 	var res struct {
-		OK       bool           `json:"ok"`
-		Hostname string         `json:"hostname"`
-		Device   string         `json:"device"`
-		Folders  []RemoteFolder `json:"folders"`
-		Error    string         `json:"error"`
+		OK            bool           `json:"ok"`
+		Hostname      string         `json:"hostname"`
+		Device        string         `json:"device"`
+		ClientVersion string         `json:"clientVersion"`
+		ClientSha256  string         `json:"clientSha256"`
+		Folders       []RemoteFolder `json:"folders"`
+		Error         string         `json:"error"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&res)
 	if resp.StatusCode != 200 || !res.OK {
@@ -270,7 +326,80 @@ func apiInfo(serverURL, token, fp string) (string, []RemoteFolder, string, error
 		}
 		return "", nil, "", fmt.Errorf("error HTTP %d", resp.StatusCode)
 	}
+	if res.ClientVersion != "" {
+		updateClientVersionInfo(res.ClientVersion, res.ClientSha256)
+	}
 	return res.Hostname + " (" + res.Device + ")", res.Folders, getFP(), nil
+}
+
+func installUpdateFromNAS() error {
+	cfgMu.Lock()
+	srvURL := appCfg.ServerURL
+	tok := appCfg.Token
+	fp := appCfg.Fingerprint
+	wantSha := latestClientSha
+	cfgMu.Unlock()
+	if srvURL == "" || strings.TrimSpace(tok) == "" {
+		return errors.New("configura y guarda primero la conexión con tu JecoNAS")
+	}
+	if wantSha == "" {
+		if _, _, _, err := apiInfo(srvURL, tok, fp); err != nil {
+			return err
+		}
+		cfgMu.Lock()
+		wantSha = latestClientSha
+		cfgMu.Unlock()
+	}
+	if len(wantSha) != 64 {
+		return errors.New("el NAS no proporciona el hash SHA-256 del instalador")
+	}
+	base, err := normalizeServerURL(srvURL)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest("GET", base+"/api/drive/sync/client", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(tok))
+	hc, _, closeIdle := makeHTTPClient(fp)
+	defer closeIdle()
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("error descargando actualización (HTTP %d)", resp.StatusCode)
+	}
+	baseDir := os.Getenv("LOCALAPPDATA")
+	if baseDir == "" {
+		baseDir = os.TempDir()
+	}
+	dir := filepath.Join(baseDir, "JecoNASSync")
+	_ = os.MkdirAll(dir, 0o700)
+	tmpExe := filepath.Join(dir, "JecoNAS-Sync-Setup-update.exe")
+	f, err := os.OpenFile(tmpExe, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o700)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 64<<20))
+	closeErr := f.Close()
+	if copyErr != nil {
+		_ = os.Remove(tmpExe)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpExe)
+		return closeErr
+	}
+	gotSha := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(gotSha, wantSha) {
+		_ = os.Remove(tmpExe)
+		return fmt.Errorf("verificación SHA-256 fallida (%s != %s)", gotSha[:12], wantSha[:12])
+	}
+	return exec.Command(tmpExe, "--silent").Start()
 }
 
 func isIgnoredLocal(rel string) bool {
@@ -481,8 +610,13 @@ func syncAllPairs() {
 	}
 	cfg := appCfg
 	pairs := append([]SyncPair(nil), appCfg.Pairs...)
+	needUpdCheck := lastUpdateCheck.IsZero() || time.Since(lastUpdateCheck) > 10*time.Minute
 	syncStatus = "Sincronizando..."
 	cfgMu.Unlock()
+
+	if needUpdCheck {
+		_, _, _, _ = apiInfo(cfg.ServerURL, cfg.Token, cfg.Fingerprint)
+	}
 
 	baseURL, err := normalizeServerURL(cfg.ServerURL)
 	if err != nil {

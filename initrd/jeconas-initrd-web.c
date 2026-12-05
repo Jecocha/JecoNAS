@@ -3,8 +3,10 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -370,12 +372,116 @@ static void handle_http_client(int cfd) {
     close(cfd);
 }
 
+static void lcd_write_2lines(const char *l1, const char *l2) {
+    char buf[128];
+    int fd = open("/dev/lcd", O_WRONLY);
+    if (fd >= 0) {
+        int n = snprintf(buf, sizeof(buf), "\033[L+\014%-16.16s\n%-16.16s", l1, l2);
+        if (n > 0) (void)!write(fd, buf, (size_t)n);
+        close(fd);
+    } else if ((fd = open("/proc/LCD", O_WRONLY)) >= 0) {
+        int n = snprintf(buf, sizeof(buf), "1 \"%-16.16s\"\n2 \"%-16.16s\"\n", l1, l2);
+        if (n > 0) (void)!write(fd, buf, (size_t)n);
+        close(fd);
+    }
+}
+
+static int run_boot_menu(void) {
+    static const char *labels[6] = {
+        "1: Normal",
+        "2: Rescate Web",
+        "3: Vol Read-Only",
+        "4: OS Reinstall",
+        "5: Factory Reset",
+        "6: USB Recovery",
+    };
+    static const int codes[6] = {0, 10, 11, 12, 13, 14};
+
+    struct pollfd pfds[8];
+    int nfds = 0;
+    for (int i = 0; i < 8 && nfds < 8; i++) {
+        char sysn[96], devp[64], nm[64];
+        snprintf(sysn, sizeof(sysn), "/sys/class/input/event%d/device/name", i);
+        FILE *fp = fopen(sysn, "r");
+        if (!fp) continue;
+        nm[0] = '\0';
+        (void)!fgets(nm, sizeof(nm), fp);
+        fclose(fp);
+        if (!strcasestr(nm, "gpio")) continue;
+        snprintf(devp, sizeof(devp), "/dev/input/event%d", i);
+        int fd = open(devp, O_RDONLY | O_NONBLOCK);
+        if (fd >= 0) {
+            pfds[nfds].fd = fd;
+            pfds[nfds].events = POLLIN;
+            nfds++;
+        }
+    }
+    if (nfds == 0) return 0;
+
+    int triggered = 0;
+    int pr = poll(pfds, (nfds_t)nfds, 1000);
+    if (pr > 0) {
+        for (int i = 0; i < nfds; i++) {
+            struct input_event ev;
+            while (read(pfds[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                if (ev.type == EV_KEY && ev.value == 1) triggered = 1;
+            }
+        }
+    }
+    if (!triggered) {
+        for (int i = 0; i < nfds; i++) close(pfds[i].fd);
+        return 0;
+    }
+
+    int idx = 0;
+    lcd_write_2lines("JecoNAS BootMenu", labels[idx]);
+    for (;;) {
+        int r = poll(pfds, (nfds_t)nfds, 3500);
+        if (r == 0) break;
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        int step = 0;
+        for (int i = 0; i < nfds; i++) {
+            if (!(pfds[i].revents & POLLIN)) continue;
+            struct input_event ev;
+            while (read(pfds[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                if (ev.type == EV_KEY && ev.value == 1) step = 1;
+            }
+        }
+        if (step) {
+            idx = (idx + 1) % 6;
+            lcd_write_2lines("JecoNAS BootMenu", labels[idx]);
+        }
+    }
+
+    if (idx == 4) {
+        lcd_write_2lines("Confirmar Reset?", "Pulsa Backup=SI");
+        int conf = 0;
+        int r = poll(pfds, (nfds_t)nfds, 5000);
+        if (r > 0) {
+            for (int i = 0; i < nfds; i++) {
+                struct input_event ev;
+                while (read(pfds[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                    if (ev.type == EV_KEY && ev.value == 1) conf = 1;
+                }
+            }
+        }
+        if (!conf) idx = 0;
+    }
+
+    for (int i = 0; i < nfds; i++) close(pfds[i].fd);
+    return codes[idx];
+}
+
 int main(int argc, char **argv) {
     signal(SIGCHLD, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
-    for (int i = 1; i + 1 < argc; i++) {
-        if (strcmp(argv[i], "--version") == 0) snprintf(g_ver, sizeof(g_ver), "%s", argv[++i]);
-        else if (strcmp(argv[i], "--state") == 0) snprintf(g_state, sizeof(g_state), "%s", argv[++i]);
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--boot-menu") == 0) return run_boot_menu();
+        if (strcmp(argv[i], "--version") == 0 && i + 1 < argc) snprintf(g_ver, sizeof(g_ver), "%s", argv[++i]);
+        else if (strcmp(argv[i], "--state") == 0 && i + 1 < argc) snprintf(g_state, sizeof(g_state), "%s", argv[++i]);
     }
 
     int ufd = socket(AF_INET, SOCK_DGRAM, 0);

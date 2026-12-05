@@ -544,14 +544,24 @@ func handleDriveSyncInfo(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	clientSha, _ := driveWinClientInfo()["sha256"].(string)
 	writeJSON(w, 200, H{
-		"ok":       true,
-		"product":  "JecoNAS Sync",
-		"version":  Version,
-		"hostname": getHostname(),
-		"device":   dev.Name,
-		"folders":  cfg.Folders,
+		"ok":            true,
+		"product":       "JecoNAS Sync",
+		"version":       Version,
+		"clientVersion": Version,
+		"clientSha256":  clientSha,
+		"hostname":      getHostname(),
+		"device":        dev.Name,
+		"folders":       cfg.Folders,
 	})
+}
+
+func handleDriveSyncClient(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := authenticateDriveClient(w, r); !ok {
+		return
+	}
+	handleDriveWinClientDownload(w, r)
 }
 
 func handleDriveSyncManifest(w http.ResponseWriter, r *http.Request) {

@@ -75,3 +75,21 @@ func TestMigrateLegacyConfigDir(t *testing.T) {
 		t.Fatalf("expected migrated state.json: %v", err)
 	}
 }
+
+func TestIsNewerVersionSemVer(t *testing.T) {
+	if !isNewerVersion("1.15.0", "1.14.1") {
+		t.Fatal("1.15.0 should be newer than 1.14.1")
+	}
+	if !isNewerVersion("v2.0.0+amd64", "1.15.0") {
+		t.Fatal("v2.0.0+amd64 should be newer than 1.15.0")
+	}
+	if isNewerVersion("1.15.0", "1.15.0") {
+		t.Fatal("equal versions should not trigger update")
+	}
+	if isNewerVersion("1.14.1", "1.15.0") {
+		t.Fatal("older version should not trigger update")
+	}
+	if isNewerVersion("invalid", "1.15.0") {
+		t.Fatal("invalid remote version must fail closed")
+	}
+}

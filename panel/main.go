@@ -112,6 +112,9 @@ func main() {
 			if handleACMEChallenge(w, r) {
 				return
 			}
+			if handlePXEHTTP(w, r) {
+				return
+			}
 			host := r.Host
 			if hOnly, _, err := net.SplitHostPort(host); err == nil {
 				host = hOnly
@@ -148,6 +151,8 @@ func buildAppMux() *http.ServeMux {
 	})
 	mux.HandleFunc("GET /s/{token}", handlePublicShareLink)
 	mux.HandleFunc("POST /s/{token}", handlePublicShareLink)
+	mux.HandleFunc("GET /pxe/boot.ipxe", handlePXEBootScript)
+	mux.HandleFunc("GET /pxe/iso/{name}", handlePXEISODownload)
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
 	})
@@ -270,6 +275,9 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/wg/genkey", api(postWGGenKey))
 	m.HandleFunc("POST /api/wg/pubkey", api(postWGPubKey))
 	m.HandleFunc("GET /api/wg/client", api(getWGClient))
+	m.HandleFunc("GET /api/pxe", api(getPXE))
+	m.HandleFunc("POST /api/pxe/config", api(postPXEConfig))
+	m.HandleFunc("POST /api/pxe/install", api(postPXEInstall))
 	// USUARIOS Y GRUPOS
 	m.HandleFunc("GET /api/users", api(getUsers))
 	m.HandleFunc("POST /api/users/add", api(postUserAdd))
@@ -343,6 +351,7 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/apps/dlna", api(getDLNA))
 	m.HandleFunc("POST /api/apps/dlna", api(postDLNA))
 	m.HandleFunc("GET /api/drive/sync/info", handleDriveSyncInfo)
+	m.HandleFunc("GET /api/drive/sync/client", handleDriveSyncClient)
 	m.HandleFunc("GET /api/drive/sync/manifest", handleDriveSyncManifest)
 	m.HandleFunc("GET /api/drive/sync/file", handleDriveSyncFileGet)
 	m.HandleFunc("PUT /api/drive/sync/file", handleDriveSyncFilePut)

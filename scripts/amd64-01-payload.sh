@@ -359,15 +359,16 @@ ID_LIKE=debian
 HOME_URL="https://github.com/Jecocha/JecoNAS"
 OSEOF
 
-cat > /etc/motd <<MOTDEOF
-  ______                    _   _           _____
- |___  /                   | \ | |   /\    / ____|
-    / /  ___  ___ ___      |  \| |  /  \  | (___
-   / /  / _ \/ __/ _ \     | . \` | / /\ \  \___ \\
-  / /__|  __/ (_| (_) |    | |\  |/ ____ \ ____) |
- /_____\___|\___\___/      |_| \_/_/    \_|_____/
-                    JecoNAS \${JN_VERSION}+amd64 - x86-64
-                     (amd64, Debian 13 trixie)
+cat > /etc/motd <<'MOTDEOF'
+      _                 _   _    _    ____
+     | | ___  ___ ___  | \\ | |  / \\  / ___|
+  _  | |/ _ \\/ __/ _ \\ |  \\| | / _ \\ \\___ \\
+ | |_| |  __/ (_| (_) || |\\  |/ ___ \\ ___) |
+  \\___/ \\___|\\___\\___/ |_| \\_/_/   \\_\\____/
+MOTDEOF
+cat >> /etc/motd <<MOTDEOF
+              JecoNAS \${JN_VERSION}+amd64 - x86-64
+                   (amd64, Debian 13 trixie)
 
  Panel Web activo en: https://<IP-DEL-NAS>
  Acceso SSH: usuario admin (usa 'sudo -i' para root)

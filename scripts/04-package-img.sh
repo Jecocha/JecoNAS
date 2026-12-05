@@ -244,7 +244,76 @@ KREL_SHORT=$(uname -r 2>/dev/null | sed 's/-.*//' | cut -c1-10)
 [ -n "$KREL_SHORT" ] || KREL_SHORT="6.18"
 lcd_msg "JecoNAS __JN_VERSION__" "Linux $KREL_SHORT"
 log_msg "Inicio initrd JecoNAS __JN_VERSION__ (kernel $(uname -r 2>/dev/null))"
-sleep 1
+
+BOOT_RO=0
+FORCE_REINSTALL=0
+mdev -s >/dev/null 2>&1 || true
+MENU_RC=0
+if [ -x /usr/sbin/jeconas-initrd-web ]; then
+    /usr/sbin/jeconas-initrd-web --boot-menu || MENU_RC=$?
+fi
+log_msg "JecoNAS Boot Menu codigo=$MENU_RC"
+case "$MENU_RC" in
+    10) rescue_shell "JecoNAS Rescate" "Modo Rescate Web" "foreigndisks" ;;
+    11) BOOT_RO=1; lcd_msg "Boot Menu:" "Vol. Read-Only"; sleep 1 ;;
+    12) FORCE_REINSTALL=1; lcd_msg "Boot Menu:" "OS Reinstall"; sleep 1 ;;
+    13) lcd_msg "Boot Menu:" "Factory Reset!" ;;
+    14)
+        lcd_msg "USB Recovery..." "Buscando USB"
+        mkdir -p /mnt/usb
+        USB_IMG=""
+        for b in /sys/block/sd[a-z]; do
+            [ -d "$b" ] || continue
+            [ "$(cat "$b/removable" 2>/dev/null || echo 0)" = "1" ] || continue
+            dn="${b##*/}"
+            for up in "/dev/${dn}" "/dev/${dn}1" "/dev/${dn}2"; do
+                [ -b "$up" ] || continue
+                if mount -o ro "$up" /mnt/usb 2>/dev/null; then
+                    USB_IMG=$(ls -1 /mnt/usb/JecoNAS-*.img /mnt/usb/ReadyNASOS-*.img 2>/dev/null | head -n 1 || true)
+                    [ -n "$USB_IMG" ] && break
+                    umount /mnt/usb 2>/dev/null || true
+                fi
+            done
+            [ -n "$USB_IMG" ] && break
+        done
+        if [ -z "$USB_IMG" ]; then
+            rescue_shell "Sin USB JecoNAS" "Inserta USB FAT32" "nodisks"
+        fi
+        lcd_msg "USB Recovery..." "Extrayendo img"
+        mkdir -p /tmp/usbflash
+        dd if="$USB_IMG" bs=16384 skip=1 2>/dev/null | tar -xf - -C /tmp/usbflash 2>>"$LOG" || rescue_shell "ERR USB tar" "Imagen invalida"
+        if [ -f /tmp/usbflash/csums.md5 ]; then
+            lcd_msg "USB Recovery..." "Check csums.md5"
+            (cd /tmp/usbflash && md5sum -c csums.md5 >>"$LOG" 2>&1) || rescue_shell "ERR MD5 USB" "Checksum invalido"
+        fi
+        if [ -f /tmp/usbflash/kernel ]; then
+            lcd_msg "USB Recovery..." "Flasheando mtd2"
+            flash_erase -q /dev/mtd2 0 0 >>"$LOG" 2>&1 || rescue_shell "ERR mtd2" "Fallo NAND mtd2"
+            nandwrite -pq /dev/mtd2 /tmp/usbflash/kernel >>"$LOG" 2>&1 || rescue_shell "ERR mtd2" "Fallo NAND mtd2"
+        fi
+        if [ -f /tmp/usbflash/initrd.gz ]; then
+            lcd_msg "USB Recovery..." "Flasheando mtd3"
+            flash_erase -q /dev/mtd3 0 0 >>"$LOG" 2>&1 || rescue_shell "ERR mtd3" "Fallo NAND mtd3"
+            nandwrite -pq /dev/mtd3 /tmp/usbflash/initrd.gz >>"$LOG" 2>&1 || rescue_shell "ERR mtd3" "Fallo NAND mtd3"
+        fi
+        if [ -f /tmp/usbflash/root.tlz ]; then
+            lcd_msg "USB Recovery..." "Copiando rootfs"
+            U_MTD=$(awk -F: '/ubifs/{gsub(/^mtd/,"",$1); print $1; exit}' /proc/mtd)
+            [ -n "$U_MTD" ] && ubiattach -m "$U_MTD" >>"$LOG" 2>&1 || true
+            mkdir -p /media/usbboot
+            mount -t ubifs ubi0:rootfs /media/usbboot >>"$LOG" 2>&1 || true
+            cp -f /tmp/usbflash/root.tlz /media/usbboot/root.tlz >>"$LOG" 2>&1 || true
+            [ -f /tmp/usbflash/csums.md5 ] && cp -f /tmp/usbflash/csums.md5 /media/usbboot/csums.md5 2>/dev/null || true
+            sync
+            umount /media/usbboot 2>/dev/null || true
+            [ -n "$U_MTD" ] && ubidetach -m "$U_MTD" 2>/dev/null || true
+        fi
+        umount /mnt/usb 2>/dev/null || true
+        lcd_msg "USB Recovery..." "Listo! Reinicio"
+        sync
+        /sbin/reboot -f
+        ;;
+esac
 
 wait_for_sata_disks() {
     w_i=0
@@ -339,6 +408,8 @@ if grep -Eq '(^|[[:space:]])(reason=)?os_reinstall([[:space:]]|$)' /proc/cmdline
     CMD_REINSTALL=1
 fi
 if grep -Eq '(^|[[:space:]])(reason=)?factory([[:space:]]|$)' /proc/cmdline 2>/dev/null; then
+    do_factory_reset
+elif [ "$MENU_RC" -eq 13 ]; then
     do_factory_reset
 fi
 
@@ -452,6 +523,9 @@ if ! mount -o rw /dev/md0 /sysroot >>"$LOG" 2>&1; then
     mount -o rw /dev/md0 /sysroot >>"$LOG" 2>&1 || rescue_shell "ERR: mount md0" "Fallo ext4 md0"
 fi
 lcd_msg "Montando md0..." "md0 montado OK"
+if [ "${FORCE_REINSTALL:-0}" -eq 1 ]; then
+    : > /sysroot/.os_reinstall
+fi
 if [ -n "${OLD_PARTS:-}" ]; then
     lcd_msg "Unificando md0.." "Actualiz. espejo"
     log_msg "Asimilando particiones md0 antiguas ($OLD_PARTS) hacia UUID $BEST_UUID (solo sd*1, datos intactos)..."
@@ -878,6 +952,11 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
 fi
 
 # Fase 7: Arranque limpio a Debian 13 systemd via switch_root
+if [ "${BOOT_RO:-0}" -eq 1 ] || [ -e /sysroot/.boot_readonly ]; then
+    mkdir -p /sysroot/run
+    : > /sysroot/run/jeconas-ro-volumes
+    rm -f /sysroot/.boot_readonly
+fi
 lcd_msg "Arrancando SO..." "Preparando /dev"
 mkdir -p /sysroot/var/log
 cat "$LOG" >> /sysroot/var/log/jeconas-initrd.log 2>/dev/null || true
