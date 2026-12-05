@@ -10,27 +10,41 @@
 
 | Plataforma | Versión | Base Linux | Artefacto | Características clave |
 |---|---|---|---|---|
-| **NETGEAR ReadyNAS 104** (`armhf`) | `1.14.0+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780, LEDs SATA, asistente web en `initrd` para unidades nuevas y botón de copia USB. |
-| **PC / Servidor `x86-64`** (`amd64`) | `1.14.0+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
+| **NETGEAR ReadyNAS 104** (`armhf`) | `1.15.0+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780 con **JecoNAS Boot Menu** (6 opciones), LEDs SATA, asistente web en `initrd` para unidades nuevas y botón de copia USB. |
+| **PC / Servidor `x86-64`** (`amd64`) | `1.15.0+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
+
+---
+
+## Capturas de pantalla
+
+### Panel de Inicio y Monitorización
+![JecoNAS OS — Panel de Inicio y Monitorización](docs/screenshots/dashboard.png)
+
+### Almacenamiento: Unidades, RAID, Volúmenes y SSD/TRIM
+![JecoNAS OS — Unidades y Volúmenes](docs/screenshots/storage.png)
+
+### Red: Servidor PXE / iPXE integrado (`proxy-DHCP`)
+![JecoNAS OS — Servidor PXE / iPXE](docs/screenshots/network-pxe.png)
 
 ---
 
 ## Características principales
 
 ### Almacenamiento y Copias de Seguridad
-- **Btrfs, volúmenes no-Btrfs y RAID MDADM:** creación y gestión de volúmenes `Single`, `JBOD` nativo Btrfs, `RAID0/1/5/6/10`, ampliación de Btrfs (`+ Añadir disco`), migración/expansión `mdadm` (`RAID1 → RAID5 → RAID6` y `--size=max`), montaje/lectura de `NTFS/ext4/exFAT/FAT32`, partición 3 de datos automática al inicializar discos en RN104 y protección de arrays del sistema (`md0` / `md1`).
-- **Automontaje persistente tras actualizaciones:** `jeconas-mount-btrfs.service`, respaldo/restauración de `/etc/fstab` y `/etc/mdadm/mdadm.conf`, más respaldo redundante `/etc/jeconas/mounts.json`.
+- **Btrfs, volúmenes no-Btrfs y RAID MDADM:** pestaña unificada **Unidades y Volúmenes** con secciones plegables persistentes, creación y gestión de volúmenes `Single`, `JBOD` nativo Btrfs, `RAID0/1/5/6/10`, ampliación de Btrfs (`+ Añadir disco` o añadiendo unidades desde el desplegable de volúmenes existentes), migración/expansión `mdadm` (`RAID1 → RAID5 → RAID6` y `--size=max`), montaje/lectura de `NTFS/ext4/exFAT/FAT32`, protección de arrays del sistema (`md0` / `md1`) y serialización segura de operaciones destructivas.
+- **Soporte completo para SSD y TRIM:** detección HDD vs SSD, vida útil restante SMART con alerta `≤ 15 %`, `TRIM` manual y `fstrim.timer` automático, aviso *pass-through* RAID 5/6 y exclusión automática de SSD en reposo mecánico `hdparm`.
+- **Automontaje persistente tras actualizaciones:** `jeconas-mount-btrfs.service`, modo **Volume Read-Only** desde Boot Menu, respaldo/restauración de `/etc/fstab` y `/etc/mdadm/mdadm.conf`, más respaldo redundante `/etc/jeconas/mounts.json`.
 - **Mantenimiento, Cuotas, Snapshots y Nube Encriptada:** instantáneas manuales y programadas (`systemd` timer), cuotas `Btrfs qgroups / SMB`, purga automática de papelera `.recycle`, Btrfs `scrub` / `balance`, monitorización **SMART**, reposo (`hdparm` spindown) y copias programadas (`local`, USB, Rsync y **Nube cifrada `rclone crypt`** hacia B2/S3/Drive/OneDrive/SFTP).
 
 ### Red, Router y VPN
 - **Interfaces dinámicas y modos avanzados:** IPv4 estática/DHCP (con IP de rescate si no hay servidor DHCP), IPv6 desactivado por defecto con rescate automático temporal al arrancar si falta IPv4.
 - **Bonding (`bond0`) / Modo Bridge L2 (`br0`):** conmutación mutua con VLANs o enlace hacia Switch/PC.
 - **Modo Router completo + PPPoE:** salida WAN directa (incluyendo etiquetado VLAN 802.1Q para ONT de fibra), NAT + Firewall `nftables`, reenvío de puertos (DNAT) y servidor DHCP LAN integrado.
-- **WireGuard VPN y Cliente DDNS nativo:** gestión completa de interfaces/pares/QR WireGuard y cliente DDNS integrado (`RED → DDNS`: DuckDNS, Cloudflare DNS, Dynu, No-IP y Webhook HTTPS) con detección de IP pública WAN y rellenado en 1 clic.
+- **WireGuard VPN, Cliente DDNS y Servidor PXE / iPXE:** gestión completa de interfaces/pares/QR WireGuard, cliente DDNS integrado (`RED → DDNS`: DuckDNS, Cloudflare DNS, Dynu, No-IP y Webhook HTTPS) y **Servidor PXE / iPXE integrado** (`dnsmasq` en modo `proxy-DHCP` + TFTP + menú HTTP `/pxe/boot.ipxe` y `/pxe/iso/`) para arrancar e instalar ISOs Linux/Windows en red sin USB.
 
 ### Shares, Almacenamiento y Apps Modulares
 - **SHARES, WebDAV/SFTP, Time Machine y Enlaces Temporales:** servicios Samba (`SMB2/SMB3` con cifrado, Papelera `.recycle`, Apple **Time Machine** `vfs_fruit` + `_adisk._tcp`, WS-Discovery/mDNS), `NFS`, `FTP (vsftpd)`, `Rsync`, servidor **WebDAV** nativo en Go (RFC 4918) y **SFTP** (`internal-sftp` con `chroot`), además del **Explorador de Archivos** con compartición por **enlace temporal** (`/s/{token}` con contraseña, caducidad y ZIP al vuelo).
-- **JecoNAS Sync y JecoNAS Mirror:** sincronización bidireccional PC ↔ NAS con cliente Windows nativo (`JecoNAS-Sync-Setup.exe`, selector de carpetas Win32 y migración automática desde configuraciones previas), historial `.jbd-versions` y replicación NAS ↔ NAS (**JecoNAS Mirror**).
+- **JecoNAS Sync y JecoNAS Mirror:** sincronización bidireccional PC ↔ NAS con cliente Windows nativo (`JecoNAS-Sync-Setup.exe`, auto-actualizable desde el propio NAS con verificación `SHA-256` e instalación `--silent`, selector de carpetas Win32 y foco de bandeja fiable), historial `.jbd-versions` y replicación NAS ↔ NAS (**JecoNAS Mirror**).
 - **JecoNAS DLNA:** servidor multimedia DLNA/UPnP AV 1.0 en Go puro sin dependencias externas.
 - **Gestor modular de paquetes `.japp` (0 KB en NAND):** instala aplicaciones directamente en tu volumen de datos (con verificación SHA-256 + ELF y `ProtectSystem=strict`):
   - **AirDC++ Web Client 2.14.0** (con `dcppboot.xml` en almacenamiento persistente para idioma español `es-ES.xml` y descargas).
@@ -41,8 +55,8 @@
 ### Seguridad, Hardware y Administración
 - **HTTPS con CA local, Let's Encrypt ACME, Puertos, 2FA y Firewall:** CA raíz local (`jeconas-ca.crt`), renovación automática **Let's Encrypt / ACME v2** (`http-01`/`dns-01`), puertos HTTP/HTTPS personalizables, autenticación en dos pasos **2FA TOTP** con códigos de recuperación, y gestor de **Firewall (`nftables`)** con desbloqueo unificado de IPs.
 - **Asistente Inicial, Sesión Segura y Modo Desarrollo:** asistente guiado de 5 pasos en el primer arranque (RN104 + x86-64), Factory Reset nativo en `initrd`, hashing PBKDF2-SHA256, protección CSRF (`X-JN` + `Sec-Fetch-Site`), cierre por inactividad configurable (**5 min**) y **Modo Desarrollo** (`AVANZADO → Consola y Logs`) con activación directa en 1 clic, descarga de `.log` bajo demanda, aviso antes de detener/reiniciar/apagar y redacción automática de secretos.
-- **Centro de Tareas, Historial de Avisos (`🔔 Avisos`) y Selector Visual (`📂 Examinar`):** barra de progreso por etapas, historial persistente de notificaciones con agrupación automática de toasts repetidos (`×N`), explorador de carpetas del NAS en formularios y changelog SemVer integrado.
-- **Monitorización, Procesos, Alertas y Hardware:** gráficas en vivo con ejes X/Y, auto-escala `KB/s → MB/s → GB/s` e **IOPS** de lectura/escritura, subpestaña **Procesos (CPU/RAM)** en vivo desde `/proc`, estado compacto de bahías SATA + **puertos externos** (`eSATA`, `USB 2.0`, `USB 3.0`), alertas (Email, Telegram, Discord, `ntfy`), SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal RN104.
+- **Centro de Tareas con bloqueo crítico, Historial de Avisos (`🔔 Avisos`) y Selector Visual (`📂 Examinar`):** overlay difuminado no descartable en operaciones críticas (almacenamiento destructivo, firmware, topología de red, reinicio e instalación de paquetes), barra de progreso por etapas, historial persistente de notificaciones agrupadas (`×N`), explorador de carpetas del NAS en formularios y changelog SemVer integrado.
+- **JecoNAS Boot Menu LCD (RN104) y Monitorización:** menú interactivo en el LCD con 6 opciones al encender con el botón frontal (`Normal`, `Rescate Web`, `Vol Read-Only`, `OS Reinstall`, `Factory Reset` y `USB Recovery`), gráficas en vivo con ejes X/Y, auto-escala `KB/s → MB/s → GB/s` e **IOPS** de lectura/escritura, subpestaña **Procesos (CPU/RAM)** en vivo desde `/proc`, estado compacto de bahías SATA + **puertos externos** (`eSATA`, `USB 2.0`, `USB 3.0`), alertas (Email, Telegram, Discord, `ntfy`), SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal RN104.
 
 ---
 
