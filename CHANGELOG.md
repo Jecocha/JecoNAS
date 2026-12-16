@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.15.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-16 | Política APT auto-security por defecto y búsqueda automática programable de firmware |
 | **1.15.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-16 | Histórico 24 h + temperaturas, PXE wimboot con subida ISO, autodetector SAI USB, selector Examinar completo y auditoría Cloudflare |
 | **1.15.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Auto-actualizador JecoNAS Sync, bloqueo visual en tareas críticas, servidor PXE/iPXE, Boot Menu LCD y banner JecoNAS |
 | **1.14.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Corrección de arranque SSH, progreso LCD en disk-init y foco Win32 de bandeja |
@@ -39,6 +40,12 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.15.2 — Política APT auto-security por defecto y búsqueda automática programable de firmware (2026-12-16)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Actualizaciones Debian APT: la política por defecto pasa a ser 'auto-security' (Automático: solo parches de seguridad sin reiniciar, todos los días a las 04:00).
+- Comprobación automática programable de firmware de JecoNAS OS en GitHub Releases (AVANZADO -> Actualizaciones & Firmware): configurable en periodicidad (Desactivada / Diaria / Semanal / Mensual), día de la semana/mes y hora.
+- Programación por defecto: 1 vez a la semana, los lunes a las 00:00, con aviso en la barra superior, flash en pantalla LCD RN104 y alertas únicas por versión vía SMTP, Telegram, Discord o ntfy (nunca instala firmware sin confirmación).
 
 ## v1.15.1 — Histórico 24 h + temperaturas, PXE wimboot con subida ISO, autodetector SAI USB, selector Examinar completo y auditoría Cloudflare (2026-12-16)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

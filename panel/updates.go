@@ -116,7 +116,7 @@ func loadUpdatesCfgLocked() UpdatesConfig {
 		if err := loadJSON("updates.json", &c); err == nil {
 			aptCfg = normalizeUpdatesConfig(c)
 		} else {
-			aptCfg = normalizeUpdatesConfig(UpdatesConfig{Mode: "manual", Time: "04:00"})
+			aptCfg = normalizeUpdatesConfig(UpdatesConfig{Mode: "auto-security", Time: "04:00"})
 		}
 	}
 	return aptCfg

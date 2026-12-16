@@ -394,3 +394,29 @@ func TestPXEPhase3SecurityRegressions(t *testing.T) {
 		t.Fatal("expected failed postPXEConfig not to persist Enabled=true")
 	}
 }
+
+func TestDefaultUpdatesPolicyAutoSecurity(t *testing.T) {
+	origData := dataDir
+	dataDir = t.TempDir()
+	aptMu.Lock()
+	origLoaded, origCfg := aptCfgLoaded, aptCfg
+	aptCfgLoaded = false
+	aptCfg = UpdatesConfig{}
+	cfg := loadUpdatesCfgLocked()
+	aptCfgLoaded, aptCfg = origLoaded, origCfg
+	aptMu.Unlock()
+	dataDir = origData
+
+	if cfg.Mode != "auto-security" {
+		t.Fatalf("expected default Mode auto-security, got %q", cfg.Mode)
+	}
+	if cfg.Time != "04:00" {
+		t.Fatalf("expected default Time 04:00, got %q", cfg.Time)
+	}
+	if !cfg.AutoCheck {
+		t.Fatal("expected AutoCheck true for auto-security")
+	}
+	if cfg.NotifyEmail {
+		t.Fatal("expected NotifyEmail false by default")
+	}
+}

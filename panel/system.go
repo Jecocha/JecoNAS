@@ -883,6 +883,7 @@ func getHome(r *http.Request) (any, error) {
 		}
 	}
 	updTot, updSec := aptCounts()
+	fwAvail, fwTag := fwOnlineUpdateSummary()
 	return H{
 		"product": "JecoNAS", "version": Version, "fullVersion": fullVersion(), "arch": runtime.GOARCH, "platform": platformName(),
 		"hostname": host, "model": model(), "kernel": kernel,
@@ -894,6 +895,7 @@ func getHome(r *http.Request) (any, error) {
 		"temps": temps(), "bays": bays, "extPorts": extPorts, "sampleIntervalSec": 2, "volumes": vols,
 		"appsSummary": getHomeAppsSummaryCached(), "ifaces": ifAddrs(), "lcd": lcdState(),
 		"pendingUpdates": updTot, "securityUpdates": updSec,
+		"fwUpdateAvailable": fwAvail, "fwLatestVersion": fwTag,
 	}, nil
 }
 

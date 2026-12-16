@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.15.1 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.15.1">
-  <link rel="stylesheet" href="style.css?v=1.15.1">
+  <title>JecoNAS OS 1.15.2 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.15.2">
+  <link rel="stylesheet" href="style.css?v=1.15.2">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.15.1</span>
+      <span class="badge" id="top-version">1.15.2</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px; white-space:nowrap;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -68,7 +68,7 @@
           <div class="wb-card-header">SISTEMA</div>
           <div class="wb-card-body">
             <div class="kv-list">
-              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.15.1</span></div>
+              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.15.2</span></div>
               <div class="kv-row"><span class="k">Kernel:</span><span class="v" id="sys-kernel">-</span></div>
               <div class="kv-row"><span class="k">Arquitectura:</span><span class="v" id="sys-arch">armhf (ARMv7)</span></div>
               <div class="kv-row"><span class="k" id="sys-cpu-lbl">CPU SoC:</span><span class="v" id="sys-cpumodel">Armada 370 1.2GHz</span></div>
@@ -2314,7 +2314,7 @@
               <select id="apt-mode" class="form-control" style="min-width:290px; flex:1;" onchange="toggleAptTimeInput()">
                 <option value="manual">Manual (solo cuando pulses actualizar)</option>
                 <option value="notify">Solo comprobar cada 24h (avisar sin instalar)</option>
-                <option value="auto-security">Automático: solo parches de seguridad (sin reiniciar)</option>
+                <option value="auto-security" selected>Automático: solo parches de seguridad (sin reiniciar)</option>
                 <option value="auto-all">Automático: seguridad y resto de paquetes (preguntar para reiniciar)</option>
                 <option value="auto-all-reboot">Automático: seguridad y resto + reinicio seguro (para servicios antes)</option>
               </select>
@@ -2360,9 +2360,32 @@
                   </div>
                   <span class="status-tag" id="fw-online-badge" style="display:none; white-space:nowrap;">-</span>
                 </div>
-                <div style="display:flex; justify-content:flex-end;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:8px;">
+                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span style="font-size:11px; color:var(--text-dim); font-weight:600;">Comprobación automática:</span>
+                    <select id="fw-chk-freq" class="form-control" style="width:auto; padding:2px 6px; font-size:11px;" onchange="toggleFWCheckInputs()">
+                      <option value="disabled">Desactivada</option>
+                      <option value="daily">Diaria</option>
+                      <option value="weekly" selected>Semanal</option>
+                      <option value="monthly">Mensual</option>
+                    </select>
+                    <select id="fw-chk-weekday" class="form-control" style="width:auto; padding:2px 6px; font-size:11px;">
+                      <option value="1" selected>Lunes</option>
+                      <option value="2">Martes</option>
+                      <option value="3">Miércoles</option>
+                      <option value="4">Jueves</option>
+                      <option value="5">Viernes</option>
+                      <option value="6">Sábado</option>
+                      <option value="0">Domingo</option>
+                    </select>
+                    <input type="number" id="fw-chk-monthday" class="form-control" min="1" max="28" value="1" style="width:58px; padding:2px 6px; font-size:11px; display:none;" title="Día del mes (1-28)">
+                    <input type="time" id="fw-chk-time" class="form-control" value="00:00" style="width:88px; padding:2px 6px; font-size:11px;">
+                    <label class="form-check" style="margin:0;"><input type="checkbox" id="fw-chk-notify" checked> Alertar</label>
+                    <button type="button" class="wb-btn" id="btn-fw-chk-save" style="padding:2px 8px; font-size:11px;" onclick="saveFWCheckConfig()">Guardar</button>
+                  </div>
                   <button type="button" class="wb-btn primary" id="btn-fw-online-check" onclick="checkOnlineFirmware()">Buscar nueva versión</button>
                 </div>
+                <div id="fw-chk-next" style="font-size:10px; color:var(--text-dim);">Próxima comprobación automática: -</div>
                 <div id="fw-online-info" style="display:none; border-top:1px solid var(--border); padding-top:8px;"></div>
                 <div id="fw-online-prog-wrap" style="display:none;">
                   <div style="display:flex; justify-content:space-between; font-size:11px; margin-bottom:4px;">
@@ -3972,6 +3995,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.15.1"></script>
+  <script src="app.js?v=1.15.2"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@ let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
-let currentVersion = '1.15.1';
+let currentVersion = '1.15.2';
 let currentHostname = 'jeconas';
 function updatePageTitle(ver, host) {
   if (ver) currentVersion = ver;
@@ -1017,10 +1017,17 @@ async function loadHome() {
     if (updBadge) {
       const tot = Number(h.pendingUpdates || 0);
       const sec = Number(h.securityUpdates || 0);
-      if (tot > 0) {
+      const fwNew = !!(h.fwUpdateAvailable && h.fwLatestVersion);
+      if (fwNew || tot > 0) {
         updBadge.style.display = 'inline-block';
         updBadge.className = 'status-tag ' + (sec > 0 ? 'status-red' : 'status-yellow');
-        updBadge.innerText = sec > 0 ? `⚠ ${sec} seg. / ${tot} act.` : `⬆ ${tot} act.`;
+        if (fwNew && tot > 0) {
+          updBadge.innerText = sec > 0 ? `⬆ FW ${h.fwLatestVersion} · ${sec} seg.` : `⬆ FW ${h.fwLatestVersion} · ${tot} APT`;
+        } else if (fwNew) {
+          updBadge.innerText = `⬆ JecoNAS ${h.fwLatestVersion}`;
+        } else {
+          updBadge.innerText = sec > 0 ? `⚠ ${sec} seg. / ${tot} act.` : `⬆ ${tot} act.`;
+        }
       } else {
         updBadge.style.display = 'none';
       }
@@ -4574,8 +4581,65 @@ async function loadFWStatus() {
 async function loadFWOnlineStatus() {
   try {
     const r = await req('/api/firmware/online');
+    if (r && r.config) renderFWCheckConfig(r.config, r.nextCheck);
     if (r && r.release) renderFWOnline(r.release);
   } catch (_) {}
+}
+
+function toggleFWCheckInputs() {
+  const freq = (document.getElementById('fw-chk-freq') || {}).value || 'weekly';
+  const wd = document.getElementById('fw-chk-weekday');
+  const md = document.getElementById('fw-chk-monthday');
+  const tm = document.getElementById('fw-chk-time');
+  const nt = document.getElementById('fw-chk-notify');
+  if (wd) wd.style.display = freq === 'weekly' ? 'inline-block' : 'none';
+  if (md) md.style.display = freq === 'monthly' ? 'inline-block' : 'none';
+  const dis = freq === 'disabled';
+  if (tm) tm.disabled = dis;
+  if (nt) nt.disabled = dis;
+}
+
+function renderFWCheckConfig(cfg, nextCheck) {
+  if (!cfg) return;
+  const f = document.getElementById('fw-chk-freq');
+  const wd = document.getElementById('fw-chk-weekday');
+  const md = document.getElementById('fw-chk-monthday');
+  const tm = document.getElementById('fw-chk-time');
+  const nt = document.getElementById('fw-chk-notify');
+  const nxt = document.getElementById('fw-chk-next');
+  const act = document.activeElement;
+  if (act !== f && act !== wd && act !== md && act !== tm && act !== nt) {
+    if (f) f.value = cfg.frequency || 'weekly';
+    if (wd) wd.value = String(cfg.weekday !== undefined ? cfg.weekday : 1);
+    if (md) md.value = String(cfg.monthDay || 1);
+    if (tm) tm.value = cfg.time || '00:00';
+    if (nt) nt.checked = cfg.notifyAlerts !== false;
+    toggleFWCheckInputs();
+  }
+  if (nxt) {
+    nxt.innerText = 'Próxima comprobación automática: ' + (nextCheck || '-');
+  }
+}
+
+async function saveFWCheckConfig() {
+  const btn = document.getElementById('btn-fw-chk-save');
+  if (btn) btn.disabled = true;
+  const payload = {
+    frequency: (document.getElementById('fw-chk-freq') || {}).value || 'weekly',
+    weekday: parseInt((document.getElementById('fw-chk-weekday') || {}).value || '1', 10),
+    monthDay: parseInt((document.getElementById('fw-chk-monthday') || {}).value || '1', 10) || 1,
+    time: (document.getElementById('fw-chk-time') || {}).value || '00:00',
+    notifyAlerts: !!document.getElementById('fw-chk-notify')?.checked,
+  };
+  try {
+    const r = await req('/api/firmware/online/config', { method: 'POST', body: JSON.stringify(payload) });
+    if (r && r.config) renderFWCheckConfig(r.config, r.nextCheck);
+    toast(payload.frequency === 'disabled' ? 'Comprobación automática de firmware desactivada' : `Programación de firmware guardada (${r.nextCheck || ''})`, 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function renderFWOnline(rel) {
@@ -5145,7 +5209,7 @@ function renderUpdates(u) {
   const mailEl = document.getElementById('apt-notify-email');
   const actEl = document.activeElement;
   if (!aptPollTimer && actEl !== modeEl && actEl !== timeEl && actEl !== mailEl) {
-    if (modeEl) modeEl.value = u.mode || 'manual';
+    if (modeEl) modeEl.value = u.mode || 'auto-security';
     if (timeEl) timeEl.value = u.time || '04:00';
     if (mailEl) mailEl.checked = !!u.notifyEmail;
     toggleAptTimeInput();
@@ -5184,7 +5248,7 @@ function renderUpdates(u) {
 }
 
 function toggleAptTimeInput() {
-  const mode = (document.getElementById('apt-mode') || {}).value || 'manual';
+  const mode = (document.getElementById('apt-mode') || {}).value || 'auto-security';
   const t = document.getElementById('apt-time');
   if (t) t.disabled = mode === 'manual';
 }
@@ -5822,6 +5886,7 @@ const TASK_LABELS = {
   '/api/system/cert/regen': 'Regenerar certificado HTTPS local',
   '/api/session/timeout': 'Configurar tiempo de sesión',
   '/api/firmware/online/check': 'Buscar actualización en GitHub',
+  '/api/firmware/online/config': 'Guardar programación de firmware',
   '/api/firmware/online/download': 'Descargar firmware desde GitHub',
   '/api/pxe/install': 'Instalar componentes PXE / iPXE',
   '/api/pxe/config': 'Configurar servidor PXE / iPXE',

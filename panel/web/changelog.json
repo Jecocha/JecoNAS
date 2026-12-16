@@ -8,6 +8,22 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.15.2",
+      "type": "patch",
+      "date": "2026-12-16",
+      "title": "Política APT auto-security por defecto y búsqueda automática programable de firmware",
+      "changes": [
+        "Actualizaciones Debian APT: la política por defecto pasa a ser 'auto-security' (Automático: solo parches de seguridad sin reiniciar, todos los días a las 04:00).",
+        "Comprobación automática programable de firmware de JecoNAS OS en GitHub Releases (AVANZADO -> Actualizaciones & Firmware): configurable en periodicidad (Desactivada / Diaria / Semanal / Mensual), día de la semana/mes y hora.",
+        "Programación por defecto: 1 vez a la semana, los lunes a las 00:00, con aviso en la barra superior, flash en pantalla LCD RN104 y alertas únicas por versión vía SMTP, Telegram, Discord o ntfy (nunca instala firmware sin confirmación)."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.15.1",
       "type": "patch",
       "date": "2026-12-16",

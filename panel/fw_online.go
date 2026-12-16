@@ -19,7 +19,20 @@ import (
 	"time"
 )
 
-const githubRepoSlug = "Jecocha/JecoNAS"
+const (
+	githubRepoSlug  = "Jecocha/JecoNAS"
+	fwCheckConfName = "fw-check.json"
+)
+
+type FWCheckConfig struct {
+	Frequency       string `json:"frequency"` // disabled | daily | weekly | monthly
+	Weekday         int    `json:"weekday"`   // 0=Dom .. 1=Lun .. 6=Sab
+	MonthDay        int    `json:"monthDay"`  // 1..28
+	Time            string `json:"time"`      // HH:MM
+	NotifyAlerts    bool   `json:"notifyAlerts"`
+	LastRunDate     string `json:"lastRunDate,omitempty"`
+	LastNotifiedTag string `json:"lastNotifiedTag,omitempty"`
+}
 
 var githubLatestReleaseURL = "https://api.github.com/repos/Jecocha/JecoNAS/releases/latest"
 
@@ -43,9 +56,207 @@ type OnlineFWRelease struct {
 }
 
 var (
-	fwOnlineMu   sync.Mutex
-	fwOnlineLast *OnlineFWRelease
+	fwOnlineMu     sync.Mutex
+	fwOnlineLast   *OnlineFWRelease
+	fwCheckLoaded  bool
+	fwCheckDataDir string
+	fwCheckCfg     FWCheckConfig
 )
+
+func defaultFWCheckConfig() FWCheckConfig {
+	return FWCheckConfig{
+		Frequency:    "weekly",
+		Weekday:      1,
+		MonthDay:     1,
+		Time:         "00:00",
+		NotifyAlerts: true,
+	}
+}
+
+func normalizeFWCheckConfig(c FWCheckConfig) FWCheckConfig {
+	switch strings.ToLower(strings.TrimSpace(c.Frequency)) {
+	case "disabled", "daily", "weekly", "monthly":
+		c.Frequency = strings.ToLower(strings.TrimSpace(c.Frequency))
+	default:
+		c.Frequency = "weekly"
+	}
+	if c.Weekday < 0 || c.Weekday > 6 {
+		c.Weekday = 1
+	}
+	if c.MonthDay < 1 || c.MonthDay > 28 {
+		c.MonthDay = 1
+	}
+	if !reHHMM.MatchString(c.Time) {
+		c.Time = "00:00"
+	}
+	return c
+}
+
+func validateFWCheckConfig(req FWCheckConfig) (FWCheckConfig, error) {
+	req.Frequency = strings.ToLower(strings.TrimSpace(req.Frequency))
+	switch req.Frequency {
+	case "disabled", "daily", "weekly", "monthly":
+	default:
+		return FWCheckConfig{}, bad("periodicidad inválida (usa disabled, daily, weekly o monthly)")
+	}
+	if req.Weekday < 0 || req.Weekday > 6 {
+		return FWCheckConfig{}, bad("día de la semana inválido (0-6)")
+	}
+	if req.MonthDay < 1 || req.MonthDay > 28 {
+		return FWCheckConfig{}, bad("día del mes inválido (1-28)")
+	}
+	req.Time = strings.TrimSpace(req.Time)
+	if !reHHMM.MatchString(req.Time) {
+		return FWCheckConfig{}, bad("hora inválida (formato HH:MM)")
+	}
+	return req, nil
+}
+
+func loadFWCheckConfigLocked() FWCheckConfig {
+	if !fwCheckLoaded || fwCheckDataDir != dataDir {
+		fwCheckLoaded = true
+		fwCheckDataDir = dataDir
+		if dataDir == "" {
+			fwCheckCfg = defaultFWCheckConfig()
+			return fwCheckCfg
+		}
+		var c FWCheckConfig
+		if err := loadJSON(fwCheckConfName, &c); err == nil {
+			fwCheckCfg = normalizeFWCheckConfig(c)
+		} else {
+			fwCheckCfg = defaultFWCheckConfig()
+		}
+	}
+	return fwCheckCfg
+}
+
+func saveFWCheckConfigLocked(cfg FWCheckConfig) error {
+	cfg = normalizeFWCheckConfig(cfg)
+	fwCheckLoaded = true
+	fwCheckDataDir = dataDir
+	fwCheckCfg = cfg
+	if dataDir == "" {
+		return nil
+	}
+	return saveJSON(fwCheckConfName, cfg)
+}
+
+func shouldRunFWAutoCheck(cfg FWCheckConfig, now time.Time) bool {
+	if cfg.Frequency == "" || cfg.Frequency == "disabled" {
+		return false
+	}
+	today := now.Format("2006-01-02")
+	if cfg.LastRunDate == today {
+		return false
+	}
+	if now.Format("15:04") != cfg.Time {
+		return false
+	}
+	switch cfg.Frequency {
+	case "daily":
+		return true
+	case "weekly":
+		return int(now.Weekday()) == cfg.Weekday
+	case "monthly":
+		return now.Day() == cfg.MonthDay
+	default:
+		return false
+	}
+}
+
+func nextFWAutoCheckLabel(cfg FWCheckConfig, now time.Time) string {
+	cfg = normalizeFWCheckConfig(cfg)
+	if cfg.Frequency == "disabled" {
+		return "Desactivada"
+	}
+	parts := strings.Split(cfg.Time, ":")
+	hh, _ := strconv.Atoi(parts[0])
+	mm, _ := strconv.Atoi(parts[1])
+	daysEs := []string{"Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"}
+	for d := 0; d <= 35; d++ {
+		cand := time.Date(now.Year(), now.Month(), now.Day()+d, hh, mm, 0, 0, now.Location())
+		if !cand.After(now) {
+			continue
+		}
+		match := false
+		switch cfg.Frequency {
+		case "daily":
+			match = true
+		case "weekly":
+			match = int(cand.Weekday()) == cfg.Weekday
+		case "monthly":
+			match = cand.Day() == cfg.MonthDay
+		}
+		if match {
+			return fmt.Sprintf("%s %s", daysEs[int(cand.Weekday())], cand.Format("2006-01-02 15:04"))
+		}
+	}
+	return "-"
+}
+
+func fwOnlineUpdateSummary() (avail bool, latestTag string) {
+	fwOnlineMu.Lock()
+	defer fwOnlineMu.Unlock()
+	if fwOnlineLast != nil && fwOnlineLast.UpdateAvail {
+		return true, fwOnlineLast.Tag
+	}
+	return false, ""
+}
+
+func executeFWAutoCheck(apiURL string, allowAnyHost bool, now time.Time) {
+	rel, err := fetchGitHubLatestRelease(apiURL, allowAnyHost)
+	if err != nil {
+		logCmd("fw-online auto check error: " + err.Error())
+		return
+	}
+	var isNewUpdate, shouldNotify bool
+	fwOnlineMu.Lock()
+	fwOnlineLast = cloneOnlineRel(rel)
+	cfg := loadFWCheckConfigLocked()
+	if rel.UpdateAvail && rel.Tag != "" && rel.Tag != cfg.LastNotifiedTag {
+		isNewUpdate = true
+		shouldNotify = cfg.NotifyAlerts
+		cfg.LastNotifiedTag = rel.Tag
+		_ = saveFWCheckConfigLocked(cfg)
+	}
+	fwOnlineMu.Unlock()
+
+	if isNewUpdate {
+		lcdFlashMessage("Nueva v"+rel.LatestVersion, "Ver panel web", 20*time.Second)
+		if shouldNotify {
+			notifyAlert(
+				"fw-online-"+rel.Tag,
+				"Nueva versión de JecoNAS OS disponible: "+rel.Tag,
+				fmt.Sprintf("Versión instalada: %s\nNueva versión: %s\nPaquete: %s (%d bytes)\nEnlace: %s\n",
+					rel.CurrentVer, rel.LatestVersion, rel.AssetName, rel.AssetSize, rel.ReleaseURL),
+			)
+		}
+	}
+}
+
+func fwAutoCheckLoop() {
+	if mock {
+		return
+	}
+	for {
+		time.Sleep(30 * time.Second)
+		now := time.Now()
+		today := now.Format("2006-01-02")
+
+		fwOnlineMu.Lock()
+		cfg := loadFWCheckConfigLocked()
+		runNow := shouldRunFWAutoCheck(cfg, now)
+		if runNow {
+			cfg.LastRunDate = today
+			_ = saveFWCheckConfigLocked(cfg)
+		}
+		fwOnlineMu.Unlock()
+
+		if runNow {
+			executeFWAutoCheck(githubLatestReleaseURL, false, now)
+		}
+	}
+}
 
 func parseSemVerCore(v string) ([3]int, bool) {
 	s := strings.TrimSpace(v)
@@ -267,12 +478,39 @@ func cloneOnlineRel(r *OnlineFWRelease) *OnlineFWRelease {
 func getFWOnline(r *http.Request) (any, error) {
 	fwOnlineMu.Lock()
 	rel := cloneOnlineRel(fwOnlineLast)
+	cfg := loadFWCheckConfigLocked()
 	fwOnlineMu.Unlock()
 	return H{
 		"repo":           githubRepoSlug,
 		"currentVersion": fullVersion(),
 		"release":        rel,
+		"config":         cfg,
+		"nextCheck":      nextFWAutoCheckLabel(cfg, time.Now()),
 	}, nil
+}
+
+func postFWOnlineConfig(r *http.Request) (any, error) {
+	var req FWCheckConfig
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	clean, err := validateFWCheckConfig(req)
+	if err != nil {
+		return nil, err
+	}
+	fwOnlineMu.Lock()
+	cur := loadFWCheckConfigLocked()
+	clean.LastNotifiedTag = cur.LastNotifiedTag
+	if clean.Frequency == cur.Frequency && clean.Weekday == cur.Weekday &&
+		clean.MonthDay == cur.MonthDay && clean.Time == cur.Time {
+		clean.LastRunDate = cur.LastRunDate
+	}
+	err = saveFWCheckConfigLocked(clean)
+	fwOnlineMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return getFWOnline(r)
 }
 
 func postFWOnlineCheck(r *http.Request) (any, error) {
