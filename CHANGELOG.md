@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.15.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-16 | Histórico 24 h + temperaturas, PXE wimboot con subida ISO, autodetector SAI USB, selector Examinar completo y auditoría Cloudflare |
 | **1.15.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Auto-actualizador JecoNAS Sync, bloqueo visual en tareas críticas, servidor PXE/iPXE, Boot Menu LCD y banner JecoNAS |
 | **1.14.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Corrección de arranque SSH, progreso LCD en disk-init y foco Win32 de bandeja |
 | **1.14.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Unidades y Volúmenes unificados, soporte SSD/TRIM, bloqueo concurrente de almacenamiento, arranque limpio y endurecimiento Cloudflare |
@@ -38,6 +39,15 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.15.1 — Histórico 24 h + temperaturas, PXE wimboot con subida ISO, autodetector SAI USB, selector Examinar completo y auditoría Cloudflare (2026-12-16)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Selector visual '📂 Examinar' completado en todos los campos de ruta restantes: recurso SMB de Windows en PXE (recorte automático de montaje), raíz FTP, mantenimiento Btrfs Scrub y botón físico Snapshot.
+- Pulido de PXE / iPXE: desplegable dinámico de interfaz LAN, subida en streaming de .iso (búfer 32 KiB) y borrado desde Red -> Servidor PXE, arranque de instalador Windows vía wimboot BIOS/UEFI (initrd --name), reglas nftables por interfaz y resincronización tras cambiar el puerto HTTP.
+- Botón físico frontal: selector dinámico de interfaz WireGuard (wgIfaces) en lugar de campo manual.
+- Mejoras SAI / UPS (NUT): autodetector USB (POST /api/power/ups/detect), opción de servidor NUT en red LAN :3493 (exposeLan + regla nftables), estado en Inicio y apagado seguro ante estado LB.
+- Histórico ligero de métricas (24 h) en anillo RAM de 1440 puntos (respaldo en /run tmpfs sin desgaste NAND), selector En vivo / 1 h / 6 h / 24 h y nueva gráfica de temperaturas CPU y Discos.
+- Auditoría Cloudflare de 4 fases: anti-inyección iPXE en nombres .iso, O_NOFOLLOW + verificación estricta de volumen en descargas PXE, bloqueo de renovación de sesión en /api/metrics/history, detección de IDs HTML duplicados y validación busybox ash -n.
 
 ## v1.15.0 — Auto-actualizador JecoNAS Sync, bloqueo visual en tareas críticas, servidor PXE/iPXE, Boot Menu LCD y banner JecoNAS (2026-12-04)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

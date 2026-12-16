@@ -8,6 +8,25 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.15.1",
+      "type": "patch",
+      "date": "2026-12-16",
+      "title": "Histórico 24 h + temperaturas, PXE wimboot con subida ISO, autodetector SAI USB, selector Examinar completo y auditoría Cloudflare",
+      "changes": [
+        "Selector visual '📂 Examinar' completado en todos los campos de ruta restantes: recurso SMB de Windows en PXE (recorte automático de montaje), raíz FTP, mantenimiento Btrfs Scrub y botón físico Snapshot.",
+        "Pulido de PXE / iPXE: desplegable dinámico de interfaz LAN, subida en streaming de .iso (búfer 32 KiB) y borrado desde Red -> Servidor PXE, arranque de instalador Windows vía wimboot BIOS/UEFI (initrd --name), reglas nftables por interfaz y resincronización tras cambiar el puerto HTTP.",
+        "Botón físico frontal: selector dinámico de interfaz WireGuard (wgIfaces) en lugar de campo manual.",
+        "Mejoras SAI / UPS (NUT): autodetector USB (POST /api/power/ups/detect), opción de servidor NUT en red LAN :3493 (exposeLan + regla nftables), estado en Inicio y apagado seguro ante estado LB.",
+        "Histórico ligero de métricas (24 h) en anillo RAM de 1440 puntos (respaldo en /run tmpfs sin desgaste NAND), selector En vivo / 1 h / 6 h / 24 h y nueva gráfica de temperaturas CPU y Discos.",
+        "Auditoría Cloudflare de 4 fases: anti-inyección iPXE en nombres .iso, O_NOFOLLOW + verificación estricta de volumen en descargas PXE, bloqueo de renovación de sesión en /api/metrics/history, detección de IDs HTML duplicados y validación busybox ash -n."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.15.0",
       "type": "minor",
       "date": "2026-12-04",

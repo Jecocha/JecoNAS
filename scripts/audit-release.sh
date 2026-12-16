@@ -67,8 +67,13 @@ top = Path(sys.argv[1])
 html_text = (top / "panel/web/index.html").read_text(encoding="utf-8")
 js_text = (top / "panel/web/app.js").read_text(encoding="utf-8")
 
-# Recoger todos los IDs estáticos en index.html y dinámicos creados en app.js
-html_ids = set(re.findall(r'\bid=["\']([A-Za-z0-9_-]+)["\']', html_text))
+# Recoger todos los IDs estáticos en index.html y verificar que no haya IDs duplicados
+raw_html_ids = re.findall(r'\bid=["\']([A-Za-z0-9_-]+)["\']', html_text)
+dup_ids = sorted({x for x in raw_html_ids if raw_html_ids.count(x) > 1})
+if dup_ids:
+    print("IDs duplicados en index.html:", ", ".join(dup_ids))
+    sys.exit(1)
+html_ids = set(raw_html_ids)
 dyn_ids = set(re.findall(r'\bid=["\']([A-Za-z0-9_-]+)["\']', js_text))
 dyn_ids.update(re.findall(r'\bid=([A-Za-z0-9_-]+)', js_text))
 dyn_ids.update(re.findall(r'\.id\s*=\s*["\']([A-Za-z0-9_-]+)["\']', js_text))
@@ -249,6 +254,13 @@ for cfg in [
 ]:
     if not os.path.isfile(rootfs + cfg):
         errs.append(f"Falta configuracion de servicio: {cfg}")
+
+nut_conf = os.path.join(rootfs, "etc/nut/nut.conf")
+if os.path.isdir(os.path.join(rootfs, "etc/nut")):
+    if not os.path.isfile(nut_conf) or "MODE=none" not in open(nut_conf, encoding="utf-8", errors="ignore").read():
+        errs.append("etc/nut/nut.conf no contiene MODE=none")
+    if (os.stat(os.path.join(rootfs, "etc/nut")).st_mode & 0o777) != 0o750:
+        errs.append("etc/nut no tiene permisos 0750")
 
 if errs:
     print("\n".join(errs))

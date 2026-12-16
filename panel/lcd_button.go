@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -870,6 +871,16 @@ func getLCDButtonConfig(r *http.Request) (any, error) {
 	lcdCfgMu.Lock()
 	ev := lastBtnEvent
 	lcdCfgMu.Unlock()
+	wgMu.Lock()
+	wgLoad()
+	wgIfaces := make([]string, 0, len(wg.Interfaces))
+	for _, iface := range wg.Interfaces {
+		if iface.Name != "" {
+			wgIfaces = append(wgIfaces, iface.Name)
+		}
+	}
+	wgMu.Unlock()
+	sort.Strings(wgIfaces)
 	return H{
 		"lcd":       st,
 		"backlight": st["backlight"],
@@ -877,6 +888,7 @@ func getLCDButtonConfig(r *http.Request) (any, error) {
 		"button":    bcfg,
 		"lastEvent": ev,
 		"mounts":    dataMounts(),
+		"wgIfaces":  wgIfaces,
 	}, nil
 }
 

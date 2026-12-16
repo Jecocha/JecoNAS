@@ -15,7 +15,9 @@ import (
 	"net/smtp"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -490,10 +492,10 @@ func alertMonitorLoop() {
 					notifyAlert("ups-ob", "ALERTA CORTE ELÉCTRICO SAI/UPS ("+st.Status+")",
 						fmt.Sprintf("El SAI está funcionando en batería (%d%%, autonomía aprox. %d min).\n", st.BatteryCharge, st.RuntimeSec/60))
 				}
-				if uc.AutoOff && st.BatteryCharge > 0 && st.BatteryCharge <= uc.MinBattery {
+				if shouldTriggerUPSShutdown(uc, st) {
 					upsLowCount++
 					if upsLowCount >= 2 {
-						logCmd(fmt.Sprintf("UPS batería baja (%d%% <= %d%%): iniciando apagado seguro", st.BatteryCharge, uc.MinBattery))
+						logCmd(fmt.Sprintf("UPS batería baja (%s, %d%% <= %d%%): iniciando apagado seguro", st.Status, st.BatteryCharge, uc.MinBattery))
 						lcdFlashMessage("! BATERIA BAJA", fmt.Sprintf("Apagando (%d%%)", st.BatteryCharge), 60*time.Second)
 						if c.Enabled && c.OnUPS {
 							notifyAlert("ups-shutdown", fmt.Sprintf("APAGADO DE EMERGENCIA SAI (%d%%)", st.BatteryCharge),
@@ -531,7 +533,18 @@ type UPSConfig struct {
 	Password   string `json:"password"`   // secret
 	MinBattery int    `json:"minBattery"` // % batería para apagado automático (ej: 20)
 	AutoOff    bool   `json:"autoOff"`
+	ExposeLAN  bool   `json:"exposeLan"`
 }
+
+type UPSUSBDevice struct {
+	VendorID        string `json:"vendorId"`
+	ProductID       string `json:"productId"`
+	Manufacturer    string `json:"manufacturer"`
+	Product         string `json:"product"`
+	SuggestedDriver string `json:"suggestedDriver"`
+}
+
+var upsMu sync.Mutex
 
 type UPSStatus struct {
 	Connected     bool    `json:"connected"`
@@ -612,11 +625,97 @@ func loadUPSConfig() UPSConfig {
 	return c
 }
 
+func shouldTriggerUPSShutdown(uc UPSConfig, st UPSStatus) bool {
+	if !uc.AutoOff || !st.Connected {
+		return false
+	}
+	onBat := strings.Contains(st.Status, "OB") || strings.Contains(st.Status, "LB")
+	if !onBat {
+		return false
+	}
+	if strings.Contains(st.Status, "LB") {
+		return true
+	}
+	return st.BatteryCharge > 0 && st.BatteryCharge <= uc.MinBattery
+}
+
+func upsBinInstalled() bool {
+	if mock {
+		return true
+	}
+	st, err := os.Stat(sysPath("/usr/bin/upsc"))
+	return err == nil && !st.IsDir()
+}
+
+func isUPSLanExposed() bool {
+	upsMu.Lock()
+	c := loadUPSConfig()
+	upsMu.Unlock()
+	return c.Mode == "usb" && c.ExposeLAN
+}
+
+func upsSuggestedDriverByVendor(vid string) string {
+	switch strings.ToLower(strings.TrimSpace(vid)) {
+	case "051d", "0463", "0764", "09ae", "050d", "0d9f":
+		return "usbhid-ups"
+	case "0665", "06da", "0001":
+		return "nutdrv_qx"
+	case "0f03":
+		return "blazer_usb"
+	default:
+		return ""
+	}
+}
+
+func detectUSBUPSDevices() []UPSUSBDevice {
+	if mock {
+		return []UPSUSBDevice{{
+			VendorID:        "051d",
+			ProductID:       "0002",
+			Manufacturer:    "American Power Conversion",
+			Product:         "Back-UPS XS 700U",
+			SuggestedDriver: "usbhid-ups",
+		}}
+	}
+	paths, _ := filepath.Glob(sysPath("/sys/bus/usb/devices/*/idVendor"))
+	sort.Strings(paths)
+	var out []UPSUSBDevice
+	seen := map[string]bool{}
+	for _, p := range paths {
+		dir := filepath.Dir(p)
+		vid := strings.ToLower(strings.TrimSpace(readFileTrim(p)))
+		drv := upsSuggestedDriverByVendor(vid)
+		if drv == "" {
+			continue
+		}
+		pid := strings.ToLower(strings.TrimSpace(readFileTrim(filepath.Join(dir, "idProduct"))))
+		mfg := strings.TrimSpace(readFileTrim(filepath.Join(dir, "manufacturer")))
+		prod := strings.TrimSpace(readFileTrim(filepath.Join(dir, "product")))
+		key := vid + ":" + pid + ":" + prod
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, UPSUSBDevice{
+			VendorID:        vid,
+			ProductID:       pid,
+			Manufacturer:    mfg,
+			Product:         prod,
+			SuggestedDriver: drv,
+		})
+	}
+	return out
+}
+
+func postUPSDetect(r *http.Request) (any, error) {
+	return H{"devices": detectUSBUPSDevices(), "installed": upsBinInstalled()}, nil
+}
+
 func upsPublicView() H {
 	c := loadUPSConfig()
 	hasPass := c.Password != ""
 	c.Password = ""
-	return H{"config": c, "hasPassword": hasPass, "status": readUPSStatus()}
+	return H{"config": c, "hasPassword": hasPass, "installed": upsBinInstalled(), "status": readUPSStatus()}
 }
 
 func upsStatusLabel(code string) string {
@@ -697,18 +796,16 @@ func getUPS(r *http.Request) (any, error) {
 	return upsPublicView(), nil
 }
 
-func postUPS(r *http.Request) (any, error) {
-	var req UPSConfig
-	if err := readJSON(r, &req); err != nil {
-		return nil, err
-	}
+func applyUPSConfigLocked(req UPSConfig) error {
+	upsMu.Lock()
+	defer upsMu.Unlock()
 	cur := loadUPSConfig()
 	if req.Password == "" {
 		req.Password = cur.Password
 	}
 	validModes := map[string]bool{"disabled": true, "usb": true, "netclient": true}
 	if !validModes[req.Mode] {
-		return nil, bad("modo SAI inválido")
+		return bad("modo SAI inválido")
 	}
 	if req.UPSName == "" {
 		req.UPSName = "ups"
@@ -729,25 +826,25 @@ func postUPS(r *http.Request) (any, error) {
 		req.Password = "nut-" + newID() + newID()
 	}
 	if req.MinBattery < 5 || req.MinBattery > 90 {
-		return nil, bad("batería mínima fuera de rango (5-90%%)")
+		return bad("batería mínima fuera de rango (5-90%%)")
 	}
 	if req.NetPort < 1 || req.NetPort > 65535 {
-		return nil, bad("puerto NUT inválido")
+		return bad("puerto NUT inválido")
 	}
 	validDrivers := map[string]bool{"usbhid-ups": true, "nutdrv_qx": true, "blazer_usb": true, "apcsmart": true}
 	if !validDrivers[req.Driver] {
-		return nil, bad("driver NUT no soportado")
+		return bad("driver NUT no soportado")
 	}
 	if !reNutName.MatchString(req.UPSName) || !reNutPort.MatchString(req.Port) || !reNutName.MatchString(req.User) || !reNutSecret.MatchString(req.Password) {
-		return nil, bad("caracteres inválidos en los parámetros del SAI (sin espacios ni saltos de línea)")
+		return bad("caracteres inválidos en los parámetros del SAI (sin espacios ni saltos de línea)")
 	}
 	if req.Mode == "netclient" {
 		if req.Host == "" || !reNutHost.MatchString(req.Host) {
-			return nil, bad("indica una IP o hostname válido para el servidor NUT remoto")
+			return bad("indica una IP o hostname válido para el servidor NUT remoto")
 		}
 	}
 	if err := saveJSON("ups.json", req); err != nil {
-		return nil, err
+		return err
 	}
 
 	// Generar ficheros de configuración de NUT 2.8.1 (/etc/nut/*) con propietario root:nut (0640)
@@ -763,7 +860,11 @@ func postUPS(r *http.Request) (any, error) {
 		_ = writeNutFile("/etc/nut/nut.conf", "MODE=standalone\n")
 		upsConf := fmt.Sprintf("[%s]\n\tdriver = %s\n\tport = %s\n\tdesc = \"JecoNAS Local USB UPS\"\n", req.UPSName, req.Driver, req.Port)
 		_ = writeNutFile("/etc/nut/ups.conf", upsConf)
-		_ = writeNutFile("/etc/nut/upsd.conf", "LISTEN 127.0.0.1 3493\n")
+		listenAddr := "127.0.0.1"
+		if req.ExposeLAN {
+			listenAddr = "0.0.0.0"
+		}
+		_ = writeNutFile("/etc/nut/upsd.conf", fmt.Sprintf("LISTEN %s 3493\n", listenAddr))
 		usersConf := fmt.Sprintf("[%s]\n\tpassword = %s\n\tupsmon primary\n", req.User, req.Password)
 		_ = writeNutFile("/etc/nut/upsd.users", usersConf)
 		shut := "/sbin/shutdown -h +0"
@@ -796,7 +897,21 @@ func postUPS(r *http.Request) (any, error) {
 			_, _ = run("systemctl", "restart", "nut-monitor")
 		}
 	}
-	return H{"ok": true, "status": readUPSStatus(), "hasPassword": req.Password != ""}, nil
+	return nil
+}
+
+func postUPS(r *http.Request) (any, error) {
+	var req UPSConfig
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	if err := applyUPSConfigLocked(req); err != nil {
+		return nil, err
+	}
+	refreshFirewallIfEnabled()
+	v := upsPublicView()
+	v["ok"] = true
+	return v, nil
 }
 
 

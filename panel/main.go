@@ -52,6 +52,7 @@ func main() {
 	authInit()
 	devLogInit()
 	ddnsInit()
+	metricsInit()
 	go cpuSampler()
 	go applySavedSpindown()
 	go alertMonitorLoop()
@@ -152,6 +153,8 @@ func buildAppMux() *http.ServeMux {
 	mux.HandleFunc("GET /s/{token}", handlePublicShareLink)
 	mux.HandleFunc("POST /s/{token}", handlePublicShareLink)
 	mux.HandleFunc("GET /pxe/boot.ipxe", handlePXEBootScript)
+	mux.HandleFunc("GET /pxe/wimboot", handlePXEWimbootDownload)
+	mux.HandleFunc("GET /pxe/win/{name}", handlePXEWinFileDownload)
 	mux.HandleFunc("GET /pxe/iso/{name}", handlePXEISODownload)
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
@@ -192,6 +195,7 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/devlog/download", handleDevLogDownload)
 	// INICIO + LCD & Botón Frontal
 	m.HandleFunc("GET /api/home", api(getHome))
+	m.HandleFunc("GET /api/metrics/history", api(getMetricsHistory))
 	m.HandleFunc("GET /api/topbar", api(getTopbar))
 	m.HandleFunc("GET /api/processes", api(getProcesses))
 	m.HandleFunc("GET /api/lcd", api(getLCD))
@@ -278,6 +282,9 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/pxe", api(getPXE))
 	m.HandleFunc("POST /api/pxe/config", api(postPXEConfig))
 	m.HandleFunc("POST /api/pxe/install", api(postPXEInstall))
+	m.HandleFunc("POST /api/pxe/upload", handlePXEISOUpload)
+	m.HandleFunc("POST /api/pxe/delete", api(postPXEISODelete))
+	m.HandleFunc("POST /api/pxe/wimboot/upload", handlePXEWimbootUpload)
 	// USUARIOS Y GRUPOS
 	m.HandleFunc("GET /api/users", api(getUsers))
 	m.HandleFunc("POST /api/users/add", api(postUserAdd))
@@ -398,6 +405,7 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/power/led", api(postLED))
 	m.HandleFunc("GET /api/power/ups", api(getUPS))
 	m.HandleFunc("POST /api/power/ups", api(postUPS))
+	m.HandleFunc("POST /api/power/ups/detect", api(postUPSDetect))
 	m.HandleFunc("POST /api/power/schedule", api(postPowerSchedule))
 }
 

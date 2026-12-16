@@ -393,16 +393,11 @@ SMARTDEF
 fi
 
 # Mantener servicios de comparticion de red, SSH y SAI desactivados hasta que el administrador los active
-for svc in ssh smbd nmbd samba-ad-dc nfs-server vsftpd rsync nut-server nut-monitor nut.target; do
+for svc in ssh smbd nmbd samba-ad-dc nfs-server vsftpd rsync nut-server nut-monitor nut.target nut-driver.target nut-driver-enumerator.service nut-driver-enumerator.path; do
     rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/${svc}.service" \
           "$ROOTFS/etc/systemd/system/multi-user.target.wants/${svc}"
     chroot "$ROOTFS" systemctl disable "$svc" >/dev/null 2>&1 || true
 done
-if [ -d "$ROOTFS/etc/nut" ]; then
-    echo "MODE=none" > "$ROOTFS/etc/nut/nut.conf"
-    chmod 0750 "$ROOTFS/etc/nut" 2>/dev/null || true
-    chown 0:nut "$ROOTFS/etc/nut" 2>/dev/null || true
-fi
 
 # Servicio systemd para Cliente PPPoE (desactivado por defecto hasta habilitarlo en RED)
 cat > "$ROOTFS/lib/systemd/system/jeconas-pppoe.service" <<'EOF'
@@ -442,13 +437,17 @@ done
 if [ -d "$ROOTFS/etc/nut" ]; then
     NUT_GID=$(awk -F: '$1=="nut"{print $3}' "$ROOTFS/etc/group")
     echo "MODE=none" > "$ROOTFS/etc/nut/nut.conf"
+    chmod 0750 "$ROOTFS/etc/nut" 2>/dev/null || true
     chmod 640 "$ROOTFS/etc/nut/"*.conf "$ROOTFS/etc/nut/upsd.users" 2>/dev/null || true
     if [ -n "$NUT_GID" ]; then
         chown "0:${NUT_GID}" "$ROOTFS/etc/nut" "$ROOTFS/etc/nut/"* 2>/dev/null || true
     fi
     rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/nut-server.service" \
           "$ROOTFS/etc/systemd/system/multi-user.target.wants/nut-monitor.service" \
-          "$ROOTFS/etc/systemd/system/multi-user.target.wants/nut.target"
+          "$ROOTFS/etc/systemd/system/multi-user.target.wants/nut.target" \
+          "$ROOTFS/etc/systemd/system/multi-user.target.wants/nut-driver.target" \
+          "$ROOTFS/etc/systemd/system/multi-user.target.wants/nut-driver-enumerator.service" \
+          "$ROOTFS/etc/systemd/system/multi-user.target.wants/nut-driver-enumerator.path"
 fi
 
 # Bloquear acceso por contraseña a root (usar admin + sudo) y configurar admin inicial en /etc/shadow

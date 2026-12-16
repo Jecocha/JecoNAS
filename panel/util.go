@@ -705,9 +705,9 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func isBackgroundPollPath(p string) bool {
 	switch p {
-	case "/api/topbar", "/api/home", "/api/session", "/api/logs/stream",
-		"/api/updates/status", "/api/wg/live", "/api/sessions/active",
-		"/api/tasks/progress":
+	case "/api/topbar", "/api/home", "/api/metrics/history", "/api/session",
+		"/api/logs/stream", "/api/updates/status", "/api/wg/live",
+		"/api/sessions/active", "/api/tasks/progress":
 		return true
 	}
 	return false

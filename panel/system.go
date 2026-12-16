@@ -40,6 +40,8 @@ var cpuStat = struct {
 	netTxHist     []float64
 	diskReadHist  []float64
 	diskWriteHist []float64
+	cpuTempHist   []float64
+	diskTempHist  []float64
 	netMap        map[string]*netSeries
 	diskMap       map[string]*diskSeries
 }{
@@ -50,6 +52,8 @@ var cpuStat = struct {
 	netTxHist:     []float64{0},
 	diskReadHist:  []float64{0},
 	diskWriteHist: []float64{0},
+	cpuTempHist:   []float64{0},
+	diskTempHist:  []float64{0},
 	netMap:        map[string]*netSeries{"all": {Rx: []float64{0}, Tx: []float64{0}}},
 	diskMap:       map[string]*diskSeries{"all": {Read: []float64{0}, Write: []float64{0}, ReadIOPS: []float64{0}, WriteIOPS: []float64{0}}},
 }
@@ -169,6 +173,9 @@ func cpuSampler() {
 	pNet := readNetByIface()
 	pDisk := readDiskByDev()
 	step := 0
+	var lastCPUTemp, lastDiskTemp float64
+	var sumCPU, sumRAM, sumSwap, sumNetRx, sumNetTx, sumDiskRd, sumDiskWr float64
+	nTicks := 0
 	for {
 		time.Sleep(2 * time.Second)
 		step++
@@ -255,11 +262,17 @@ func cpuSampler() {
 		pNet = curNet
 		pDisk = curDisk
 
+		if step == 1 || step%15 == 0 {
+			lastCPUTemp, lastDiskTemp = sampleThermalSummary(temps())
+		}
+
 		cpuStat.Lock()
 		cpuStat.pct = pct
 		cpuStat.hist = appendRing(cpuStat.hist, pct, 60)
 		cpuStat.ramHist = appendRing(cpuStat.ramHist, ramPct, 30)
 		cpuStat.swapHist = appendRing(cpuStat.swapHist, swapPct, 30)
+		cpuStat.cpuTempHist = appendRing(cpuStat.cpuTempHist, lastCPUTemp, 30)
+		cpuStat.diskTempHist = appendRing(cpuStat.diskTempHist, lastDiskTemp, 30)
 		for k, v := range netKBs {
 			s := cpuStat.netMap[k]
 			if s == nil {
@@ -299,6 +312,36 @@ func cpuSampler() {
 			cpuStat.diskWriteHist = append([]float64(nil), allD.Write...)
 		}
 		cpuStat.Unlock()
+
+		sumCPU += pct
+		sumRAM += ramPct
+		sumSwap += swapPct
+		if netAll, ok := netKBs["all"]; ok {
+			sumNetRx += netAll[0]
+			sumNetTx += netAll[1]
+		}
+		if diskAll, ok := diskStats["all"]; ok {
+			sumDiskRd += diskAll[0]
+			sumDiskWr += diskAll[1]
+		}
+		nTicks++
+		if nTicks >= 30 {
+			dn := float64(nTicks)
+			metricsRecordMinute(MetricsPoint{
+				TS:          time.Now().Unix(),
+				CPU:         sumCPU / dn,
+				RAM:         sumRAM / dn,
+				Swap:        sumSwap / dn,
+				NetRxKB:     sumNetRx / dn,
+				NetTxKB:     sumNetTx / dn,
+				DiskRdKB:    sumDiskRd / dn,
+				DiskWrKB:    sumDiskWr / dn,
+				CPUTempC:    lastCPUTemp,
+				MaxDiskTemp: lastDiskTemp,
+			})
+			sumCPU, sumRAM, sumSwap, sumNetRx, sumNetTx, sumDiskRd, sumDiskWr = 0, 0, 0, 0, 0, 0, 0
+			nTicks = 0
+		}
 	}
 }
 
@@ -708,6 +751,18 @@ func homeAppsSummary() []H {
 		out = append(out, H{"id": "router", "name": "Modo Router / Bridge", "status": topoLbl, "running": topoOn, "tab": "red", "subtab": topoSubtab})
 	}
 	out = append(out, H{"id": "backups", "name": "Copias Seguridad", "status": bkpLbl, "running": bkpCnt > 0, "tab": "almacenamiento", "subtab": "backups"})
+	if uc := loadUPSConfig(); uc.Mode != "disabled" {
+		ust := readUPSStatus()
+		upsLbl := "Sin comunicación"
+		if ust.Connected {
+			if strings.Contains(ust.Status, "OB") || strings.Contains(ust.Status, "LB") {
+				upsLbl = "Batería (" + strconv.Itoa(ust.BatteryCharge) + "%)"
+			} else {
+				upsLbl = "En línea (" + strconv.Itoa(ust.BatteryCharge) + "%)"
+			}
+		}
+		out = append(out, H{"id": "ups", "name": "SAI / UPS (NUT)", "status": upsLbl, "running": ust.Connected, "tab": "energia", "subtab": "ups"})
+	}
 	return out
 }
 
@@ -739,6 +794,8 @@ func getHome(r *http.Request) (any, error) {
 	netTx := append([]float64(nil), cpuStat.netTxHist...)
 	diskRd := append([]float64(nil), cpuStat.diskReadHist...)
 	diskWr := append([]float64(nil), cpuStat.diskWriteHist...)
+	cpuTempHist := append([]float64(nil), cpuStat.cpuTempHist...)
+	diskTempHist := append([]float64(nil), cpuStat.diskTempHist...)
 
 	netSeriesOut := make(map[string]H, len(cpuStat.netMap))
 	var netKeys []string
@@ -831,6 +888,7 @@ func getHome(r *http.Request) (any, error) {
 		"hostname": host, "model": model(), "kernel": kernel,
 		"cpuModel": cpuModel, "cpu": pct, "cpuHist": hist, "ramHist": ramHist, "swapHist": swapHist, "load": load,
 		"netRxHist": netRx, "netTxHist": netTx, "diskReadHist": diskRd, "diskWriteHist": diskWr,
+		"cpuTempHist": cpuTempHist, "diskTempHist": diskTempHist,
 		"netSeries": netSeriesOut, "netChoices": netChoices, "diskSeries": diskSeriesOut, "diskChoices": diskChoices,
 		"mem": memInfo(), "uptime": uptimeSec(), "time": time.Now().Format("2006-01-02 15:04:05 MST"),
 		"temps": temps(), "bays": bays, "extPorts": extPorts, "sampleIntervalSec": 2, "volumes": vols,

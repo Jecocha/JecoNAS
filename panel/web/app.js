@@ -11,7 +11,7 @@ let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
-let currentVersion = '1.11.1';
+let currentVersion = '1.15.1';
 let currentHostname = 'jeconas';
 function updatePageTitle(ver, host) {
   if (ver) currentVersion = ver;
@@ -120,6 +120,8 @@ let selectedWGPeers = new Set();
 let activeWGSubtab = 'ifaces';
 let currentClientConf = { config: '', filename: 'client.conf' };
 let cpuHistory = [];
+let homeRamHist = [], homeSwapHist = [], homeCpuTempHist = [], homeDiskTempHist = [];
+let homeMetricsRange = 'live', homeHistCache = null, homeHistLastFetchAt = 0;
 let homeNetSeries = {};
 let homeDiskSeries = {};
 let selectedHomeNet = 'all';
@@ -976,22 +978,10 @@ async function loadHome() {
 
     window.homeSampleIntervalSec = Number(h.sampleIntervalSec || 2);
     cpuHistory = h.cpuHist || [];
-    drawCpuChart();
-    const cpuLbl = document.getElementById('cpu-chart-lbl');
-    if (cpuLbl) cpuLbl.innerText = `Uso actual: ${Number(h.cpu || 0).toFixed(1)}%`;
-
-    const ramH = h.ramHist || [], swapH = h.swapHist || [];
-    const ramWin = Math.max(2, (ramH.length > 1 ? ramH.length - 1 : 30) * window.homeSampleIntervalSec);
-    drawMultiChart('ram-chart', [
-      { data: ramH, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.18)' },
-      { data: swapH, color: '#f59e0b', fill: 'rgba(245, 158, 11, 0.14)' }
-    ], { fixedMax: 100, windowSec: ramWin, formatY: v => Math.round(v) + '%' });
-    const ramLbl = document.getElementById('ram-chart-lbl');
-    if (ramLbl) {
-      const ramNow = ramH.length ? ramH[ramH.length - 1] : 0;
-      const swapNow = swapH.length ? swapH[swapH.length - 1] : 0;
-      ramLbl.innerText = `RAM ${ramNow.toFixed(1)}%  |  Swap ${swapNow.toFixed(1)}%`;
-    }
+    homeRamHist = h.ramHist || [];
+    homeSwapHist = h.swapHist || [];
+    homeCpuTempHist = h.cpuTempHist || [];
+    homeDiskTempHist = h.diskTempHist || [];
 
     homeNetSeries = h.netSeries || { all: { rx: h.netRxHist || [], tx: h.netTxHist || [] } };
     const netSel = document.getElementById('home-net-sel');
@@ -1004,7 +994,6 @@ async function loadHome() {
       if (homeNetSeries[selectedHomeNet]) netSel.value = selectedHomeNet;
       else { selectedHomeNet = 'all'; netSel.value = 'all'; }
     }
-    drawHomeNetChart();
 
     homeDiskSeries = h.diskSeries || { all: { read: h.diskReadHist || [], write: h.diskWriteHist || [] } };
     const diskSel = document.getElementById('home-disk-sel');
@@ -1017,7 +1006,12 @@ async function loadHome() {
       if (homeDiskSeries[selectedHomeDisk]) diskSel.value = selectedHomeDisk;
       else { selectedHomeDisk = 'all'; diskSel.value = 'all'; }
     }
-    drawHomeDiskChart();
+
+    if (homeMetricsRange === 'live') {
+      renderHomeChartsFromLive(h);
+    } else if (!homeHistCache || (Date.now() - homeHistLastFetchAt >= 30000)) {
+      fetchAndRenderMetricsHistory(homeMetricsRange);
+    }
 
     const updBadge = document.getElementById('top-updates-badge');
     if (updBadge) {
@@ -1035,6 +1029,7 @@ async function loadHome() {
 }
 
 function onHomeNetChange() {
+  if (homeMetricsRange !== 'live') return;
   const sel = document.getElementById('home-net-sel');
   if (sel) selectedHomeNet = sel.value || 'all';
   drawHomeNetChart();
@@ -1109,6 +1104,7 @@ function drawHomeNetChart() {
 }
 
 function onHomeDiskChange() {
+  if (homeMetricsRange !== 'live') return;
   const sel = document.getElementById('home-disk-sel');
   if (sel) selectedHomeDisk = sel.value || 'all';
   drawHomeDiskChart();
@@ -1179,6 +1175,137 @@ function renderBays(bays) {
       <div class="bay-meta" style="color:var(--accent-text);">${esc((b.members || []).join(', ') || (b.system ? 'SO / Arranque' : 'Libre'))}</div>
     </div>`;
   }).join('');
+}
+
+function drawHomeTempChart() {
+  const cpuT = homeCpuTempHist || [], dskT = homeDiskTempHist || [];
+  const winSec = Math.max(2, (Math.max(cpuT.length, dskT.length) > 1 ? Math.max(cpuT.length, dskT.length) - 1 : 30) * (window.homeSampleIntervalSec || 2));
+  drawMultiChart('temp-chart', [
+    { data: cpuT, color: '#f97316', fill: 'rgba(249, 115, 22, 0.16)' },
+    { data: dskT, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.12)' }
+  ], { fixedMax: 90, windowSec: winSec, formatY: v => Math.round(v) + '°C' });
+  const lbl = document.getElementById('temp-chart-lbl');
+  if (lbl) {
+    const cNow = cpuT.length ? cpuT[cpuT.length - 1] : 0;
+    const dNow = dskT.length ? dskT[dskT.length - 1] : 0;
+    lbl.innerText = `CPU ${cNow.toFixed(1)}°C  |  Máx. Disco ${dNow.toFixed(1)}°C`;
+  }
+}
+
+function syncHomeChartSelectorsMode() {
+  const isLive = homeMetricsRange === 'live';
+  const netSel = document.getElementById('home-net-sel');
+  const diskSel = document.getElementById('home-disk-sel');
+  if (netSel) {
+    netSel.disabled = !isLive;
+    netSel.title = isLive ? '' : 'El histórico muestra el total LAN agregado';
+    netSel.value = isLive ? (homeNetSeries[selectedHomeNet] ? selectedHomeNet : 'all') : 'all';
+  }
+  if (diskSel) {
+    diskSel.disabled = !isLive;
+    diskSel.title = isLive ? '' : 'El histórico muestra el total de discos agregado';
+    diskSel.value = isLive ? (homeDiskSeries[selectedHomeDisk] ? selectedHomeDisk : 'all') : 'all';
+  }
+}
+
+function renderHomeChartsFromLive(h) {
+  syncHomeChartSelectorsMode();
+  drawCpuChart();
+  const cpuLbl = document.getElementById('cpu-chart-lbl');
+  if (cpuLbl) {
+    const cNow = h ? Number(h.cpu || 0) : (cpuHistory.length ? Number(cpuHistory[cpuHistory.length - 1]) : 0);
+    cpuLbl.innerText = `Uso actual: ${cNow.toFixed(1)}%`;
+  }
+  const ramH = homeRamHist || [], swapH = homeSwapHist || [];
+  const ramWin = Math.max(2, (ramH.length > 1 ? ramH.length - 1 : 30) * (window.homeSampleIntervalSec || 2));
+  drawMultiChart('ram-chart', [
+    { data: ramH, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.18)' },
+    { data: swapH, color: '#f59e0b', fill: 'rgba(245, 158, 11, 0.14)' }
+  ], { fixedMax: 100, windowSec: ramWin, formatY: v => Math.round(v) + '%' });
+  const ramLbl = document.getElementById('ram-chart-lbl');
+  if (ramLbl) {
+    const ramNow = ramH.length ? ramH[ramH.length - 1] : 0;
+    const swapNow = swapH.length ? swapH[swapH.length - 1] : 0;
+    ramLbl.innerText = `RAM ${ramNow.toFixed(1)}%  |  Swap ${swapNow.toFixed(1)}%`;
+  }
+  drawHomeNetChart();
+  drawHomeDiskChart();
+  drawHomeTempChart();
+}
+
+function renderHomeChartsFromHistory(d) {
+  if (!d) return;
+  syncHomeChartSelectorsMode();
+  const winSec = Number(d.windowSec || 3600);
+  const pts = Number(d.pointCount || 0);
+  const cpuA = d.cpu || [], ramA = d.ram || [], swapA = d.swap || [];
+  const rxA = d.netRx || [], txA = d.netTx || [], rdA = d.diskRead || [], wrA = d.diskWrite || [];
+  const ctA = d.cpuTemp || [], dtA = d.diskTemp || [];
+  const maxOf = arr => arr.length ? Math.max(...arr) : 0;
+  const avgOf = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+
+  drawMultiChart('cpu-chart', [{ data: cpuA, color: '#38bdf8', fill: 'rgba(2, 132, 199, 0.2)' }], {
+    fixedMax: 100, windowSec: winSec, formatY: v => Math.round(v) + '%'
+  });
+  const cpuLbl = document.getElementById('cpu-chart-lbl');
+  if (cpuLbl) {
+    cpuLbl.innerText = pts < 2
+      ? `Recopilando muestras históricas (${d.range}, 1/min)...`
+      : `Histórico ${d.range}: media ${avgOf(cpuA).toFixed(1)}% · máx ${maxOf(cpuA).toFixed(1)}%`;
+  }
+
+  drawMultiChart('ram-chart', [
+    { data: ramA, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.18)' },
+    { data: swapA, color: '#f59e0b', fill: 'rgba(245, 158, 11, 0.14)' }
+  ], { fixedMax: 100, windowSec: winSec, formatY: v => Math.round(v) + '%' });
+  const ramLbl = document.getElementById('ram-chart-lbl');
+  if (ramLbl) ramLbl.innerText = `RAM media ${avgOf(ramA).toFixed(1)}% (máx ${maxOf(ramA).toFixed(1)}%) | Swap ${avgOf(swapA).toFixed(1)}%`;
+
+  drawMultiChart('net-chart', [
+    { data: rxA, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.16)' },
+    { data: txA, color: '#22c55e', fill: 'rgba(34, 197, 94, 0.12)' }
+  ], { windowSec: winSec, niceFn: niceRateCeiling, formatY: formatRateAxisKB });
+  const netLbl = document.getElementById('net-chart-lbl');
+  if (netLbl) netLbl.innerText = `Histórico LAN (${d.range}): ↓ máx ${formatRateKB(maxOf(rxA))}  |  ↑ máx ${formatRateKB(maxOf(txA))}`;
+
+  drawMultiChart('disk-chart', [
+    { data: rdA, color: '#a855f7', fill: 'rgba(168, 85, 247, 0.16)' },
+    { data: wrA, color: '#f59e0b', fill: 'rgba(245, 158, 11, 0.12)' }
+  ], { windowSec: winSec, niceFn: niceRateCeiling, formatY: formatRateAxisKB });
+  const dskLbl = document.getElementById('disk-chart-lbl');
+  if (dskLbl) dskLbl.innerText = `Histórico E/S (${d.range}): Lectura máx ${formatRateKB(maxOf(rdA))}  |  Escritura máx ${formatRateKB(maxOf(wrA))}`;
+
+  drawMultiChart('temp-chart', [
+    { data: ctA, color: '#f97316', fill: 'rgba(249, 115, 22, 0.16)' },
+    { data: dtA, color: '#38bdf8', fill: 'rgba(56, 189, 248, 0.12)' }
+  ], { fixedMax: 90, windowSec: winSec, formatY: v => Math.round(v) + '°C' });
+  const tempLbl = document.getElementById('temp-chart-lbl');
+  if (tempLbl) tempLbl.innerText = `Histórico ${d.range}: CPU máx ${maxOf(ctA).toFixed(1)}°C  |  Disco máx ${maxOf(dtA).toFixed(1)}°C`;
+}
+
+async function fetchAndRenderMetricsHistory(rng) {
+  try {
+    const d = await req('/api/metrics/history?range=' + encodeURIComponent(rng));
+    homeHistCache = d;
+    if (homeMetricsRange === rng) renderHomeChartsFromHistory(d);
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    homeHistLastFetchAt = Date.now();
+  }
+}
+
+function setHomeMetricsRange(rng) {
+  if (!['live', '1h', '6h', '24h'].includes(rng)) rng = 'live';
+  homeMetricsRange = rng;
+  document.querySelectorAll('#metrics-range-bar [data-mrange]').forEach(b => {
+    b.classList.toggle('primary', b.dataset.mrange === rng);
+  });
+  if (rng === 'live') {
+    renderHomeChartsFromLive(null);
+  } else {
+    fetchAndRenderMetricsHistory(rng);
+  }
 }
 
 function drawCpuChart() {
@@ -1260,11 +1387,20 @@ function drawMultiChart(id, series, opts = 0) {
   ctx.fillText(fmtY(0), padL - 6, padT + ph - 2);
 
   // X axis time ticks
+  const fmtTimeTick = sec => {
+    if (sec <= 0) return '0s';
+    if (sec >= 7200) {
+      const hrs = sec / 3600;
+      return (Number.isInteger(hrs) ? hrs : hrs.toFixed(1)) + 'h';
+    }
+    if (sec >= 120) return Math.round(sec / 60) + 'm';
+    return Math.round(sec) + 's';
+  };
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
-  ctx.fillText('-' + winSec + 's', padL, padT + ph + 4);
+  ctx.fillText('-' + fmtTimeTick(winSec), padL, padT + ph + 4);
   ctx.textAlign = 'center';
-  ctx.fillText('-' + Math.round(winSec / 2) + 's', padL + pw / 2, padT + ph + 4);
+  ctx.fillText('-' + fmtTimeTick(winSec / 2), padL + pw / 2, padT + ph + 4);
   ctx.textAlign = 'right';
   ctx.fillText('Ahora', padL + pw, padT + ph + 4);
 }
@@ -1420,7 +1556,20 @@ async function loadLCDButtonConfig() {
       document.getElementById('btn-long-sec').value = b.longSec || 3;
       document.getElementById('btn-usb-dest').value = b.usbDest || '/data/usb-backup';
       document.getElementById('btn-snap-mount').value = b.snapMount || '/data';
-      document.getElementById('btn-wg-iface').value = b.wgIface || 'wg0';
+      const wgSel = document.getElementById('btn-wg-iface');
+      if (wgSel) {
+        const realList = Array.isArray(r.wgIfaces) ? [...r.wgIfaces] : [];
+        const list = [...realList];
+        const rawSaved = (b.wgIface || '').trim();
+        let selectedWg = rawSaved || (realList[0] || 'wg0');
+        if (list.length === 0 && !list.includes(selectedWg)) {
+          wgSel.innerHTML = `<option value="${esc(selectedWg)}">${esc(selectedWg)} (sin configurar)</option>`;
+        } else {
+          if (!list.includes(selectedWg)) list.unshift(selectedWg);
+          wgSel.innerHTML = list.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+        }
+        wgSel.value = selectedWg;
+      }
       document.getElementById('btn-wol-mac').value = b.wolMac || '';
       document.getElementById('btn-script').value = b.script || '';
     }
@@ -5159,7 +5308,7 @@ async function loadPower() {
     }
 
     // SAI / UPS (NUT)
-    if (p.ups) renderUPS(p.ups.config, p.ups.status, p.ups.hasPassword);
+    if (p.ups) renderUPS(p.ups.config, p.ups.status, p.ups.hasPassword, p.ups.installed);
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -5186,7 +5335,7 @@ async function savePowerSchedule(e) {
   } catch (err) { toast(err.message, 'err'); }
 }
 
-function renderUPS(c, st, hasPass) {
+function renderUPS(c, st, hasPass, installed) {
   if (c) {
     document.getElementById('ups-mode').value = c.mode || 'disabled';
     document.getElementById('ups-driver').value = c.driver || 'usbhid-ups';
@@ -5199,7 +5348,15 @@ function renderUPS(c, st, hasPass) {
     passEl.placeholder = hasPass ? '•••••••• (guardada)' : 'Clave NUT (autogenerada si vacío)';
     document.getElementById('ups-autooff').checked = c.autoOff !== false;
     document.getElementById('ups-minbat').value = c.minBattery || 20;
+    const expEl = document.getElementById('ups-expose-lan');
+    if (expEl) expEl.checked = !!c.exposeLan;
     toggleUPSInputs();
+  }
+  const msgEl = document.getElementById('ups-detect-msg');
+  if (msgEl && installed === false) {
+    msgEl.style.display = 'block';
+    msgEl.style.color = 'var(--danger)';
+    msgEl.innerText = '⚠ Paquetes NUT (nut-client / nut-server) no detectados en el sistema.';
   }
   if (st) {
     const tag = document.getElementById('ups-status-tag');
@@ -5215,6 +5372,16 @@ function renderUPS(c, st, hasPass) {
     const bar = document.getElementById('ups-bat-bar');
     bar.style.width = (st.connected ? st.batteryCharge : 0) + '%';
     bar.className = 'prog-fill ' + (st.batteryCharge > 40 ? 'green' : (st.batteryCharge > 20 ? 'amber' : 'red'));
+    const errRow = document.getElementById('ups-error-row');
+    if (errRow) {
+      if (!st.connected && st.error) {
+        errRow.style.display = 'block';
+        errRow.innerText = 'Detalle: ' + st.error;
+      } else {
+        errRow.style.display = 'none';
+        errRow.innerText = '';
+      }
+    }
   }
 }
 
@@ -5240,11 +5407,54 @@ function toggleUPSInputs() {
   document.getElementById('ups-driver-wrap').style.display = mode === 'usb' ? 'block' : 'none';
   document.getElementById('ups-net-wrap').style.display = mode === 'netclient' ? 'flex' : 'none';
   document.getElementById('ups-auth-wrap').style.display = active ? 'flex' : 'none';
+  const expWrap = document.getElementById('ups-expose-wrap');
+  if (expWrap) expWrap.style.display = mode === 'usb' ? 'flex' : 'none';
   const sc = document.getElementById('ups-status-col');
   if (sc) sc.style.display = active ? 'block' : 'none';
   const grid = document.getElementById('ups-grid');
   if (grid) grid.className = active ? 'grid-2' : '';
   setSubtabDot('dot-pwr-ups', active ? 'on' : '');
+}
+
+async function detectUSBUPS() {
+  const msgEl = document.getElementById('ups-detect-msg');
+  try {
+    const r = await req('/api/power/ups/detect', { method: 'POST', body: '{}' });
+    const devs = (r && r.devices) || [];
+    if (r && r.installed === false) {
+      if (msgEl) {
+        msgEl.style.display = 'block';
+        msgEl.style.color = 'var(--danger)';
+        msgEl.innerText = '⚠ Paquetes NUT (nut-client / nut-server) no instalados en el sistema.';
+      }
+      toast('Faltan paquetes NUT en el sistema', 'err');
+      return;
+    }
+    if (!devs.length) {
+      if (msgEl) {
+        msgEl.style.display = 'block';
+        msgEl.style.color = 'var(--text-dim)';
+        msgEl.innerText = 'No se detectó ningún SAI USB compatible conectado.';
+      }
+      toast('Sin SAI USB detectado', 'warn');
+      return;
+    }
+    const d = devs[0];
+    const modeEl = document.getElementById('ups-mode');
+    const drvEl = document.getElementById('ups-driver');
+    if (drvEl && d.suggestedDriver) drvEl.value = d.suggestedDriver;
+    if (modeEl && modeEl.value !== 'usb') {
+      modeEl.value = 'usb';
+      toggleUPSInputs();
+    }
+    const label = `${d.manufacturer || 'USB'} ${d.product || d.vendorId + ':' + d.productId} (${d.vendorId}:${d.productId}) → driver ${d.suggestedDriver}`;
+    if (msgEl) {
+      msgEl.style.display = 'block';
+      msgEl.style.color = 'var(--accent-text)';
+      msgEl.innerText = 'Detectado: ' + label + ' — Pulsa "Guardar SAI / NUT" para aplicar.';
+    }
+    toast('SAI USB detectado: ' + (d.product || d.vendorId), 'ok');
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 async function saveUPS(e) {
@@ -5259,6 +5469,7 @@ async function saveUPS(e) {
     password: document.getElementById('ups-pass').value,
     autoOff: document.getElementById('ups-autooff').checked,
     minBattery: parseInt(document.getElementById('ups-minbat').value) || 20,
+    exposeLan: !!document.getElementById('ups-expose-lan')?.checked,
   };
   try {
     await req('/api/power/ups', { method: 'POST', body: JSON.stringify(payload) });
@@ -5443,6 +5654,7 @@ function initDelegatedActions() {
         case 'led-set': setLED(actEl.dataset.name, parseInt(actEl.dataset.br, 10) || 0, actEl.dataset.trig); break;
         case 'fw-apply': applyFirmware(); break;
         case 'fw-discard': discardFirmware(); break;
+        case 'pxe-del': deletePXEISO(actEl.dataset.name); break;
       }
       return;
     }
@@ -5613,6 +5825,10 @@ const TASK_LABELS = {
   '/api/firmware/online/download': 'Descargar firmware desde GitHub',
   '/api/pxe/install': 'Instalar componentes PXE / iPXE',
   '/api/pxe/config': 'Configurar servidor PXE / iPXE',
+  '/api/pxe/upload': 'Subir imagen .iso para PXE',
+  '/api/pxe/delete': 'Eliminar imagen .iso de PXE',
+  '/api/pxe/wimboot/upload': 'Subir binario wimboot iPXE',
+  '/api/power/ups/detect': 'Detectar SAI/UPS USB',
 };
 
 const TASKS_BLOCKING = new Set([
@@ -5833,9 +6049,25 @@ async function loadPXE() {
     const tag = document.getElementById('pxe-status-tag');
     const ibtn = document.getElementById('btn-pxe-install');
     const burl = document.getElementById('pxe-boot-url');
+    const wbtn = document.getElementById('btn-pxe-wimboot');
+    const wstat = document.getElementById('pxe-win-status');
     if (en) en.checked = !!c.enabled;
     if (idir) idir.value = c.isoDir || '/data';
-    if (ifc) ifc.value = c.iface || '';
+    if (ifc) {
+      const ifaces = ((r && r.ifaces) || []).filter(i => i && i.iface && i.iface !== 'lo');
+      const opts = ['<option value="">Todas (auto)</option>'];
+      const seen = new Set(['']);
+      ifaces.forEach(i => {
+        seen.add(i.iface);
+        const ips = (i.addrs || []).map(a => String(a).split('/')[0]).filter(a => a && !a.includes(':')).join(', ');
+        opts.push(`<option value="${esc(i.iface)}">${esc(i.iface)}${ips ? ' (' + esc(ips) + ')' : ''}</option>`);
+      });
+      if (c.iface && !seen.has(c.iface)) {
+        opts.push(`<option value="${esc(c.iface)}">${esc(c.iface)}</option>`);
+      }
+      ifc.innerHTML = opts.join('');
+      ifc.value = c.iface || '';
+    }
     if (smb) smb.value = c.winSmbShare || '';
     if (tag) {
       tag.className = 'status-tag ' + (r.active ? 'status-green' : (c.enabled ? 'status-yellow' : ''));
@@ -5843,15 +6075,169 @@ async function loadPXE() {
     }
     if (ibtn) ibtn.style.display = r.installed ? 'none' : 'inline-flex';
     if (burl) burl.innerText = r.bootURL ? ('Menú iPXE: ' + r.bootURL) : '';
+    if (wbtn) wbtn.innerText = r.wimbootInstalled ? '✓ Actualizar wimboot' : '⬆ Subir wimboot';
+    if (wstat) {
+      if (c.winSmbShare) {
+        wstat.style.display = 'inline-block';
+        if (r.wimbootInstalled && r.winFilesReady) {
+          wstat.className = 'status-tag status-green';
+          wstat.innerText = 'Windows wimboot listo';
+        } else {
+          wstat.className = 'status-tag status-yellow';
+          const lacks = [];
+          if (!r.wimbootInstalled) lacks.push('binario wimboot');
+          if (!r.winFilesReady && Array.isArray(r.winFilesMissing) && r.winFilesMissing.length) {
+            lacks.push(r.winFilesMissing.join(', '));
+          }
+          wstat.innerText = 'Falta: ' + (lacks.join(' + ') || 'archivos Windows');
+        }
+      } else if (r.wimbootInstalled) {
+        wstat.style.display = 'inline-block';
+        wstat.className = 'status-tag status-green';
+        wstat.innerText = 'wimboot listo';
+      } else {
+        wstat.style.display = 'none';
+      }
+    }
     setSubtabDot('dot-net-pxe', r.active ? 'on' : '');
 
     const isos = (r && r.isos) || [];
+    const pxeBase = String(r.bootURL || '').replace(/\/pxe\/boot\.ipxe$/, '') || (r.lanIP ? ('http://' + String(r.lanIP)) : '');
     const tb = document.querySelector('#table-pxe-isos tbody');
     if (tb) {
       tb.innerHTML = isos.length
-        ? isos.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>${formatBytes(Number(x.sizeBytes || 0))}</td><td><code>http://${esc(r.lanIP || '')}${esc(x.urlPath || '')}</code></td></tr>`).join('')
-        : '<tr><td colspan="3" style="color:var(--text-dim);">No hay archivos .iso en la carpeta configurada</td></tr>';
+        ? isos.map(x => `<tr>
+            <td><b>${esc(x.name)}</b></td>
+            <td>${formatBytes(Number(x.sizeBytes || 0))}</td>
+            <td><code>${esc(pxeBase)}${esc(x.urlPath || '')}</code></td>
+            <td><button type="button" class="wb-btn danger" style="padding:2px 8px; font-size:11px;" data-act="pxe-del" data-name="${esc(x.name)}">Eliminar</button></td>
+          </tr>`).join('')
+        : '<tr><td colspan="4" style="color:var(--text-dim);">No hay archivos .iso en la carpeta configurada</td></tr>';
     }
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+let pxeUploading = false;
+
+function uploadPXEISO(inp) {
+  const file = inp && inp.files && inp.files[0];
+  if (!file) return;
+  if (pxeUploading) {
+    inp.value = '';
+    toast('Ya hay una subida PXE en curso', 'warn');
+    return;
+  }
+  if (!file.name.toLowerCase().endsWith('.iso')) {
+    inp.value = '';
+    toast('Solo se permiten archivos con extensión .iso', 'err');
+    return;
+  }
+  pxeUploading = true;
+  const isoDir = (document.getElementById('pxe-iso-dir')?.value || '').trim();
+  const wrap = document.getElementById('pxe-upload-wrap');
+  const txt = document.getElementById('pxe-upload-txt');
+  const bar = document.getElementById('pxe-upload-bar');
+  if (wrap) wrap.style.display = 'block';
+  if (txt) txt.innerText = `Subiendo ${file.name} (0%)...`;
+  if (bar) bar.style.width = '0%';
+
+  const fd = new FormData();
+  if (isoDir) fd.append('dir', isoDir);
+  fd.append('file', file);
+
+  const tid = typeof taskStart === 'function' ? taskStart('POST', '/api/pxe/upload') : 0;
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/pxe/upload', true);
+  xhr.withCredentials = true;
+  xhr.setRequestHeader('X-JN', '1');
+  xhr.upload.onprogress = ev => {
+    if (!ev.lengthComputable) return;
+    const pct = Math.min(99, Math.round((ev.loaded * 100) / ev.total));
+    if (bar) bar.style.width = pct + '%';
+    if (txt) txt.innerText = `Subiendo ${file.name} (${formatBytes(ev.loaded)} / ${formatBytes(ev.total)}) — ${pct}%`;
+    if (tid) taskUpdate(tid, pct, `${formatBytes(ev.loaded)} / ${formatBytes(ev.total)}`);
+  };
+  const cleanup = () => {
+    pxeUploading = false;
+    inp.value = '';
+    if (wrap) wrap.style.display = 'none';
+  };
+  xhr.onload = async () => {
+    cleanup();
+    let resp = {};
+    try { resp = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+    if (xhr.status === 401) {
+      if (tid) taskEnd(tid, 'err', 'Sesión expirada');
+      clearSessionState();
+      showModal('modal-login');
+      return;
+    }
+    if (xhr.status >= 200 && xhr.status < 300) {
+      if (tid) taskEnd(tid, 'ok', file.name);
+      toast('Imagen ISO subida: ' + file.name, 'ok');
+      await loadPXE();
+      if (isoDir) {
+        const idir = document.getElementById('pxe-iso-dir');
+        if (idir && idir.value !== isoDir) {
+          idir.value = isoDir;
+          toast('Carpeta modificada: pulsa "Guardar y aplicar PXE" para actualizar el menú iPXE', 'warn');
+        }
+      }
+    } else {
+      const msg = resp.error || ('Error HTTP ' + xhr.status);
+      if (tid) taskEnd(tid, 'err', msg);
+      toast(msg, 'err');
+    }
+  };
+  xhr.onerror = () => {
+    cleanup();
+    if (tid) taskEnd(tid, 'err', 'Error de red');
+    toast('Error de red subiendo ISO', 'err');
+  };
+  xhr.onabort = () => {
+    cleanup();
+    if (tid) taskEnd(tid, 'err', 'Subida cancelada');
+  };
+  xhr.ontimeout = () => {
+    cleanup();
+    if (tid) taskEnd(tid, 'err', 'Tiempo de espera agotado');
+    toast('Tiempo de espera agotado subiendo ISO', 'err');
+  };
+  xhr.send(fd);
+}
+
+async function uploadPXEWimboot(inp) {
+  const file = inp && inp.files && inp.files[0];
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) {
+    inp.value = '';
+    toast('El binario wimboot no puede superar los 4 MiB', 'err');
+    return;
+  }
+  const btn = document.getElementById('btn-pxe-wimboot');
+  if (btn) btn.disabled = true;
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    await req('/api/pxe/wimboot/upload', { method: 'POST', body: fd });
+    toast('Binario wimboot instalado correctamente', 'ok');
+    loadPXE();
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+    inp.value = '';
+  }
+}
+
+async function deletePXEISO(name) {
+  if (!name) return;
+  const ok = await uiConfirm('Eliminar ISO PXE', `¿Eliminar permanentemente "${name}" de la carpeta de ISOs?`, true);
+  if (!ok) return;
+  try {
+    await req('/api/pxe/delete', { method: 'POST', body: JSON.stringify({ name }) });
+    toast('ISO eliminada: ' + name, 'ok');
+    loadPXE();
   } catch (e) { toast(e.message, 'err'); }
 }
 

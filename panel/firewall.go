@@ -164,6 +164,22 @@ func renderFirewallNft(cfg FirewallConfig, ports PanelPortsConf) string {
 		if cfg.AllowPanelPorts {
 			fmt.Fprintf(&b, "    tcp dport { %d, %d } accept\n", ports.HTTPPort, ports.HTTPSPort)
 		}
+		if isPXEEnabled() {
+			if pxeIf := pxeFirewallIface(); pxeIf != "" {
+				fmt.Fprintf(&b, "    iifname %q udp dport { 67, 69, 4011 } accept\n", pxeIf)
+				if !cfg.AllowPanelPorts && !cfg.AllowLAN {
+					fmt.Fprintf(&b, "    iifname %q tcp dport %d accept\n", pxeIf, ports.HTTPPort)
+				}
+			} else {
+				b.WriteString("    udp dport { 67, 69, 4011 } accept\n")
+				if !cfg.AllowPanelPorts && !cfg.AllowLAN {
+					fmt.Fprintf(&b, "    tcp dport %d accept\n", ports.HTTPPort)
+				}
+			}
+		}
+		if isUPSLanExposed() {
+			b.WriteString("    tcp dport 3493 accept\n")
+		}
 		if cfg.AllowLAN {
 			b.WriteString("    ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } accept\n")
 			b.WriteString("    ip6 saddr fe80::/10 accept\n")

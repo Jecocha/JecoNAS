@@ -129,6 +129,9 @@ func postPanelPorts(r *http.Request) (any, error) {
 	portsMu.Unlock()
 
 	refreshFirewallIfEnabled()
+	if req.HTTPPort != prev.HTTPPort {
+		resyncPXEConfigIfActive()
+	}
 
 	host := r.Host
 	if hOnly, _, err := net.SplitHostPort(host); err == nil {

@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.15.0 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.15.0">
-  <link rel="stylesheet" href="style.css?v=1.15.0">
+  <title>JecoNAS OS 1.15.1 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.15.1">
+  <link rel="stylesheet" href="style.css?v=1.15.1">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.15.0</span>
+      <span class="badge" id="top-version">1.15.1</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px; white-space:nowrap;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -68,7 +68,7 @@
           <div class="wb-card-header">SISTEMA</div>
           <div class="wb-card-body">
             <div class="kv-list">
-              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.12.0</span></div>
+              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.15.1</span></div>
               <div class="kv-row"><span class="k">Kernel:</span><span class="v" id="sys-kernel">-</span></div>
               <div class="kv-row"><span class="k">Arquitectura:</span><span class="v" id="sys-arch">armhf (ARMv7)</span></div>
               <div class="kv-row"><span class="k" id="sys-cpu-lbl">CPU SoC:</span><span class="v" id="sys-cpumodel">Armada 370 1.2GHz</span></div>
@@ -141,6 +141,15 @@
         </div>
       </div>
 
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+        <span style="font-size:11px; font-weight:700; color:var(--text-dim); text-transform:uppercase; letter-spacing:0.5px;">Monitor de Recursos</span>
+        <div id="metrics-range-bar" style="display:flex; gap:4px;">
+          <button type="button" class="wb-btn primary" data-mrange="live" onclick="setHomeMetricsRange('live')" style="padding:2px 8px; font-size:11px;">En vivo</button>
+          <button type="button" class="wb-btn" data-mrange="1h" onclick="setHomeMetricsRange('1h')" style="padding:2px 8px; font-size:11px;">1 h</button>
+          <button type="button" class="wb-btn" data-mrange="6h" onclick="setHomeMetricsRange('6h')" style="padding:2px 8px; font-size:11px;">6 h</button>
+          <button type="button" class="wb-btn" data-mrange="24h" onclick="setHomeMetricsRange('24h')" style="padding:2px 8px; font-size:11px;">24 h</button>
+        </div>
+      </div>
       <div class="grid-2">
         <!-- Gráfica de CPU en vivo -->
         <div class="wb-card">
@@ -193,6 +202,15 @@
             <canvas id="disk-chart" width="460" height="115" style="width: 100%; height: 115px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
             <div id="disk-chart-lbl" style="font-size:10px; color:var(--text-dim); margin-top:4px; font-family:var(--font-mono);">-</div>
           </div>
+        </div>
+      </div>
+      <div class="wb-card" style="margin-top:12px;">
+        <div class="wb-card-header">
+          <span>TEMPERATURAS (CPU Y DISCOS · °C)</span>
+          <span id="temp-chart-lbl" style="font-size:10px; color:var(--accent-text); font-family:var(--font-mono);">-</span>
+        </div>
+        <div class="wb-card-body">
+          <canvas id="temp-chart" width="940" height="115" style="width: 100%; height: 115px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
         </div>
       </div>
       </div> <!-- /home-panel-overview -->
@@ -370,7 +388,7 @@
                     <div class="form-group" id="btn-param-snap" style="display:none;"><label>Volumen Snapshot:</label><div style="display:flex; gap:6px;"><input type="text" id="btn-snap-mount" class="form-control" value="/data"><button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('btn-snap-mount')">📂 Examinar</button></div></div>
                   </div>
                   <div class="form-row">
-                    <div class="form-group" id="btn-param-wg" style="display:none;"><label>Interfaz WireGuard:</label><input type="text" id="btn-wg-iface" class="form-control" value="wg0"></div>
+                    <div class="form-group" id="btn-param-wg" style="display:none;"><label>Interfaz WireGuard:</label><select id="btn-wg-iface" class="form-control"><option value="wg0">wg0</option></select></div>
                     <div class="form-group" id="btn-param-wol" style="display:none;"><label>MAC Wake-on-LAN:</label><input type="text" id="btn-wol-mac" class="form-control" placeholder="AA:BB:CC:DD:EE:FF"></div>
                   </div>
                   <div class="form-group" id="btn-param-script" style="display:none; margin-bottom:0;">
@@ -1298,7 +1316,9 @@
                 </div>
                 <div class="form-group">
                   <label>Interfaz LAN (opcional):</label>
-                  <input type="text" id="pxe-iface" class="form-control" placeholder="Todas (auto)">
+                  <select id="pxe-iface" class="form-control">
+                    <option value="">Todas (auto)</option>
+                  </select>
                 </div>
                 <div class="form-group">
                   <label>Recurso SMB instalador Windows (opcional):</label>
@@ -1306,6 +1326,7 @@
                     <input type="text" id="pxe-win-smb" class="form-control" placeholder="Ej: ISOs/Windows">
                     <button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('pxe-win-smb', { stripMount: true })">📂 Examinar</button>
                   </div>
+                  <div style="font-size:10px; color:var(--text-dim); margin-top:3px;">Ruta relativa al volumen (requiere <code>boot/bcd</code>, <code>boot/boot.sdi</code> y <code>sources/boot.wim</code>).</div>
                 </div>
               </div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1314,10 +1335,25 @@
               </div>
             </form>
             <div style="margin-top:14px;">
-              <div style="font-size:11px; font-weight:700; color:var(--text-dim); text-transform:uppercase; margin-bottom:6px;">Imágenes ISO detectadas en el menú iPXE</div>
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+                <div style="font-size:11px; font-weight:700; color:var(--text-dim); text-transform:uppercase;">Imágenes ISO detectadas en el menú iPXE</div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                  <input type="file" id="pxe-iso-file" accept=".iso" style="display:none;" onchange="uploadPXEISO(this)">
+                  <button type="button" class="wb-btn" onclick="document.getElementById('pxe-iso-file').click()">⬆ Subir .iso</button>
+                  <input type="file" id="pxe-wimboot-file" style="display:none;" onchange="uploadPXEWimboot(this)">
+                  <button type="button" class="wb-btn" id="btn-pxe-wimboot" onclick="document.getElementById('pxe-wimboot-file').click()" title="Sube el binario wimboot de iPXE para arrancar instaladores Windows">⬆ Subir wimboot</button>
+                  <span id="pxe-win-status" class="status-tag" style="display:none; font-size:10px;"></span>
+                </div>
+              </div>
+              <div id="pxe-upload-wrap" style="display:none; margin-bottom:8px;">
+                <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-dim); margin-bottom:3px;">
+                  <span id="pxe-upload-txt">Subiendo...</span>
+                </div>
+                <div class="prog-bar"><div class="prog-fill" id="pxe-upload-bar" style="width:0%;"></div></div>
+              </div>
               <table class="wb-table" id="table-pxe-isos">
-                <thead><tr><th>Archivo ISO</th><th>Tamaño</th><th>URL HTTP iPXE</th></tr></thead>
-                <tbody><tr><td colspan="3" style="color:var(--text-dim);">Sin archivos .iso detectados</td></tr></tbody>
+                <thead><tr><th>Archivo ISO</th><th>Tamaño</th><th>URL HTTP iPXE</th><th>Acciones</th></tr></thead>
+                <tbody><tr><td colspan="4" style="color:var(--text-dim);">Sin archivos .iso detectados</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -2542,7 +2578,10 @@
       <div class="wb-card">
         <div class="wb-card-header">
           <span>GESTIÓN DE SAI / UPS (NUT)</span>
-          <span class="status-tag" id="ups-status-tag">DESACTIVADO</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button type="button" class="wb-btn" id="btn-ups-detect" onclick="detectUSBUPS()">🔍 Detectar SAI USB</button>
+            <span class="status-tag" id="ups-status-tag">DESACTIVADO</span>
+          </div>
         </div>
         <div class="wb-card-body">
           <div id="ups-grid" class="grid-2" style="align-items:start;">
@@ -2555,8 +2594,10 @@
                 <div class="kv-row"><span class="k">Carga Aplicada / Voltaje:</span><span class="v" id="ups-load-v">-</span></div>
               </div>
               <div class="prog-bar"><div class="prog-fill green" id="ups-bat-bar" style="width:0%;"></div></div>
+              <div id="ups-error-row" style="font-size:11px; color:var(--danger); margin-top:6px; display:none;"></div>
             </div>
             <div>
+              <div id="ups-detect-msg" style="font-size:11px; color:var(--text-dim); margin-bottom:8px; display:none;"></div>
               <form onsubmit="saveUPS(event)">
                 <div class="form-row">
                   <div class="form-group">
@@ -2597,6 +2638,7 @@
                       <input type="number" id="ups-minbat" class="form-control" style="width:60px;" value="20" min="5" max="90">
                     </div>
                   </div>
+                  <label class="form-check" id="ups-expose-wrap" style="display:none; margin-top:4px;"><input type="checkbox" id="ups-expose-lan"> Compartir SAI en red LAN (servidor NUT :3493)</label>
                 </div>
               </form>
             </div>
@@ -3930,6 +3972,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.15.0"></script>
+  <script src="app.js?v=1.15.1"></script>
 </body>
 </html>
