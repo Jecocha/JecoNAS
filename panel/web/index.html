@@ -367,7 +367,7 @@
                   <div style="font-weight:600; font-size:11px; color:var(--accent-text); margin-bottom:6px;">Parámetros de las Acciones</div>
                   <div class="form-row">
                     <div class="form-group" id="btn-param-usb" style="display:none;"><label>Carpeta destino Copia USB:</label><div style="display:flex; gap:6px;"><input type="text" id="btn-usb-dest" class="form-control" value="/data/usb-backup"><button type="button" class="wb-btn" onclick="openFolderPicker('btn-usb-dest')">📂 Examinar</button></div></div>
-                    <div class="form-group" id="btn-param-snap" style="display:none;"><label>Volumen Snapshot:</label><input type="text" id="btn-snap-mount" class="form-control" value="/data"></div>
+                    <div class="form-group" id="btn-param-snap" style="display:none;"><label>Volumen Snapshot:</label><div style="display:flex; gap:6px;"><input type="text" id="btn-snap-mount" class="form-control" value="/data"><button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('btn-snap-mount')">📂 Examinar</button></div></div>
                   </div>
                   <div class="form-row">
                     <div class="form-group" id="btn-param-wg" style="display:none;"><label>Interfaz WireGuard:</label><input type="text" id="btn-wg-iface" class="form-control" value="wg0"></div>
@@ -629,7 +629,7 @@
               <div id="maint-scrub-wrap" style="display:none; flex:2; gap:8px; flex-wrap:wrap; align-items:flex-end;">
                 <div class="form-group" style="max-width:110px; margin:0;"><label>Día mes (1-28):</label><input type="number" id="maint-scrub-day" class="form-control" min="1" max="28" value="1"></div>
                 <div class="form-group" style="max-width:110px; margin:0;"><label>Hora:</label><input type="time" id="maint-scrub-hour" class="form-control" value="04:00"></div>
-                <div class="form-group" style="max-width:190px; margin:0;"><label>Volumen (vacío=todos):</label><input type="text" id="maint-scrub-mount" class="form-control" placeholder="/data"></div>
+                <div class="form-group" style="max-width:270px; margin:0;"><label>Volumen (vacío=todos):</label><div style="display:flex; gap:6px;"><input type="text" id="maint-scrub-mount" class="form-control" placeholder="/data"><button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('maint-scrub-mount')">📂 Examinar</button></div></div>
               </div>
               <div class="form-group" style="flex:1; font-size:11px; color:var(--text-dim);" id="maint-scrub-last">Último Scrub: Nunca</div>
               <div class="form-group" style="flex:0 0 auto;"><button type="submit" class="wb-btn primary">Guardar Mantenimiento</button></div>
@@ -1293,7 +1293,7 @@
                   <label>Carpeta con archivos .iso:</label>
                   <div style="display:flex; gap:6px;">
                     <input type="text" id="pxe-iso-dir" class="form-control" placeholder="/data/ISOs" required>
-                    <button type="button" class="wb-btn" onclick="openFolderPicker('pxe-iso-dir', 'Selecciona carpeta con ISOs PXE')">Examinar</button>
+                    <button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('pxe-iso-dir')">📂 Examinar</button>
                   </div>
                 </div>
                 <div class="form-group">
@@ -1302,7 +1302,10 @@
                 </div>
                 <div class="form-group">
                   <label>Recurso SMB instalador Windows (opcional):</label>
-                  <input type="text" id="pxe-win-smb" class="form-control" placeholder="Ej: ISOs/Windows">
+                  <div style="display:flex; gap:6px;">
+                    <input type="text" id="pxe-win-smb" class="form-control" placeholder="Ej: ISOs/Windows">
+                    <button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('pxe-win-smb', { stripMount: true })">📂 Examinar</button>
+                  </div>
                 </div>
               </div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1466,7 +1469,10 @@
               <form onsubmit="saveFTPConfig(event)" style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
                 <div class="form-group" style="margin:0; min-width:220px;">
                   <label>Directorio Raíz FTP:</label>
-                  <input type="text" id="ftp-root" class="form-control" placeholder="/data">
+                  <div style="display:flex; gap:6px;">
+                    <input type="text" id="ftp-root" class="form-control" placeholder="/data">
+                    <button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('ftp-root')">📂 Examinar</button>
+                  </div>
                 </div>
                 <label class="form-check" style="margin-bottom:6px;"><input type="checkbox" id="ftp-write" checked> Permitir escritura</label>
                 <label class="form-check" style="margin-bottom:6px;"><input type="checkbox" id="ftp-chroot" checked> Enjaular usuarios (chroot)</label>

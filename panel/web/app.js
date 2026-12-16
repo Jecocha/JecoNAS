@@ -7795,12 +7795,22 @@ function confirmFolderPicker() {
   const chosen = fpSelectedDir || fpCurrentDir;
   const inp = document.getElementById(fpTargetInputId);
   if (inp && chosen) {
+    let val = chosen;
+    if (fpOpts.stripMount) {
+      const rootM = (document.getElementById('fp-volume-select')?.value || '').replace(/\/+$/, '');
+      if (rootM && val === rootM) {
+        val = '';
+      } else if (rootM && val.startsWith(rootM + '/')) {
+        val = val.slice(rootM.length + 1);
+      }
+      val = val.replace(/^\/+/, '');
+    }
     if (fpOpts.appendComma) {
       const existing = inp.value.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
-      if (!existing.includes(chosen)) existing.push(chosen);
+      if (val && !existing.includes(val)) existing.push(val);
       inp.value = existing.join(', ');
     } else {
-      inp.value = chosen;
+      inp.value = val;
     }
   }
   closeModal('modal-folder-picker');
