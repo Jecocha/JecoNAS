@@ -218,9 +218,7 @@ func syncShareConfigs() error {
 
 	_ = syncQuotasAndDfreeHelperLocked()
 	_ = writeSys("/etc/samba/smb.conf", sb.String(), 0o644)
-	if !mock {
-		_, _ = run("systemctl", "try-reload-or-restart", "smbd")
-	}
+	reloadServiceIfActive("smbd")
 
 	// 2. NFS (/etc/exports) — root_squash por defecto para seguridad LAN
 	var nb strings.Builder
@@ -272,9 +270,7 @@ func syncShareConfigs() error {
 		rb.WriteString("list = yes\n\n")
 	}
 	_ = writeSys("/etc/rsyncd.conf", rb.String(), 0o644)
-	if !mock {
-		_, _ = run("systemctl", "try-reload-or-restart", "rsync")
-	}
+	reloadServiceIfActive("rsync")
 
 	// 4. FTP (/etc/vsftpd.conf)
 	_ = syncVsftpd()
@@ -314,10 +310,47 @@ utf8_filesystem=YES
 	if err := writeSys("/etc/vsftpd.conf", cfg, 0o644); err != nil {
 		return err
 	}
-	if !mock {
-		_, _ = run("systemctl", "try-reload-or-restart", "vsftpd")
-	}
+	reloadServiceIfActive("vsftpd")
 	return nil
+}
+
+func reloadServiceIfActive(svc string) {
+	if mock {
+		return
+	}
+	if _, err := run("systemctl", "is-active", "--quiet", svc); err == nil {
+		_ = withRaidResyncThrottled(func() error {
+			_, e := runCtx(60*time.Second, "", "systemctl", "try-reload-or-restart", svc)
+			return e
+		})
+	}
+}
+
+// pruneOrphanedSharesForMount elimina carpetas compartidas huérfanas al borrar/desmontar un volumen.
+func pruneOrphanedSharesForMount(mount string) int {
+	cleanMount := filepath.Clean(strings.TrimSpace(mount))
+	if cleanMount == "" || cleanMount == "/" || cleanMount == "." {
+		return 0
+	}
+	sharesMu.Lock()
+	defer sharesMu.Unlock()
+	loadShares()
+	kept := make([]ShareFolder, 0, len(shares))
+	removed := 0
+	for _, s := range shares {
+		sp := filepath.Clean(strings.TrimSpace(s.Path))
+		if sp == cleanMount || strings.HasPrefix(sp, cleanMount+"/") {
+			removed++
+			continue
+		}
+		kept = append(kept, s)
+	}
+	if removed > 0 {
+		shares = kept
+		_ = saveJSON("shares.json", shares)
+		_ = syncShareConfigs()
+	}
+	return removed
 }
 
 var (
@@ -555,11 +588,25 @@ func postShareService(r *http.Request) (any, error) {
 
 	sharesMu.Lock()
 	defer sharesMu.Unlock()
-	if req.Enable {
-		_, err := runCtx(90*time.Second, "", "systemctl", "enable", "--now", req.Service)
-		return H{"ok": err == nil}, err
-	}
-	_, err := runCtx(90*time.Second, "", "systemctl", "disable", "--now", req.Service)
+	enOut, _ := run("systemctl", "is-enabled", req.Service)
+	isEnabled := strings.TrimSpace(enOut) == "enabled"
+	var err error
+	_ = withRaidResyncThrottled(func() error {
+		if req.Enable {
+			if isEnabled {
+				_, err = runCtx(120*time.Second, "", "systemctl", "start", req.Service)
+			} else {
+				_, err = runCtx(120*time.Second, "", "systemctl", "enable", "--now", req.Service)
+			}
+			return err
+		}
+		if !isEnabled {
+			_, err = runCtx(120*time.Second, "", "systemctl", "stop", req.Service)
+		} else {
+			_, err = runCtx(120*time.Second, "", "systemctl", "disable", "--now", req.Service)
+		}
+		return err
+	})
 	return H{"ok": err == nil}, err
 }
 

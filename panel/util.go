@@ -23,10 +23,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
-	"runtime"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -150,6 +151,55 @@ func runCtx(timeout time.Duration, stdin string, name string, args ...string) (s
 		devLogAdd("SRV", "INFO", "CMD", sanitizeCmdForDevLog(name, args), "")
 	}
 	return out.String(), nil
+}
+
+func hasActiveRaidResync(mdstat string) bool {
+	for _, line := range strings.Split(mdstat, "\n") {
+		if strings.Contains(line, "resync") || strings.Contains(line, "recovery") || strings.Contains(line, "reshape") {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	raidThrottleMu   sync.Mutex
+	raidThrottleRef  int
+	raidThrottleOrig string
+)
+
+// withRaidResyncThrottled limita temporalmente dev.raid.speed_limit_max durante resync
+// para que systemctl/shares no sufran timeouts en el SoC mononúcleo Armada 370.
+func withRaidResyncThrottled(fn func() error) error {
+	if !mock {
+		const sysPathMax = "/proc/sys/dev/raid/speed_limit_max"
+		mdBytes, _ := os.ReadFile("/proc/mdstat")
+		if hasActiveRaidResync(string(mdBytes)) {
+			if curBytes, err := os.ReadFile(sysPathMax); err == nil {
+				cur := strings.TrimSpace(string(curBytes))
+				curVal, _ := strconv.Atoi(cur)
+				raidThrottleMu.Lock()
+				if curVal > 10000 {
+					if raidThrottleRef == 0 {
+						raidThrottleOrig = cur
+						_ = os.WriteFile(sysPathMax, []byte("10000\n"), 0o644)
+					}
+					raidThrottleRef++
+					defer func() {
+						raidThrottleMu.Lock()
+						raidThrottleRef--
+						if raidThrottleRef == 0 && raidThrottleOrig != "" {
+							_ = os.WriteFile(sysPathMax, []byte(raidThrottleOrig+"\n"), 0o644)
+							raidThrottleOrig = ""
+						}
+						raidThrottleMu.Unlock()
+					}()
+				}
+				raidThrottleMu.Unlock()
+			}
+		}
+	}
+	return fn()
 }
 
 func isMutating(name string, args []string) bool {
@@ -915,19 +965,69 @@ func postAdminPassword(r *http.Request) (any, error) {
 // ---------------------------------------------------------------- TLS autofirmado (con IP SANs locales y renovación automática)
 
 var (
-	tlsCertMu  sync.RWMutex
-	activeCert *tls.Certificate
+	tlsCertMu        sync.RWMutex
+	activeCert       *tls.Certificate
+	tlsCertIPCheckAt time.Time
 )
 
+func currentLocalNonLoopbackIPs() []net.IP {
+	ips := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+	if addrs, e := net.InterfaceAddrs(); e == nil {
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
+				ips = append(ips, ipn.IP)
+			}
+		}
+	}
+	return ips
+}
+
+func certCoversIPv4s(leaf *x509.Certificate, ips []net.IP) bool {
+	if leaf == nil {
+		return false
+	}
+	have := make(map[string]bool, len(leaf.IPAddresses))
+	for _, ip := range leaf.IPAddresses {
+		if v4 := ip.To4(); v4 != nil {
+			have[v4.String()] = true
+		}
+	}
+	for _, ip := range ips {
+		if v4 := ip.To4(); v4 != nil && !v4.IsLoopback() && !have[v4.String()] {
+			return false
+		}
+	}
+	return true
+}
+
 func getActiveCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	now := time.Now()
 	tlsCertMu.RLock()
 	c := activeCert
+	lastChk := tlsCertIPCheckAt
 	tlsCertMu.RUnlock()
-	if c != nil {
+	if c != nil && (now.Sub(lastChk) < 15*time.Second || mock) {
 		return c, nil
+	}
+	if c != nil && len(c.Certificate) > 0 {
+		tlsCertMu.Lock()
+		tlsCertIPCheckAt = now
+		tlsCertMu.Unlock()
+		if _, acmeOK := loadACMECertIfValid(); !acmeOK {
+			if leaf, err := x509.ParseCertificate(c.Certificate[0]); err == nil {
+				if time.Now().Add(30*24*time.Hour).Before(leaf.NotAfter) && certCoversIPv4s(leaf, currentLocalNonLoopbackIPs()) {
+					return c, nil
+				}
+			}
+		} else {
+			return c, nil
+		}
 	}
 	nc, err := loadOrCreateCert()
 	if err != nil {
+		if c != nil {
+			return c, nil
+		}
 		return nil, err
 	}
 	return &nc, nil
@@ -997,14 +1097,7 @@ func generateLeafCertSignedByCA(caCert *x509.Certificate, caKey *ecdsa.PrivateKe
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	ips := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
-	if addrs, e := net.InterfaceAddrs(); e == nil {
-		for _, a := range addrs {
-			if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
-				ips = append(ips, ipn.IP)
-			}
-		}
-	}
+	ips := currentLocalNonLoopbackIPs()
 	tpl := x509.Certificate{
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: host, Organization: []string{"JecoNAS"}},
@@ -1034,6 +1127,7 @@ func generateLeafCertSignedByCA(caCert *x509.Certificate, caKey *ecdsa.PrivateKe
 	if err == nil {
 		tlsCertMu.Lock()
 		activeCert = &c
+		tlsCertIPCheckAt = time.Now()
 		tlsCertMu.Unlock()
 	}
 	return c, err
@@ -1043,6 +1137,7 @@ func loadOrCreateCert() (tls.Certificate, error) {
 	if ac, ok := loadACMECertIfValid(); ok {
 		tlsCertMu.Lock()
 		activeCert = &ac
+		tlsCertIPCheckAt = time.Now()
 		tlsCertMu.Unlock()
 		return ac, nil
 	}
@@ -1054,13 +1149,14 @@ func loadOrCreateCert() (tls.Certificate, error) {
 	key := filepath.Join(dataDir, "tls.key")
 	if c, err := tls.LoadX509KeyPair(crt, key); err == nil && len(c.Certificate) > 0 {
 		if leaf, e := x509.ParseCertificate(c.Certificate[0]); e == nil {
-			if time.Now().Add(30*24*time.Hour).Before(leaf.NotAfter) && leaf.CheckSignatureFrom(caCert) == nil {
+			if time.Now().Add(30*24*time.Hour).Before(leaf.NotAfter) && leaf.CheckSignatureFrom(caCert) == nil && (mock || certCoversIPv4s(leaf, currentLocalNonLoopbackIPs())) {
 				tlsCertMu.Lock()
 				activeCert = &c
+				tlsCertIPCheckAt = time.Now()
 				tlsCertMu.Unlock()
 				return c, nil
 			}
-			log.Printf("certificado TLS caducado o no firmado por la CA local; regenerando...")
+			log.Printf("certificado TLS caducado, sin IP actual o no firmado por la CA local; regenerando...")
 		}
 	}
 	return generateLeafCertSignedByCA(caCert, caKey)

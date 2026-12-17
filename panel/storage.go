@@ -495,9 +495,10 @@ func mdDetail(name string) map[string]string {
 // ---------------------------------------------------------------- btrfs
 
 type Volume struct {
-	Mount          string `json:"mount"`
-	Source         string `json:"source"`
-	Label          string `json:"label"`
+	Mount          string   `json:"mount"`
+	Source         string   `json:"source"`
+	Devices        []string `json:"devices,omitempty"`
+	Label          string   `json:"label"`
 	UUID           string `json:"uuid"`
 	Fstype         string `json:"fstype"`
 	IsBtrfs        bool   `json:"isBtrfs"`
@@ -628,13 +629,15 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 					continue
 				}
 				if fst == "btrfs" && d.UUID != "" {
+					devPath := "/dev/" + d.Name
 					if idx, ok := idxByUUID[d.UUID]; ok {
 						// En JBOD Btrfs multi-disco, lsblk solo informa mountpoint en uno de los miembros
+						vs[idx].Devices = append(vs[idx].Devices, devPath)
 						if trimOK {
 							vs[idx].TrimSupported = true
 						}
 						if !vs[idx].Mounted && d.Mountpoint != "" {
-							vs[idx].Source = "/dev/" + d.Name
+							vs[idx].Source = devPath
 							vs[idx].Dev = d.Name
 							vs[idx].Mount = d.Mountpoint
 							vs[idx].Mounted = true
@@ -643,7 +646,7 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 					} else {
 						sz, _ := d.Size.Int64()
 						v := Volume{
-							Source: "/dev/" + d.Name, Dev: d.Name, Label: d.Label, UUID: d.UUID,
+							Source: devPath, Devices: []string{devPath}, Dev: d.Name, Label: d.Label, UUID: d.UUID,
 							Fstype: "btrfs", IsBtrfs: true, Removable: tran == "usb",
 							TrimSupported: trimOK, TrimRaidWarn: mdRaid56SSDWarn[d.Name],
 							Mount: d.Mountpoint, Mounted: d.Mountpoint != "", Size: uint64(sz),
@@ -656,8 +659,9 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 					}
 				} else if fst != "btrfs" {
 					sz, _ := d.Size.Int64()
+					devPath := "/dev/" + d.Name
 					v := Volume{
-						Source: "/dev/" + d.Name, Dev: d.Name, Label: d.Label, UUID: d.UUID,
+						Source: devPath, Devices: []string{devPath}, Dev: d.Name, Label: d.Label, UUID: d.UUID,
 						Fstype: fst, IsBtrfs: false, Removable: tran == "usb",
 						TrimSupported: trimOK, TrimRaidWarn: mdRaid56SSDWarn[d.Name],
 						Mount: d.Mountpoint, Mounted: d.Mountpoint != "", Size: uint64(sz),
@@ -1882,6 +1886,76 @@ func postCreateVolume(r *http.Request) (any, error) {
 	return H{"steps": steps}, nil
 }
 
+var reBtrfsDevPath = regexp.MustCompile(`\bpath\s+(/dev/\S+)`)
+
+func parseBtrfsShowDevices(out string) []string {
+	var devs []string
+	seen := map[string]bool{}
+	for _, m := range reBtrfsDevPath.FindAllStringSubmatch(out, -1) {
+		p := filepath.Clean(m[1])
+		if strings.HasPrefix(p, "/dev/") && !seen[p] {
+			seen[p] = true
+			devs = append(devs, p)
+		}
+	}
+	return devs
+}
+
+func btrfsVolumeMemberDevs(vol *Volume, allDevs []lsblkDev) []string {
+	seen := map[string]bool{}
+	var out []string
+	addDev := func(p string) {
+		p = filepath.Clean(strings.TrimSpace(p))
+		if !strings.HasPrefix(p, "/dev/") {
+			return
+		}
+		base := strings.TrimPrefix(p, "/dev/")
+		if isSystemArray(base) || !reDevOrPart.MatchString(base) || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	if vol != nil {
+		addDev(vol.Source)
+		for _, p := range vol.Devices {
+			addDev(p)
+		}
+		if vol.UUID != "" {
+			if entries, err := os.ReadDir("/sys/fs/btrfs/" + vol.UUID + "/devices"); err == nil {
+				for _, e := range entries {
+					addDev("/dev/" + e.Name())
+				}
+			}
+			if bOut, err := run("btrfs", "filesystem", "show", vol.UUID); err == nil {
+				for _, p := range parseBtrfsShowDevices(bOut) {
+					addDev(p)
+				}
+			}
+			var walk func(ds []lsblkDev)
+			walk = func(ds []lsblkDev) {
+				for _, d := range ds {
+					if d.UUID == vol.UUID {
+						addDev("/dev/" + d.Name)
+					}
+					walk(d.Children)
+				}
+			}
+			walk(allDevs)
+		}
+	}
+	return out
+}
+
+func wipeBtrfsDeviceAndSuperblock(devPath string, wipeBtrfsMagic bool) {
+	_, _ = run("wipefs", "-a", devPath)
+	if wipeBtrfsMagic {
+		// Borrar el superbloque primario Btrfs en offset 64 KiB por si wipefs deja trazas tras expandir
+		_, _ = run("dd", "if=/dev/zero", "of="+devPath, "bs=4096", "seek=16", "count=1", "conv=notrunc,fsync")
+		_, _ = run("wipefs", "-a", devPath)
+	}
+}
+
 // postDeleteVolume: desmonta y borra un volumen Btrfs (incluidos JBOD y Single)
 func postDeleteVolume(r *http.Request) (any, error) {
 	rel, err := acquireStorageOp("eliminar volumen")
@@ -1898,8 +1972,9 @@ func postDeleteVolume(r *http.Request) (any, error) {
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
+	allDevs := lsblk()
 	var vol *Volume
-	for _, v := range volumes() {
+	for _, v := range volumesFrom(allDevs) {
 		if (req.UUID != "" && v.UUID == req.UUID) || (req.Label != "" && v.Label == req.Label) {
 			vc := v
 			vol = &vc
@@ -1923,25 +1998,21 @@ func postDeleteVolume(r *http.Request) (any, error) {
 		mockDeleteVolume(vol.UUID)
 		return H{"ok": true}, nil
 	}
+	// Recoger TODOS los dispositivos miembro antes de desmontar (incluye discos añadidos con btrfs device add)
+	memberDevs := btrfsVolumeMemberDevs(vol, allDevs)
 	if vol.Mounted {
 		if _, err := run("umount", vol.Mount); err != nil {
 			return nil, fmt.Errorf("no se pudo desmontar %s: %w", vol.Mount, err)
 		}
 	}
 	fstabRemove(vol.UUID, vol.Mount)
-	// Limpiar todos los discos que compartan el mismo UUID Btrfs (para JBOD multidisco)
-	if vol.UUID != "" {
-		var walk func(ds []lsblkDev)
-		walk = func(ds []lsblkDev) {
-			for _, d := range ds {
-				if d.UUID == vol.UUID {
-					_, _ = run("wipefs", "-a", "/dev/"+d.Name)
-				}
-				walk(d.Children)
-			}
-		}
-		walk(lsblk())
+	if vol.Mount != "" {
+		pruneOrphanedSharesForMount(vol.Mount)
 	}
+	for _, devPath := range memberDevs {
+		wipeBtrfsDeviceAndSuperblock(devPath, vol.IsBtrfs)
+	}
+	_, _ = run("udevadm", "settle", "--timeout=5")
 	return H{"ok": true}, nil
 }
 
@@ -1993,6 +2064,9 @@ func postDeleteArray(r *http.Request) (any, error) {
 				}
 			}
 			fstabRemove(v.UUID, v.Mount)
+			if v.Mount != "" {
+				pruneOrphanedSharesForMount(v.Mount)
+			}
 		}
 	}
 	if _, err := run("mdadm", "--stop", "/dev/"+req.Name); err != nil {

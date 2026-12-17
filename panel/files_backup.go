@@ -104,6 +104,7 @@ func resolveSafeDataPathInMounts(raw string, allowMountRoot bool, mounts []strin
 func getFilesList(r *http.Request) (any, error) {
 	mounts := readableDataMounts()
 	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	allowFallback := r.URL.Query().Get("fallback") == "1"
 	if reqPath == "" {
 		if len(mounts) == 0 {
 			return H{"mounts": mounts, "current": "", "entries": []FileEntry{}}, nil
@@ -113,7 +114,25 @@ func getFilesList(r *http.Request) (any, error) {
 
 	clean, hostDir, err := resolveSafeReadableDataPath(reqPath, true)
 	if err != nil {
-		return nil, err
+		if allowFallback && !strings.Contains(reqPath, "..") && !strings.ContainsRune(reqPath, '\x00') {
+			if len(mounts) == 0 {
+				return H{"mounts": mounts, "current": "", "entries": []FileEntry{}}, nil
+			}
+			clean, hostDir, err = resolveSafeReadableDataPath(mounts[0], true)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	fi, err := os.Lstat(hostDir)
+	if (err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0) && allowFallback && len(mounts) > 0 && clean != filepath.Clean(mounts[0]) {
+		if clean2, host2, err2 := resolveSafeReadableDataPath(mounts[0], true); err2 == nil {
+			clean, hostDir = clean2, host2
+			fi, err = os.Lstat(hostDir)
+		}
+	}
+	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return nil, bad("carpeta no encontrada")
 	}
 	readOnly := true
 	for _, rw := range dataMounts() {
@@ -122,10 +141,6 @@ func getFilesList(r *http.Request) (any, error) {
 			readOnly = false
 			break
 		}
-	}
-	fi, err := os.Lstat(hostDir)
-	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
-		return nil, bad("carpeta no encontrada")
 	}
 
 	des, err := os.ReadDir(hostDir)

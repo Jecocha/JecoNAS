@@ -8,6 +8,24 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.15.3",
+      "type": "patch",
+      "date": "2026-12-17",
+      "title": "Correcciones QA RN104: TLS por IP, modales z-index, resync RAID, limpieza Btrfs multi-disco y mejoras UI",
+      "changes": [
+        "TLS HTTPS local: eliminado Certificates estático en TLSConfig para que GetCertificate sirva siempre el certificado regenerado incluso al conectar por IP sin SNI, y autorregeneración automática si cambian las IPs locales.",
+        "Estabilidad RN104 bajo resync RAID: techo dev.raid.speed_limit_max (45 MB/s) en 90-jeconas.conf, limitación dinámica durante systemctl start/stop/enable/disable, omisión de enable/disable redundante y recargas selectivas solo en demonios activos para evitar timeouts signal: killed en smbd y vsftpd.",
+        "Almacenamiento e higiene de shares: listado de dispositivos miembro en volúmenes multi-disco (+N ud.), borrado completo de superbloques Btrfs en todas las particiones miembro al eliminar un volumen y limpieza automática de shares huérfanos.",
+        "Interfaz y modales: z-index corregido en #modal-dialog (409 en login y devlog), cierre con Escape en modales descartables, ocultación de apps no instaladas en Inicio -> APPS Y SERVICIOS, banner de aviso en Inicio si md0/md1 están degradados y fallback=1 sin 400 en Explorador / Examinar.",
+        "Servicios y responsive: ConditionPathExists=/etc/jeconas/router.nft en jeconas-router.service, ajustes responsive en SMART y Scrub, Rutas y Actualizaciones, pista de formato en Nuevo Usuario e indicación explícita de almacén Raíz al instalar jeconas-ca.crt."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.15.2",
       "type": "patch",
       "date": "2026-12-16",

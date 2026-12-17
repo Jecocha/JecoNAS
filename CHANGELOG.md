@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.15.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Correcciones QA RN104: TLS por IP, modales z-index, resync RAID, limpieza Btrfs multi-disco y mejoras UI |
 | **1.15.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-16 | Política APT auto-security por defecto y búsqueda automática programable de firmware |
 | **1.15.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-16 | Histórico 24 h + temperaturas, PXE wimboot con subida ISO, autodetector SAI USB, selector Examinar completo y auditoría Cloudflare |
 | **1.15.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-04 | Auto-actualizador JecoNAS Sync, bloqueo visual en tareas críticas, servidor PXE/iPXE, Boot Menu LCD y banner JecoNAS |
@@ -40,6 +41,14 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.15.3 — Correcciones QA RN104: TLS por IP, modales z-index, resync RAID, limpieza Btrfs multi-disco y mejoras UI (2026-12-17)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- TLS HTTPS local: eliminado Certificates estático en TLSConfig para que GetCertificate sirva siempre el certificado regenerado incluso al conectar por IP sin SNI, y autorregeneración automática si cambian las IPs locales.
+- Estabilidad RN104 bajo resync RAID: techo dev.raid.speed_limit_max (45 MB/s) en 90-jeconas.conf, limitación dinámica durante systemctl start/stop/enable/disable, omisión de enable/disable redundante y recargas selectivas solo en demonios activos para evitar timeouts signal: killed en smbd y vsftpd.
+- Almacenamiento e higiene de shares: listado de dispositivos miembro en volúmenes multi-disco (+N ud.), borrado completo de superbloques Btrfs en todas las particiones miembro al eliminar un volumen y limpieza automática de shares huérfanos.
+- Interfaz y modales: z-index corregido en #modal-dialog (409 en login y devlog), cierre con Escape en modales descartables, ocultación de apps no instaladas en Inicio -> APPS Y SERVICIOS, banner de aviso en Inicio si md0/md1 están degradados y fallback=1 sin 400 en Explorador / Examinar.
+- Servicios y responsive: ConditionPathExists=/etc/jeconas/router.nft en jeconas-router.service, ajustes responsive en SMART y Scrub, Rutas y Actualizaciones, pista de formato en Nuevo Usuario e indicación explícita de almacén Raíz al instalar jeconas-ca.crt.
 
 ## v1.15.2 — Política APT auto-security por defecto y búsqueda automática programable de firmware (2026-12-16)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

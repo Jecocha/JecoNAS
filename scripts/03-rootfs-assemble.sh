@@ -128,6 +128,7 @@ cat > "$ROOTFS/lib/systemd/system/jeconas-router.service" <<'EOF'
 [Unit]
 Description=JecoNAS Router NAT & Firewall
 DefaultDependencies=no
+ConditionPathExists=/etc/jeconas/router.nft
 After=local-fs.target systemd-modules-load.service systemd-sysctl.service
 Before=network-pre.target systemd-networkd.service jeconas-pppoe.service
 
@@ -504,6 +505,8 @@ vm.vfs_cache_pressure = 50
 net.core.default_qdisc = fq_codel
 net.ipv4.ip_forward = 0
 net.ipv6.conf.all.forwarding = 0
+dev.raid.speed_limit_min = 1000
+dev.raid.speed_limit_max = 45000
 net.ipv4.conf.all.accept_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
 EOF

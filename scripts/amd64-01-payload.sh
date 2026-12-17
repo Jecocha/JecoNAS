@@ -126,6 +126,7 @@ cat > /lib/systemd/system/jeconas-router.service <<'RTSVCEOF'
 [Unit]
 Description=JecoNAS Router NAT & Firewall
 DefaultDependencies=no
+ConditionPathExists=/etc/jeconas/router.nft
 After=local-fs.target systemd-modules-load.service systemd-sysctl.service
 Before=network-pre.target systemd-networkd.service jeconas-pppoe.service
 

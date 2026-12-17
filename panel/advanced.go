@@ -90,6 +90,13 @@ func parseServicesShowOutput(out string) map[string]SystemdUnit {
 	return res
 }
 
+func normalizeRouterServiceState(u *SystemdUnit, hasRouterNft bool) {
+	if !hasRouterNft {
+		u.ActiveState = "inactive"
+		u.SubState = "dead"
+	}
+}
+
 func getServices(r *http.Request) (any, error) {
 	if mock {
 		return H{"services": mockServices()}, nil
@@ -105,6 +112,8 @@ func getServices(r *http.Request) (any, error) {
 	}
 	out, _ := run("systemctl", unitArgs...)
 	parsed := parseServicesShowOutput(out)
+	_, errRouter := os.Stat(sysPath("/etc/jeconas/router.nft"))
+	hasRouterNft := errRouter == nil
 	units := make([]SystemdUnit, 0, len(keyServices))
 	for _, svc := range keyServices {
 		u, ok := parsed[svc]
@@ -112,6 +121,9 @@ func getServices(r *http.Request) (any, error) {
 			u = parsed[svc+".service"]
 		}
 		u.Name = svc
+		if svc == "jeconas-router" {
+			normalizeRouterServiceState(&u, hasRouterNft)
+		}
 		units = append(units, u)
 	}
 	return H{"services": units}, nil
@@ -155,7 +167,11 @@ func postService(r *http.Request) (any, error) {
 		unit += ".service"
 	}
 
-	_, err := run("systemctl", req.Action, "--", unit)
+	var err error
+	_ = withRaidResyncThrottled(func() error {
+		_, err = runCtx(120*time.Second, "", "systemctl", req.Action, "--", unit)
+		return err
+	})
 	return H{"ok": err == nil}, err
 }
 

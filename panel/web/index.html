@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.15.2 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.15.2">
-  <link rel="stylesheet" href="style.css?v=1.15.2">
+  <title>JecoNAS OS 1.15.3 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.15.3">
+  <link rel="stylesheet" href="style.css?v=1.15.3">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.15.2</span>
+      <span class="badge" id="top-version">1.15.3</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px; white-space:nowrap;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -63,12 +63,16 @@
       </div>
 
       <div id="home-panel-overview">
+      <div id="home-md-warn" style="display:none; background:rgba(245, 158, 11, 0.14); border:1px solid var(--warning); border-radius:4px; padding:8px 12px; margin-bottom:12px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <span id="home-md-warn-txt" style="font-size:12px;">⚠ RAID del sistema degradado.</span>
+        <button type="button" class="wb-btn" data-act="jump-tab" data-tab="almacenamiento" data-subtab="disks">Ir a Unidades y Volúmenes</button>
+      </div>
       <div class="grid-4" style="margin-bottom: 12px;">
         <div class="wb-card">
           <div class="wb-card-header">SISTEMA</div>
           <div class="wb-card-body">
             <div class="kv-list">
-              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.15.2</span></div>
+              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.15.3</span></div>
               <div class="kv-row"><span class="k">Kernel:</span><span class="v" id="sys-kernel">-</span></div>
               <div class="kv-row"><span class="k">Arquitectura:</span><span class="v" id="sys-arch">armhf (ARMv7)</span></div>
               <div class="kv-row"><span class="k" id="sys-cpu-lbl">CPU SoC:</span><span class="v" id="sys-cpumodel">Armada 370 1.2GHz</span></div>
@@ -647,7 +651,7 @@
               <div id="maint-scrub-wrap" style="display:none; flex:2; gap:8px; flex-wrap:wrap; align-items:flex-end;">
                 <div class="form-group" style="max-width:110px; margin:0;"><label>Día mes (1-28):</label><input type="number" id="maint-scrub-day" class="form-control" min="1" max="28" value="1"></div>
                 <div class="form-group" style="max-width:110px; margin:0;"><label>Hora:</label><input type="time" id="maint-scrub-hour" class="form-control" value="04:00"></div>
-                <div class="form-group" style="max-width:270px; margin:0;"><label>Volumen (vacío=todos):</label><div style="display:flex; gap:6px;"><input type="text" id="maint-scrub-mount" class="form-control" placeholder="/data"><button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('maint-scrub-mount')">📂 Examinar</button></div></div>
+                <div class="form-group" style="min-width:250px; flex:1 1 250px; max-width:340px; margin:0;"><label>Volumen (vacío=todos):</label><div style="display:flex; gap:6px;"><input type="text" id="maint-scrub-mount" class="form-control" style="min-width:120px; flex:1;" placeholder="/data"><button type="button" class="wb-btn" style="white-space:nowrap;" onclick="openFolderPicker('maint-scrub-mount')">📂 Examinar</button></div></div>
               </div>
               <div class="form-group" style="flex:1; font-size:11px; color:var(--text-dim);" id="maint-scrub-last">Último Scrub: Nunca</div>
               <div class="form-group" style="flex:0 0 auto;"><button type="submit" class="wb-btn primary">Guardar Mantenimiento</button></div>
@@ -1059,8 +1063,8 @@
             <div style="border-top:1px solid var(--border); padding-top:10px;">
               <div style="font-weight:600; font-size:11px; margin-bottom:8px;">TABLA DE RUTAS Y RUTAS ESTÁTICAS</div>
               <form onsubmit="addStaticRoute(event)" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
-                <input type="text" id="rt-dst" class="form-control" style="max-width:170px;" placeholder="Red (10.20.0.0/24 o default)" required>
-                <input type="text" id="rt-gw" class="form-control" style="max-width:150px;" placeholder="Gateway (192.168.1.254)">
+                <input type="text" id="rt-dst" class="form-control" style="min-width:190px; flex:1 1 190px; max-width:240px;" placeholder="Red (10.20.0.0/24 o default)" required>
+                <input type="text" id="rt-gw" class="form-control" style="min-width:170px; flex:1 1 170px; max-width:210px;" placeholder="Gateway (192.168.1.254)">
                 <select id="rt-iface" class="form-control" style="max-width:110px;">
                   <option value="">auto</option>
                   <option value="eth0">eth0</option>
@@ -2266,7 +2270,7 @@
           <div class="wb-card-header">CERTIFICADO HTTPS LOCAL (QUITAR AVISO "NO SEGURO" EN WINDOWS / EDGE / CHROME)</div>
           <div class="wb-card-body" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
             <div style="font-size:11px; color:var(--text-dim); flex:1; min-width:260px;">
-              JecoNAS genera su propia Autoridad Certificadora local (<code>jeconas-ca.crt</code>) y firma el certificado HTTPS con tus IPs locales. Descárgalo en Windows, haz doble clic → <b>Instalar certificado → Equipo local → Entidades de certificación raíz de confianza</b> y el aviso rojo desaparecerá para siempre.
+              JecoNAS genera su propia Autoridad Certificadora local (<code>jeconas-ca.crt</code>) y firma el certificado HTTPS con tus IPs locales. Descárgalo en Windows, haz doble clic → <b>Instalar certificado → Equipo local → Colocar todos los certificados en el siguiente almacén</b> (desmarca <i>Seleccionar automáticamente</i>) → <b>Entidades de certificación raíz de confianza</b>.
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button type="button" class="wb-btn primary" onclick="downloadCACert()">⬇ Descargar CA (jeconas-ca.crt)</button>
@@ -2363,13 +2367,13 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:8px;">
                   <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <span style="font-size:11px; color:var(--text-dim); font-weight:600;">Comprobación automática:</span>
-                    <select id="fw-chk-freq" class="form-control" style="width:auto; padding:2px 6px; font-size:11px;" onchange="toggleFWCheckInputs()">
+                    <select id="fw-chk-freq" class="form-control" style="width:auto; min-width:96px; white-space:nowrap; padding:2px 6px; font-size:11px;" onchange="toggleFWCheckInputs()">
                       <option value="disabled">Desactivada</option>
                       <option value="daily">Diaria</option>
                       <option value="weekly" selected>Semanal</option>
                       <option value="monthly">Mensual</option>
                     </select>
-                    <select id="fw-chk-weekday" class="form-control" style="width:auto; padding:2px 6px; font-size:11px;">
+                    <select id="fw-chk-weekday" class="form-control" style="width:auto; min-width:96px; white-space:nowrap; padding:2px 6px; font-size:11px;">
                       <option value="1" selected>Lunes</option>
                       <option value="2">Martes</option>
                       <option value="3">Miércoles</option>
@@ -3200,6 +3204,7 @@
           <div class="form-group">
             <label>Nombre de usuario:</label>
             <input type="text" id="user-name" class="form-control" placeholder="juan" required>
+            <div style="font-size:10px; color:var(--text-dim); margin-top:3px;">Solo letras minúsculas, números, <code>_</code> y <code>-</code> (sin mayúsculas ni espacios).</div>
           </div>
           <div class="form-group">
             <label>Contraseña:</label>
@@ -3995,6 +4000,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.15.2"></script>
+  <script src="app.js?v=1.15.3"></script>
 </body>
 </html>

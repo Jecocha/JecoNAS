@@ -424,8 +424,11 @@ table.wb-table tr.selected { background-color: #1e3a5f !important; }
   transition: opacity 0.15s ease;
 }
 .modal-overlay.open { opacity: 1; pointer-events: auto; }
+#modal-devlog { z-index: 1300; background-color: rgba(0, 0, 0, 0.85); }
+#modal-devlog .modal-box { background-color: var(--bg-panel); opacity: 1; }
 #modal-admin-pass { z-index: 1400; }
 #modal-login { z-index: 1500; }
+#modal-dialog { z-index: 2500; }
 .modal-box {
   background-color: var(--bg-panel);
   border: 1px solid var(--border-light);
@@ -571,9 +574,9 @@ select.form-control option { background-color: var(--bg-darker); color: var(--te
 /* Toast Notifications (WinBox dark style) */
 #toast-container {
   position: fixed;
-  top: 48px;
+  top: 84px;
   right: 14px;
-  z-index: 2000;
+  z-index: 3000;
   display: flex;
   flex-direction: column;
   gap: 6px;

@@ -85,8 +85,7 @@ func main() {
 
 	tlsActive := false
 	if tlsAddr != "" {
-		cert, err := loadOrCreateCert()
-		if err != nil {
+		if _, err := loadOrCreateCert(); err != nil {
 			log.Printf("TLS desactivado: %v", err)
 		} else if ln, err := net.Listen("tcp", tlsAddr); err != nil {
 			log.Printf("TLS desactivado (listen %s): %v", tlsAddr, err)
@@ -94,7 +93,7 @@ func main() {
 			tlsActive = true
 			tlsSrv := &http.Server{
 				Handler:           h,
-				TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, GetCertificate: getActiveCertificate, MinVersion: tls.VersionTLS12},
+				TLSConfig:         &tls.Config{GetCertificate: getActiveCertificate, MinVersion: tls.VersionTLS12},
 				ReadHeaderTimeout: 10 * time.Second,
 				IdleTimeout:       60 * time.Second,
 				MaxHeaderBytes:    1 << 16,

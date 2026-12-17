@@ -11,7 +11,7 @@ let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
-let currentVersion = '1.15.2';
+let currentVersion = '1.15.3';
 let currentHostname = 'jeconas';
 function updatePageTitle(ver, host) {
   if (ver) currentVersion = ver;
@@ -936,6 +936,18 @@ async function loadHome() {
       `<div class="kv-row"><span class="k">${esc(i.iface)}:</span><span class="v">${esc((i.addrs || []).join(', ') || 'Sin enlace')}</span></div>`
     ).join('');
 
+    const mdWarn = document.getElementById('home-md-warn');
+    const mdWarnTxt = document.getElementById('home-md-warn-txt');
+    const degSys = Array.isArray(h.degradedSysArrays) ? h.degradedSysArrays : [];
+    if (mdWarn && mdWarnTxt) {
+      if (degSys.length > 0) {
+        mdWarnTxt.innerText = '⚠ RAID del sistema degradado (' + degSys.map(a => '/dev/' + a.name + ' [' + (a.status || a.state || 'degraded') + ']').join(', ') + '). Añade o sustituye la unidad desde Unidades y Volúmenes.';
+        mdWarn.style.display = 'flex';
+      } else {
+        mdWarn.style.display = 'none';
+      }
+    }
+
     renderBays(h.bays || []);
     renderExtPorts(h.extPorts || []);
 
@@ -956,7 +968,8 @@ async function loadHome() {
 
     const appsBox = document.getElementById('home-apps-list');
     if (appsBox) {
-      appsBox.innerHTML = (h.appsSummary || []).map(a =>
+      const visibleApps = (h.appsSummary || []).filter(a => a.status !== 'No instalado');
+      appsBox.innerHTML = visibleApps.map(a =>
         `<div class="kv-row" style="cursor:pointer;" data-act="jump-tab" data-tab="${esc(a.tab)}" data-subtab="${esc(a.subtab || '')}">
           <span class="k">${esc(a.name)}:</span>
           <span class="v"><span class="status-tag ${a.running ? 'status-green' : ''}">${esc(a.status)}</span></span>
@@ -1878,8 +1891,9 @@ async function loadStorage() {
       const usbTag = v.removable ? ' <span class="badge-flag">USB</span>' : '';
       const trimTag = v.trimSupported ? ' <span class="badge-flag" title="Soporta TRIM / discard">TRIM</span>' : '';
       const raidTrimWarn = v.trimRaidWarn ? '<div style="margin-top:3px;"><span class="status-tag status-yellow" style="font-size:9px;" title="mdadm RAID 5/6 no propaga TRIM a SSD por defecto">RAID 5/6 sin pass-through TRIM</span></div>' : '';
+      const devExtra = (v.devices && v.devices.length > 1) ? ` <span class="badge-flag" title="${esc(v.devices.join(', '))}">+${v.devices.length - 1} ud.</span>` : '';
       return `<tr>
-        <td><code>${esc(v.source)}</code>${usbTag}${trimTag}${raidTrimWarn}</td>
+        <td><code>${esc(v.source)}</code>${devExtra}${usbTag}${trimTag}${raidTrimWarn}</td>
         <td><b>${esc(v.label || '-')}</b> <span class="badge-flag ${isBtrfs ? 'flag-r' : ''}">${esc(fs || 'BTRFS')}</span></td>
         <td><b>${v.mounted ? vm + roTag : '<span style="color:var(--warning);">(Desmontado)</span>'}</b></td>
         <td>${formatBytes(v.size)}</td>
@@ -2031,7 +2045,8 @@ async function umountVolume(mount) {
   try {
     await req('/api/storage/umount', { method: 'POST', body: JSON.stringify({ mount }) });
     toast(`Volumen ${mount} desmontado`, 'ok');
-    loadStorage();
+    await loadStorage();
+    setTimeout(loadStorage, 700);
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -2157,8 +2172,10 @@ async function deleteArray(name) {
   if (typed === null) return;
   try {
     await req('/api/storage/array/delete', { method: 'POST', body: JSON.stringify({ name, confirm: typed.trim() }) });
+    currentFilesDir = '';
     toast(`Array /dev/${name} eliminado. Sus unidades están ahora libres.`, 'ok');
-    loadStorage();
+    await loadStorage();
+    setTimeout(loadStorage, 700);
   } catch (err) { toast(err.message, 'err'); }
 }
 
@@ -2167,8 +2184,10 @@ async function deleteVolume(uuid, label) {
   if (typed === null) return;
   try {
     await req('/api/storage/volume/delete', { method: 'POST', body: JSON.stringify({ uuid, confirm: typed.trim() }) });
+    currentFilesDir = '';
     toast(`Volumen '${label}' eliminado. Sus unidades están ahora libres.`, 'ok');
-    loadStorage();
+    await loadStorage();
+    setTimeout(loadStorage, 700);
   } catch (err) { toast(err.message, 'err'); }
 }
 
@@ -3341,6 +3360,8 @@ function switchUsersSubtab(sub) {
 }
 
 async function loadUsers() {
+  const tb = document.querySelector('#table-users tbody');
+  if (tb && !tb.children.length) tb.innerHTML = '<tr><td colspan="8" style="color:var(--text-dim);">Cargando usuarios...</td></tr>';
   try {
     const res = await req('/api/users');
     allUsersCache = res.users || [];
@@ -3424,6 +3445,8 @@ async function deleteUser(uname) {
 }
 
 async function loadGroups() {
+  const tb = document.querySelector('#table-groups tbody');
+  if (tb && !tb.children.length) tb.innerHTML = '<tr><td colspan="4" style="color:var(--text-dim);">Cargando grupos...</td></tr>';
   try {
     const [gres, ures] = await Promise.all([req('/api/groups'), req('/api/users')]);
     groupsCache = gres.groups || [];
@@ -3486,7 +3509,7 @@ async function submitGroupMembers(e) {
     await req('/api/groups/members', { method: 'POST', body: JSON.stringify({ name, members }) });
     closeModal('modal-group-members');
     toast(`Miembros actualizados para '${name}'`, 'ok');
-    loadGroups();
+    await loadGroups();
   } catch (err) { toast(err.message, 'err'); }
 }
 
@@ -3616,7 +3639,7 @@ async function emptyShareRecycle(name) {
 async function loadFiles(dirPath = '') {
   loadPublicLinks();
   try {
-    const q = dirPath ? '?path=' + encodeURIComponent(dirPath) : '';
+    const q = dirPath ? '?path=' + encodeURIComponent(dirPath) + '&fallback=1' : '';
     const res = await req('/api/files/list' + q);
     currentFilesDir = res.current || '';
     const isRO = !!res.readOnly;
@@ -4431,6 +4454,8 @@ async function saveFTPConfig(e) {
 
 // ---------------------------------------------------------------- 7. AVANZADO
 async function loadServices() {
+  const tb = document.querySelector('#table-services tbody');
+  if (tb && !tb.children.length) tb.innerHTML = '<tr><td colspan="5" style="color:var(--text-dim);">Cargando servicios...</td></tr>';
   try {
     const res = await req('/api/services');
     document.querySelector('#table-services tbody').innerHTML = (res.services || []).map(s => {
@@ -5614,6 +5639,28 @@ function showModal(id) {
   if (id === 'modal-login') refreshLoginFirstBootNotice();
 }
 function closeModal(id) { const m = document.getElementById(id); if (m) m.classList.remove('open'); }
+
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const dlg = document.getElementById('modal-dialog');
+  if (dlg && dlg.classList.contains('open')) {
+    resolveDialog(null);
+    return;
+  }
+  const fp = document.getElementById('modal-folder-picker');
+  if (fp && fp.classList.contains('open')) {
+    closeModal('modal-folder-picker');
+    return;
+  }
+  const closable = ['modal-devlog', 'modal-tasks', 'modal-notifs', 'modal-smart', 'modal-user', 'modal-group', 'modal-group-members', 'modal-array-members', 'modal-mount-vol', 'modal-create-snap', 'modal-create-vol', 'modal-add-disk-vol', 'modal-backup-job', 'modal-share', 'modal-admin-pass'];
+  for (const id of closable) {
+    const el = document.getElementById(id);
+    if (el && el.classList.contains('open')) {
+      closeModal(id);
+      return;
+    }
+  }
+});
 
 function initDelegatedActions() {
   document.addEventListener('click', e => {
@@ -8161,7 +8208,7 @@ async function fpBrowse(dirPath) {
   const volSel = document.getElementById('fp-volume-select');
   if (listEl) listEl.innerHTML = '<div style="padding:12px; color:var(--text-dim);">Cargando...</div>';
   try {
-    const q = dirPath ? ('?path=' + encodeURIComponent(dirPath)) : '';
+    const q = dirPath ? ('?path=' + encodeURIComponent(dirPath) + '&fallback=1') : '';
     const r = await req('/api/files/list' + q);
     const mounts = r.mounts || [];
     if (volSel) {

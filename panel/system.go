@@ -884,6 +884,29 @@ func getHome(r *http.Request) (any, error) {
 	}
 	updTot, updSec := aptCounts()
 	fwAvail, fwTag := fwOnlineUpdateSummary()
+	degradedSys := make([]H, 0)
+	if !mock {
+		for _, a := range parseMdstat() {
+			if !isSystemArray(a.Name) {
+				continue
+			}
+			hasFaulty := false
+			for _, md := range a.Devices {
+				if md.Faulty {
+					hasFaulty = true
+					break
+				}
+			}
+			if strings.Contains(a.Status, "_") || hasFaulty || (a.Progress != "" && !strings.Contains(strings.ToLower(a.Progress), "ok")) {
+				degradedSys = append(degradedSys, H{
+					"name":     a.Name,
+					"status":   a.Status,
+					"state":    a.State,
+					"progress": a.Progress,
+				})
+			}
+		}
+	}
 	return H{
 		"product": "JecoNAS", "version": Version, "fullVersion": fullVersion(), "arch": runtime.GOARCH, "platform": platformName(),
 		"hostname": host, "model": model(), "kernel": kernel,
@@ -894,7 +917,8 @@ func getHome(r *http.Request) (any, error) {
 		"mem": memInfo(), "uptime": uptimeSec(), "time": time.Now().Format("2006-01-02 15:04:05 MST"),
 		"temps": temps(), "bays": bays, "extPorts": extPorts, "sampleIntervalSec": 2, "volumes": vols,
 		"appsSummary": getHomeAppsSummaryCached(), "ifaces": ifAddrs(), "lcd": lcdState(),
-		"pendingUpdates": updTot, "securityUpdates": updSec,
+		"degradedSysArrays": degradedSys,
+		"pendingUpdates":    updTot, "securityUpdates": updSec,
 		"fwUpdateAvailable": fwAvail, "fwLatestVersion": fwTag,
 	}, nil
 }
