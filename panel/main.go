@@ -178,6 +178,8 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/logout", handleLogout)
 	m.HandleFunc("GET /api/session", api(getSession))
 	m.HandleFunc("POST /api/auth/password", api(postAdminPassword))
+	m.HandleFunc("POST /api/auth/recover/request", api(postAuthRecoverRequest))
+	m.HandleFunc("POST /api/auth/recover/confirm", api(postAuthRecoverConfirm))
 	m.HandleFunc("GET /api/auth/2fa", api(get2FAStatus))
 	m.HandleFunc("POST /api/auth/2fa/setup", api(post2FASetup))
 	m.HandleFunc("POST /api/auth/2fa/enable", api(post2FAEnable))

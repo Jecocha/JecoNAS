@@ -593,6 +593,9 @@ func postShareService(r *http.Request) (any, error) {
 	var err error
 	_ = withRaidResyncThrottled(func() error {
 		if req.Enable {
+			if req.Service == "nfs-server" {
+				_, _ = runCtx(30*time.Second, "", "systemctl", "start", "rpcbind.socket", "rpcbind.service")
+			}
 			if isEnabled {
 				_, err = runCtx(120*time.Second, "", "systemctl", "start", req.Service)
 			} else {
@@ -604,6 +607,9 @@ func postShareService(r *http.Request) (any, error) {
 			_, err = runCtx(120*time.Second, "", "systemctl", "stop", req.Service)
 		} else {
 			_, err = runCtx(120*time.Second, "", "systemctl", "disable", "--now", req.Service)
+		}
+		if req.Service == "nfs-server" {
+			_, _ = runCtx(30*time.Second, "", "systemctl", "stop", "nfs-blkmap.service", "rpcbind.service", "rpcbind.socket")
 		}
 		return err
 	})

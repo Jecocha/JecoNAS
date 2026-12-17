@@ -32,6 +32,7 @@ body {
   font-size: 12px;
   line-height: 1.4;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -303,6 +304,9 @@ main#content {
 .wb-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* Grid Layouts & Cards */
+.monitor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.monitor-grid .wb-card { margin-bottom: 0; min-width: 0; }
+.monitor-card-full { grid-column: 1 / -1; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
 .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
 .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
@@ -989,4 +993,16 @@ select.form-control option { background-color: var(--bg-darker); color: var(--te
   border-radius: 8px;
   padding: 18px 20px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+}
+
+/* Adaptación móvil / Chrome Android */
+@media (max-width: 768px) {
+  header { flex-wrap: wrap; padding: 6px 8px; gap: 6px; height: auto; }
+  .top-stats { width: 100%; overflow-x: auto; padding-bottom: 2px; gap: 4px; -webkit-overflow-scrolling: touch; }
+  .monitor-grid, .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  main#content { padding: 8px; }
+  .subtab-bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 6px; }
+  .subtab-btn { flex-shrink: 0; }
+  .wb-card-body { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .modal-box { width: calc(100vw - 16px) !important; max-width: none !important; max-height: 90dvh; overflow-y: auto; }
 }

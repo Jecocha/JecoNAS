@@ -23,8 +23,9 @@ import (
 )
 
 type DiscoveryConfig struct {
-	WSDD bool `json:"wsdd"`
-	MDNS bool `json:"mdns"`
+	WSDD       bool `json:"wsdd"`
+	MDNS       bool `json:"mdns"`
+	SilentMode bool `json:"silentMode"`
 }
 
 var (
@@ -66,7 +67,7 @@ func postDiscovery(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !mock && req.WSDD {
+	if !mock && req.WSDD && !req.SilentMode {
 		go sendWSDDHello()
 	}
 	return H{"ok": true, "discovery": req}, nil
@@ -247,7 +248,7 @@ func wsddEnvelope(action, relatesTo, xaddr, uuid, bodyTag string) []byte {
 
 func sendWSDDHello() {
 	cfg := loadDiscoveryConfig()
-	if !cfg.WSDD {
+	if cfg.SilentMode || !cfg.WSDD {
 		return
 	}
 	ip := primaryLANIPv4()
@@ -274,7 +275,8 @@ func runWSDDServer() {
 				return
 			}
 		}
-		if !loadDiscoveryConfig().WSDD {
+		cfg := loadDiscoveryConfig()
+		if cfg.SilentMode || !cfg.WSDD {
 			http.Error(w, "disabled", http.StatusNotFound)
 			return
 		}
@@ -353,7 +355,8 @@ func runWSDDServer() {
 			openWSDD()
 			continue
 		}
-		if !loadDiscoveryConfig().WSDD || src == nil || !isPrivateOrLinkIP(src.IP) {
+		cfg := loadDiscoveryConfig()
+		if cfg.SilentMode || !cfg.WSDD || src == nil || !isPrivateOrLinkIP(src.IP) {
 			continue
 		}
 		if time.Since(wsWinStart) > 5*time.Second {
@@ -534,7 +537,8 @@ func runMDNSServer() {
 			openMDNS()
 			continue
 		}
-		if !loadDiscoveryConfig().MDNS || n < 12 || src == nil || !isPrivateOrLinkIP(src.IP) {
+		cfg := loadDiscoveryConfig()
+		if cfg.SilentMode || !cfg.MDNS || n < 12 || src == nil || !isPrivateOrLinkIP(src.IP) {
 			continue
 		}
 		pkt := buf[:n]
@@ -680,6 +684,13 @@ func buildDiscoveryBeaconJSON() ([]byte, error) {
 		macStr = ifc.HardwareAddr.String()
 	}
 	pCfg := loadPanelPorts()
+	authMu.Lock()
+	uninitialized := auth.MustChange && !auth.SetupDone
+	authMu.Unlock()
+	status := "Listo"
+	if uninitialized {
+		status = "Sin inicializar"
+	}
 	payload := map[string]any{
 		"product":     "JecoNAS",
 		"version":     Version,
@@ -693,7 +704,7 @@ func buildDiscoveryBeaconJSON() ([]byte, error) {
 		"httpPort":    pCfg.HTTPPort,
 		"httpsPort":   pCfg.HTTPSPort,
 		"mode":        "panel",
-		"status":      "Listo",
+		"status":      status,
 	}
 	return json.Marshal(payload)
 }
@@ -713,6 +724,9 @@ func runJecoNASDiscoverUDP() {
 				break
 			}
 			if n < 16 || src == nil || !isPrivateOrLinkIP(src.IP) {
+				continue
+			}
+			if loadDiscoveryConfig().SilentMode {
 				continue
 			}
 			if strings.HasPrefix(string(buf[:n]), "JECONAS_DISCOVER") {

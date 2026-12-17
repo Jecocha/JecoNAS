@@ -387,15 +387,16 @@ static void lcd_write_2lines(const char *l1, const char *l2) {
 }
 
 static int run_boot_menu(void) {
-    static const char *labels[6] = {
+    static const char *labels[7] = {
         "1: Normal",
         "2: Rescate Web",
         "3: Vol Read-Only",
         "4: OS Reinstall",
         "5: Factory Reset",
         "6: USB Recovery",
+        "7: Reset Admin",
     };
-    static const int codes[6] = {0, 10, 11, 12, 13, 14};
+    static const int codes[7] = {0, 10, 11, 12, 13, 14, 15};
 
     struct pollfd pfds[8];
     int nfds = 0;
@@ -451,13 +452,13 @@ static int run_boot_menu(void) {
             }
         }
         if (step) {
-            idx = (idx + 1) % 6;
+            idx = (idx + 1) % 7;
             lcd_write_2lines("JecoNAS BootMenu", labels[idx]);
         }
     }
 
-    if (idx == 4) {
-        lcd_write_2lines("Confirmar Reset?", "Pulsa Backup=SI");
+    if (idx == 4 || idx == 6) {
+        lcd_write_2lines(idx == 6 ? "Reset AdminPass?" : "Confirmar Reset?", "Pulsa Backup=SI");
         int conf = 0;
         int r = poll(pfds, (nfds_t)nfds, 5000);
         if (r > 0) {

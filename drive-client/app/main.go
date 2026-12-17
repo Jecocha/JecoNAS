@@ -244,6 +244,7 @@ func startLocalUI() {
 			return
 		}
 		devs := finderlib.DiscoverAll(1200 * time.Millisecond)
+		finderlib.AnnotateLatestVersion(devs)
 		for i := range devs {
 			if devs[i].HTTPSPort > 0 && !finderlib.ProbeTCPPort(devs[i].IP, devs[i].HTTPSPort) {
 				if devs[i].HTTPPort > 0 && finderlib.ProbeTCPPort(devs[i].IP, devs[i].HTTPPort) {

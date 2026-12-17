@@ -232,13 +232,50 @@ button{width:100%%;padding:10px;border:0;border-radius:5px;background:#0284c7;co
 </div></body></html>`, html.EscapeString(name), errHTML, html.EscapeString(token))
 }
 
+func checkPublicLinkRateLimit(ip string, now time.Time, maxAttempts int) bool {
+	linkFailMu.Lock()
+	defer linkFailMu.Unlock()
+	for k, ts := range linkFails {
+		if len(ts) == 0 || now.Sub(ts[len(ts)-1]) > 30*time.Minute {
+			delete(linkFails, k)
+		}
+	}
+	var rec []time.Time
+	for _, t := range linkFails[ip] {
+		if now.Sub(t) < 5*time.Minute {
+			rec = append(rec, t)
+		}
+	}
+	linkFails[ip] = rec
+	return len(rec) >= maxAttempts
+}
+
+func recordPublicLinkFail(ip string, now time.Time) {
+	linkFailMu.Lock()
+	defer linkFailMu.Unlock()
+	if len(linkFails) > 1024 {
+		for k, ts := range linkFails {
+			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) > 5*time.Minute {
+				delete(linkFails, k)
+			}
+		}
+	}
+	linkFails[ip] = append(linkFails[ip], now)
+}
+
 func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	ip := clientIP(r)
+	if checkPublicLinkRateLimit(ip, now, 12) {
+		http.Error(w, "Demasiados intentos incorrectos. Espera unos minutos.", http.StatusTooManyRequests)
+		return
+	}
 	token := strings.TrimSpace(r.PathValue("token"))
 	if !reLinkToken.MatchString(token) {
+		recordPublicLinkFail(ip, now)
 		http.NotFound(w, r)
 		return
 	}
-	now := time.Now()
 
 	linksMu.Lock()
 	loadLinksLocked()
@@ -251,6 +288,7 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if idx < 0 {
 		linksMu.Unlock()
+		recordPublicLinkFail(ip, now)
 		http.NotFound(w, r)
 		return
 	}
@@ -267,26 +305,10 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 			renderLinkPasswordPage(w, token, lnk.Name, "", http.StatusOK)
 			return
 		}
-		ip := clientIP(r)
-		linkFailMu.Lock()
-		for k, ts := range linkFails {
-			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) > 30*time.Minute {
-				delete(linkFails, k)
-			}
-		}
-		var rec []time.Time
-		for _, t := range linkFails[ip] {
-			if now.Sub(t) < 5*time.Minute {
-				rec = append(rec, t)
-			}
-		}
-		if len(rec) >= 8 {
-			linkFails[ip] = rec
-			linkFailMu.Unlock()
+		if checkPublicLinkRateLimit(ip, now, 8) {
 			http.Error(w, "Demasiados intentos incorrectos. Espera unos minutos.", http.StatusTooManyRequests)
 			return
 		}
-		linkFailMu.Unlock()
 
 		_ = r.ParseForm()
 		pass := r.FormValue("password")

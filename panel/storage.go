@@ -40,6 +40,7 @@ type Disk struct {
 	Members       []string `json:"members"` // arrays md a los que pertenece
 	Spindown      int      `json:"spindown"`
 	System        bool     `json:"system"`
+	DataFree      bool     `json:"dataFree,omitempty"`
 }
 
 type lsblkDev struct {
@@ -321,15 +322,34 @@ func disksFrom(allDevs []lsblkDev) []Disk {
 	var ds []Disk
 	md := parseMdstat()
 	sp := loadSpindownMap()
+	freeSet := map[string]bool{}
+	for _, f := range freeDevicesFrom(allDevs) {
+		if fn, ok := f["name"].(string); ok {
+			freeSet[fn] = true
+		}
+	}
 	for _, d := range allDevs {
 		if d.Type != "disk" || !isBlockDiskName(d.Name) {
 			continue
 		}
 		size, _ := d.Size.Int64()
 		sysDisk := deviceHasSystemMount(d)
+		dataFree := false
+		if sysDisk {
+			if freeSet[d.Name] || freeSet["prep:"+d.Name] {
+				dataFree = true
+			} else {
+				for _, ch := range d.Children {
+					if freeSet[ch.Name] {
+						dataFree = true
+						break
+					}
+				}
+			}
+		}
 		rota := truthy(d.Rota)
 		trimOK := jsonBytesVal(d.DiscGran) > 0 && jsonBytesVal(d.DiscMax) > 0
-		x := Disk{Name: d.Name, Dev: "/dev/" + d.Name, Size: size, Model: strings.TrimSpace(d.Model), Serial: d.Serial, HCTL: d.Hctl, Tran: d.Tran, Rota: rota, SSDLifePct: -1, TrimSupported: trimOK, Spindown: sp[d.Name], System: sysDisk}
+		x := Disk{Name: d.Name, Dev: "/dev/" + d.Name, Size: size, Model: strings.TrimSpace(d.Model), Serial: d.Serial, HCTL: d.Hctl, Tran: d.Tran, Rota: rota, SSDLifePct: -1, TrimSupported: trimOK, Spindown: sp[d.Name], System: sysDisk, DataFree: dataFree}
 		if x.Tran == "usb" && !sysDisk {
 			continue
 		}
@@ -676,6 +696,27 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 		}
 	}
 	walk(allDevs, "", false)
+	for i := range vs {
+		if vs[i].IsBtrfs && vs[i].Mounted && vs[i].UUID != "" {
+			seenDev := map[string]bool{}
+			for _, dp := range vs[i].Devices {
+				seenDev[dp] = true
+			}
+			if ents, err := os.ReadDir(sysPath("/sys/fs/btrfs/" + vs[i].UUID + "/devices")); err == nil {
+				for _, ent := range ents {
+					bn := filepath.Base(ent.Name())
+					if bn == "" || strings.HasPrefix(bn, ".") {
+						continue
+					}
+					dp := "/dev/" + bn
+					if !seenDev[dp] {
+						seenDev[dp] = true
+						vs[i].Devices = append(vs[i].Devices, dp)
+					}
+				}
+			}
+		}
+	}
 	return vs
 }
 
@@ -1293,8 +1334,15 @@ func postScrub(r *http.Request) (any, error) {
 		_, err := run("btrfs", "scrub", "start", req.Mount)
 		return nil, err
 	case "cancel":
-		_, err := run("btrfs", "scrub", "cancel", req.Mount)
-		return nil, err
+		out, err := run("btrfs", "scrub", "cancel", req.Mount)
+		if err != nil {
+			low := strings.ToLower(out + " " + err.Error())
+			if strings.Contains(low, "not running") || strings.Contains(low, "exit status 2") {
+				return nil, bad("No hay ninguna comprobación scrub en curso")
+			}
+			return nil, err
+		}
+		return H{"ok": true}, nil
 	}
 	return nil, bad("accion invalida")
 }
@@ -2353,6 +2401,7 @@ func postVolumeAddDisk(r *http.Request) (any, error) {
 	if _, err := run("btrfs", "device", "add", "-f", "/dev/"+short, req.Mount); err != nil {
 		return nil, fmt.Errorf("error ejecutando btrfs device add /dev/%s %s: %w", short, req.Mount, err)
 	}
+	_, _ = run("udevadm", "settle")
 	steps := []string{"btrfs device add /dev/" + short + " " + req.Mount}
 	if req.Profile == "meta-raid1" || req.Profile == "full-raid1" {
 		mp := req.Mount

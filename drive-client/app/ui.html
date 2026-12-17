@@ -95,7 +95,10 @@ async function scanFinder(){
       const port=d.httpsPort||d.httpPort||443;
       const scheme=(port===80)?'http':'https';
       const panelUrl=(port===443||port===80)?(scheme+'://'+d.ip):(scheme+'://'+d.ip+':'+port);
-      return `<tr><td><b>${esc(d.hostname||'jeconas')}</b><br><code style="font-size:11px">${esc(d.ip)}</code></td><td>${esc(d.model||'-')}<br><span style="font-size:11px;color:#8b949e">${esc((d.platform||'')+' '+(d.arch||''))}</span></td><td><span class="tag ok">${esc(d.fullVersion||d.version||'-')}</span></td><td>${esc(d.status||'-')}</td><td style="display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn pri" onclick="useFoundNAS('${esc(panelUrl)}')">Usar en Sync</button><button type="button" class="btn" onclick="openFinderPanel('${esc(panelUrl)}')">Panel</button><button type="button" class="btn" onclick="openFinderSMB('${esc(d.ip)}')">SMB</button><button type="button" class="btn" onclick="pingFoundNAS('${esc(d.ip)}',${Number(port)})">Ping</button></td></tr>`;
+      const stLow=(d.status||'').toLowerCase();
+      const stHtml=(d.mode==='installer'||stLow.indexOf('sin inicializar')>=0)?`<span class="tag warn">${esc(d.status||'-')}</span>`:esc(d.status||'-');
+      const updHtml=(d.updateAvailable&&d.latestAvailable)?` <span class="tag warn" title="Nueva versión oficial disponible en GitHub">⬆ ${esc(d.latestAvailable)}</span>`:'';
+      return `<tr><td><b>${esc(d.hostname||'jeconas')}</b><br><code style="font-size:11px">${esc(d.ip)}</code></td><td>${esc(d.model||'-')}<br><span style="font-size:11px;color:#8b949e">${esc((d.platform||'')+' '+(d.arch||''))}</span></td><td><span class="tag ok">${esc(d.fullVersion||d.version||'-')}</span>${updHtml}</td><td>${stHtml}</td><td style="display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn pri" onclick="useFoundNAS('${esc(panelUrl)}')">Usar en Sync</button><button type="button" class="btn" onclick="openFinderPanel('${esc(panelUrl)}')">Panel</button><button type="button" class="btn" onclick="openFinderSMB('${esc(d.ip)}')">SMB</button><button type="button" class="btn" onclick="pingFoundNAS('${esc(d.ip)}',${Number(port)})">Ping</button></td></tr>`;
     }).join(''):'<tr><td colspan="5" style="color:#8b949e">Sin dispositivos detectados</td></tr>';
   }catch(e){
     if(st){st.style.color='#f85149';st.innerText='✗ '+e.message;}

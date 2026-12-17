@@ -22,7 +22,7 @@ chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
 WIN_DRV_EXE="/mnt/y/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
-WIN_DRV_SHA="e9eb733c8470a39ea6b4f535aea3745c1451083b048a71e030ad405fb71d6f04"
+WIN_DRV_SHA="9948bc29f5ef511dda8ea50caeaf9cee0c5f1aa83c673888ee699844235643cc"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
@@ -394,7 +394,7 @@ SMARTDEF
 fi
 
 # Mantener servicios de comparticion de red, SSH y SAI desactivados hasta que el administrador los active
-for svc in ssh smbd nmbd samba-ad-dc nfs-server vsftpd rsync nut-server nut-monitor nut.target nut-driver.target nut-driver-enumerator.service nut-driver-enumerator.path; do
+for svc in ssh smbd nmbd samba-ad-dc nfs-server nfs-blkmap rpcbind rpcbind.socket vsftpd rsync nut-server nut-monitor nut.target nut-driver.target nut-driver-enumerator.service nut-driver-enumerator.path; do
     rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/${svc}.service" \
           "$ROOTFS/etc/systemd/system/multi-user.target.wants/${svc}"
     chroot "$ROOTFS" systemctl disable "$svc" >/dev/null 2>&1 || true

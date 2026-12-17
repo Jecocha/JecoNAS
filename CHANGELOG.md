@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.16.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Recuperación admin, modo silencioso, adaptación móvil/Chrome Android, clientes Windows v1.16.0 y pulidos QA dual |
 | **1.15.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Correcciones QA RN104: TLS por IP, modales z-index, resync RAID, limpieza Btrfs multi-disco y mejoras UI |
 | **1.15.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-16 | Política APT auto-security por defecto y búsqueda automática programable de firmware |
 | **1.15.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-16 | Histórico 24 h + temperaturas, PXE wimboot con subida ISO, autodetector SAI USB, selector Examinar completo y auditoría Cloudflare |
@@ -41,6 +42,15 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.16.0 — Recuperación admin, modo silencioso, adaptación móvil/Chrome Android, clientes Windows v1.16.0 y pulidos QA dual (2026-12-17)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Reseteo rápido de contraseña admin sin perder configuración: nueva opción '7: Reset Admin' en el JecoNAS Boot Menu LCD (RN104) y soporte de pulsación de 5 s en el botón físico trasero Reset (devuelve admin/password con cambio obligatorio conservando red, usuarios y shares).
+- Recuperación de contraseña por correo SMTP en el login: enlace '¿Olvidaste tu contraseña?' cuando hay SMTP configurado, con código temporal CSPRNG de 6 dígitos (10 min, un solo uso, límite de intentos por IP).
+- Interfaz responsive y panel: rejilla simétrica 2+2+1 en Inicio -> Monitor de Recursos, adaptación móvil para Chrome Android (@media <= 768px, 100dvh, scroll táctil en tablas/subpestañas), etiqueta 'SISTEMA · Datos libres' en Unidades y Volúmenes y desplegable colapsable para versiones anteriores en el Historial de cambios.
+- Seguridad y red: modo silencioso en Descubrimiento en Red (oculta UDP 57750, WSDD y mDNS), rate-limit por IP en /s/{token} ante tokens inválidos, servicios rpcbind (:111) y nfs-blkmap detenidos por defecto sin NFS, y suite automatizada security_audit_test.go.
+- Clientes Windows (JecoNAS Finder y JecoNAS Sync 1.16.0): indicador amarillo 'Sin inicializar' cuando el NAS aún no completó el asistente inicial y aviso automático en amarillo (⬆ versión) cuando existe una release más nueva en GitHub.
+- Pulidos de almacenamiento (QA dual): cancelación de scrub sin ejecución devuelve HTTP 400 claro (no 500) y refresco inmediato de miembros en Volume.Devices desde /sys/fs/btrfs tras añadir discos con btrfs device add.
 
 ## v1.15.3 — Correcciones QA RN104: TLS por IP, modales z-index, resync RAID, limpieza Btrfs multi-disco y mejoras UI (2026-12-17)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

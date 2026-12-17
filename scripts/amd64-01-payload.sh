@@ -297,7 +297,7 @@ ExecStartPre=/usr/bin/ssh-keygen -A
 ExecStartPre=/usr/sbin/sshd -t
 SSHKEYEOF
 
-for svc in ssh smbd nmbd nfs-server vsftpd rsync nut-server nut-monitor nut.target nut-driver.target nut-driver-enumerator.service nut-driver-enumerator.path apt-daily.timer apt-daily-upgrade.timer; do
+for svc in ssh smbd nmbd nfs-server nfs-blkmap rpcbind rpcbind.socket vsftpd rsync nut-server nut-monitor nut.target nut-driver.target nut-driver-enumerator.service nut-driver-enumerator.path apt-daily.timer apt-daily-upgrade.timer; do
     systemctl disable "\$svc" >/dev/null 2>&1 || true
 done
 

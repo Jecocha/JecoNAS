@@ -507,7 +507,41 @@ func markSetupDone() error {
 	return nil
 }
 
+// resetAdminPassPreservingSetup restablece las credenciales admin a admin/password con cambio obligatorio sin perder red ni shares.
+func resetAdminPassPreservingSetup() error {
+	authMu.Lock()
+	if err := loadJSON("auth.json", &auth); err != nil {
+		auth = authConf{User: "admin", SetupDone: true}
+	}
+	setupDone := auth.SetupDone
+	auth.TOTPEnabled = false
+	auth.TOTPSecret = ""
+	auth.TOTPRecoveryHashes = nil
+	auth.TOTPPendingSecret = ""
+	err := setAdminCredentials("admin", "password", true)
+	if err == nil && setupDone && !auth.SetupDone {
+		auth.SetupDone = true
+		err = saveJSON("auth.json", auth)
+	}
+	authMu.Unlock()
+	if !mock {
+		_, _ = runIn("admin:password\n", "chpasswd")
+		_, _ = runIn("password\npassword\n", "smbpasswd", "-a", "-s", "--", "admin")
+	}
+	return err
+}
+
 func authInit() {
+	marker := filepath.Join(dataDir, ".reset_admin_pass")
+	if _, merr := os.Stat(marker); merr == nil {
+		_ = os.Remove(marker)
+		if err := resetAdminPassPreservingSetup(); err != nil {
+			log.Printf("error aplicando .reset_admin_pass: %v", err)
+		} else {
+			log.Printf("contraseña de administrador restablecida a 'password' mediante Boot Menu")
+		}
+		return
+	}
 	if err := loadJSON("auth.json", &auth); err != nil || auth.Hash == "" {
 		auth = authConf{User: "admin"}
 		if err := setAdminPassword("password", true); err != nil {
@@ -810,7 +844,7 @@ func authMW(next http.Handler) http.Handler {
 			writeJSON(w, 403, H{"error": "falta cabecera X-JN"})
 			return
 		}
-		if p == "/api/login" || p == "/api/login-info" {
+		if p == "/api/login" || p == "/api/login-info" || p == "/api/auth/recover/request" || p == "/api/auth/recover/confirm" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -848,6 +882,11 @@ func getHostname() string {
 	return h
 }
 
+func hasSMTPRecoveryConfig() bool {
+	c := loadAlertConfig()
+	return c.Enabled && strings.TrimSpace(c.Host) != "" && strings.TrimSpace(c.To) != ""
+}
+
 func getLoginInfo(r *http.Request) (any, error) {
 	authMu.Lock()
 	firstBoot := auth.MustChange && !auth.SetupDone
@@ -856,8 +895,13 @@ func getLoginInfo(r *http.Request) (any, error) {
 		defUser = "admin"
 	}
 	authMu.Unlock()
+	smtpOK := !firstBoot && hasSMTPRecoveryConfig()
 	if !firstBoot {
-		return H{"firstBoot": false}, nil
+		out := H{"firstBoot": false}
+		if smtpOK {
+			out["smtpRecovery"] = true
+		}
+		return out, nil
 	}
 	return H{"firstBoot": true, "defaultUser": defUser, "defaultPass": "password"}, nil
 }
@@ -940,26 +984,136 @@ func postAdminPassword(r *http.Request) (any, error) {
 		time.Sleep(700 * time.Millisecond)
 		return nil, bad("La clave actual no es correcta")
 	}
-	if len(req.New) < 8 || len(req.New) > 256 {
-		return nil, bad("La nueva contraseña debe tener entre 8 y 256 caracteres")
-	}
-	if req.New == "password" {
-		return nil, bad("No puedes reutilizar la contraseña por defecto 'password'")
-	}
-	// Sincronizar también la contraseña Linux/SSH del usuario admin en hardware real antes de cerrar sesiones
-	if !mock {
-		if _, err := runIn(uname+":"+req.New+"\n", "chpasswd"); err != nil {
-			return nil, fmt.Errorf("no se pudo sincronizar la contraseña SSH de %s: %w", uname, err)
-		}
-		_, _ = runIn(req.New+"\n"+req.New+"\n", "smbpasswd", "-a", "-s", "--", uname)
-	}
-	authMu.Lock()
-	err := setAdminPassword(req.New, false)
-	authMu.Unlock()
-	if err != nil {
+	if err := applyNewAdminPassword(uname, req.New); err != nil {
 		return nil, err
 	}
 	return H{"ok": true, "relogin": true}, nil
+}
+
+// applyNewAdminPassword valida, sincroniza SSH/Samba y persiste la nueva contraseña de administrador.
+func applyNewAdminPassword(uname, newPass string) error {
+	if strings.ContainsAny(newPass, "\r\n\x00") {
+		return bad("Caracteres inválidos en la contraseña")
+	}
+	if len(newPass) < 8 || len(newPass) > 256 {
+		return bad("La nueva contraseña debe tener entre 8 y 256 caracteres")
+	}
+	if newPass == "password" {
+		return bad("No puedes reutilizar la contraseña por defecto 'password'")
+	}
+	if !mock {
+		if _, err := runIn(uname+":"+newPass+"\n", "chpasswd"); err != nil {
+			return fmt.Errorf("no se pudo sincronizar la contraseña SSH de %s: %w", uname, err)
+		}
+		_, _ = runIn(newPass+"\n"+newPass+"\n", "smbpasswd", "-a", "-s", "--", uname)
+	}
+	authMu.Lock()
+	err := setAdminPassword(newPass, false)
+	authMu.Unlock()
+	return err
+}
+
+var recoverMu struct {
+	sync.Mutex
+	codeHash []byte
+	expires  time.Time
+	attempts int
+	reqIPs   map[string][]time.Time
+}
+
+func postAuthRecoverRequest(r *http.Request) (any, error) {
+	if !hasSMTPRecoveryConfig() {
+		return nil, apiErr{400, "La recuperación por correo requiere tener SMTP activado en Alertas"}
+	}
+	ip := clientIP(r)
+	now := time.Now()
+	recoverMu.Lock()
+	if recoverMu.reqIPs == nil {
+		recoverMu.reqIPs = map[string][]time.Time{}
+	}
+	var recent []time.Time
+	for _, t := range recoverMu.reqIPs[ip] {
+		if now.Sub(t) < 15*time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= 3 {
+		recoverMu.reqIPs[ip] = recent
+		recoverMu.Unlock()
+		return nil, apiErr{429, "Demasiadas solicitudes de recuperación. Espera 15 minutos."}
+	}
+	nBig, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		recoverMu.Unlock()
+		return nil, err
+	}
+	code := fmt.Sprintf("%06d", nBig.Int64())
+	sum := sha256.Sum256([]byte("jeconas-recover:" + code))
+	recoverMu.reqIPs[ip] = append(recent, now)
+	recoverMu.codeHash = sum[:]
+	recoverMu.expires = now.Add(10 * time.Minute)
+	recoverMu.attempts = 0
+	recoverMu.Unlock()
+
+	cfg := loadAlertConfig()
+	body := fmt.Sprintf("Código temporal de recuperación para JecoNAS (%s): %s\n\nVálido durante 10 minutos y de un solo uso.\nSi no solicitaste este cambio, ignora este mensaje.", getHostname(), code)
+	if err := sendSMTP(cfg, "JecoNAS - Código de recuperación de contraseña", body); err != nil {
+		return nil, fmt.Errorf("no se pudo enviar el correo de recuperación: %w", err)
+	}
+	logCmd("Recuperación de contraseña SMTP solicitada desde " + ip)
+	return H{"ok": true}, nil
+}
+
+func postAuthRecoverConfirm(r *http.Request) (any, error) {
+	var req struct {
+		Code        string `json:"code"`
+		NewPassword string `json:"newPassword"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		return nil, err
+	}
+	code := strings.TrimSpace(req.Code)
+	if len(code) != 6 {
+		time.Sleep(500 * time.Millisecond)
+		return nil, apiErr{400, "El código debe tener 6 dígitos"}
+	}
+	now := time.Now()
+	sum := sha256.Sum256([]byte("jeconas-recover:" + code))
+
+	recoverMu.Lock()
+	if len(recoverMu.codeHash) == 0 || now.After(recoverMu.expires) {
+		recoverMu.codeHash = nil
+		recoverMu.Unlock()
+		time.Sleep(500 * time.Millisecond)
+		return nil, apiErr{400, "No hay código activo o ha caducado; solicita uno nuevo"}
+	}
+	if subtle.ConstantTimeCompare(sum[:], recoverMu.codeHash) != 1 {
+		recoverMu.attempts++
+		if recoverMu.attempts >= 5 {
+			recoverMu.codeHash = nil
+		}
+		recoverMu.Unlock()
+		time.Sleep(700 * time.Millisecond)
+		return nil, apiErr{401, "Código de recuperación incorrecto"}
+	}
+	recoverMu.Unlock()
+
+	authMu.Lock()
+	uname := auth.User
+	authMu.Unlock()
+	if uname == "" {
+		uname = "admin"
+	}
+	if err := applyNewAdminPassword(uname, req.NewPassword); err != nil {
+		return nil, err
+	}
+	// Invalidar código solo tras aplicar correctamente la nueva contraseña
+	recoverMu.Lock()
+	recoverMu.codeHash = nil
+	recoverMu.attempts = 0
+	recoverMu.Unlock()
+	logCmd("Contraseña admin restablecida mediante código de recuperación SMTP")
+	return H{"ok": true}, nil
 }
 
 // ---------------------------------------------------------------- TLS autofirmado (con IP SANs locales y renovación automática)

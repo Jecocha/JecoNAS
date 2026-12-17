@@ -852,6 +852,11 @@ func buttonEventLoop() {
 						authMu.Lock()
 						_ = setAdminPassword("password", true)
 						authMu.Unlock()
+					} else if time.Since(resetDown) >= 5*time.Second {
+						// Reseteo rápido estilo Synology (5s): restaura admin/password sin perder red ni shares
+						lcdFlashMessage("RESET 5s", "Admin=password", 15*time.Second)
+						_ = resetAdminPassPreservingSetup()
+						logCmd("Botón Reset 5s: contraseña admin restablecida a 'password' sin perder configuración")
 					}
 					resetDown = time.Time{}
 				}

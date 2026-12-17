@@ -174,13 +174,15 @@ async function scan(){
     }
     tb.innerHTML=devs.map(d=>{
       const webUrl=(d.mode==='installer'||!d.httpsPort)?('http://'+d.ip+(d.httpPort&&d.httpPort!==80?':'+d.httpPort:'')):('https://'+d.ip+(d.httpsPort&&d.httpsPort!==443?':'+d.httpsPort:''));
-      const badge=d.mode==='installer'?'<span class="warn">'+esc(d.status)+'</span>':'<span class="ok">'+esc(d.status)+'</span>';
+      const isWarn=(d.mode==='installer'||(d.status&&d.status.toLowerCase().indexOf('sin inicializar')>=0));
+      const badge=isWarn?'<span class="warn">'+esc(d.status)+'</span>':'<span class="ok">'+esc(d.status)+'</span>';
+      const updBadge=(d.updateAvailable&&d.latestAvailable)?' <span class="warn" title="Nueva versión oficial disponible en GitHub">⬆ '+esc(d.latestAvailable)+'</span>':'';
       const smbBtn=d.mode==='installer'?'':'<button type="button" class="btn" data-act="smb" data-ip="'+esc(d.ip)+'">📂 Carpeta Red</button>';
       const hp=Number(d.httpsPort||0), htp=Number(d.httpPort||80);
       return '<tr>'+
         '<td><b>'+esc(d.hostname||'jeconas')+'</b><div class="sub">'+esc(d.model||d.platform)+'</div></td>'+
         '<td><code>'+esc(d.ip)+'</code></td>'+
-        '<td><code>'+esc(d.fullVersion||d.version)+'</code></td>'+
+        '<td><code>'+esc(d.fullVersion||d.version)+'</code>'+updBadge+'</td>'+
         '<td><code>'+esc(d.mac||'-')+'</code></td>'+
         '<td>'+badge+'</td>'+
         '<td style="display:flex;gap:6px;flex-wrap:wrap;">'+
@@ -373,6 +375,7 @@ func runGUI() error {
 		}
 		lastPing.Store(time.Now().Unix())
 		devs := discoverAll(1100 * time.Millisecond)
+		finderlib.AnnotateLatestVersion(devs)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(devs)
 	})

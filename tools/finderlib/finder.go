@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"net/http"
 	"os/exec"
 	"regexp"
 	"runtime"
@@ -32,9 +33,11 @@ type NASDevice struct {
 	MAC         string `json:"mac"`
 	HTTPPort    int    `json:"httpPort"`
 	HTTPSPort   int    `json:"httpsPort"`
-	Mode        string `json:"mode"`   // panel | installer
-	Status      string `json:"status"` // Listo | Disco sin SO (Instalador) | ...
-	Via         string `json:"via"`    // udp | mdns
+	Mode            string `json:"mode"`   // panel | installer
+	Status          string `json:"status"` // Listo | Sin inicializar | Disco sin SO (Instalador) | ...
+	Via             string `json:"via"`    // udp | mdns
+	LatestAvailable string `json:"latestAvailable,omitempty"`
+	UpdateAvailable bool   `json:"updateAvailable,omitempty"`
 }
 
 var RePingTime = regexp.MustCompile(`(?i)(?:tiempo|time)\s*([=<])\s*(\d+(?:[.,]\d+)?)\s*ms`)
@@ -387,4 +390,122 @@ func ProbeTCPPort(ip string, port int) bool {
 	}
 	_ = c.Close()
 	return true
+}
+
+var (
+	ghLatestMu      sync.Mutex
+	ghLatestTag     string
+	ghLatestChecked time.Time
+	ghLatestURL     = "https://api.github.com/repos/Jecocha/JecoNAS/releases/latest"
+)
+
+func parseSemVerTriple(v string) ([3]int, bool) {
+	var out [3]int
+	s := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(v), "v"))
+	if i := strings.IndexAny(s, "+-"); i >= 0 {
+		s = s[:i]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return out, false
+	}
+	for i := 0; i < len(parts); i++ {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// CompareSemVer devuelve -1 si a < b, 0 si a == b y 1 si a > b.
+func CompareSemVer(a, b string) int {
+	va, oka := parseSemVerTriple(a)
+	vb, okb := parseSemVerTriple(b)
+	if !oka || !okb {
+		return 0
+	}
+	for i := 0; i < 3; i++ {
+		if va[i] < vb[i] {
+			return -1
+		}
+		if va[i] > vb[i] {
+			return 1
+		}
+	}
+	return 0
+}
+
+// LatestGitHubVersion consulta con caché (30 min) la última release publicada de JecoNAS OS en GitHub.
+func LatestGitHubVersion() string {
+	ghLatestMu.Lock()
+	if !ghLatestChecked.IsZero() && time.Since(ghLatestChecked) < 30*time.Minute {
+		v := ghLatestTag
+		ghLatestMu.Unlock()
+		return v
+	}
+	url := ghLatestURL
+	ghLatestMu.Unlock()
+
+	cli := &http.Client{Timeout: 2500 * time.Millisecond}
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "JecoNAS-Finder/1.0")
+	resp, err := cli.Do(req)
+	var tag string
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			var rel struct {
+				TagName    string `json:"tag_name"`
+				Draft      bool   `json:"draft"`
+				Prerelease bool   `json:"prerelease"`
+			}
+			if json.NewDecoder(resp.Body).Decode(&rel) == nil && !rel.Draft && !rel.Prerelease {
+				clean := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
+				if _, ok := parseSemVerTriple(clean); ok {
+					tag = clean
+				}
+			}
+		}
+	}
+	ghLatestMu.Lock()
+	ghLatestChecked = time.Now()
+	if tag != "" {
+		ghLatestTag = tag
+	}
+	v := ghLatestTag
+	ghLatestMu.Unlock()
+	return v
+}
+
+// AnnotateLatestVersion marca los dispositivos cuyo firmware está por debajo de la última release.
+func AnnotateLatestVersion(devs []NASDevice) {
+	latest := LatestGitHubVersion()
+	if latest == "" {
+		return
+	}
+	AnnotateWithLatestVersion(devs, latest)
+}
+
+// AnnotateWithLatestVersion aplica el marcado de actualización usando una versión objetivo concreta.
+func AnnotateWithLatestVersion(devs []NASDevice, latest string) {
+	latest = strings.TrimPrefix(strings.TrimSpace(latest), "v")
+	if latest == "" {
+		return
+	}
+	for i := range devs {
+		cur := devs[i].Version
+		if cur == "" {
+			cur = devs[i].FullVersion
+		}
+		if CompareSemVer(cur, latest) < 0 {
+			devs[i].LatestAvailable = latest
+			devs[i].UpdateAvailable = true
+		}
+	}
 }

@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JecoNAS OS 1.15.3 | jeconas</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.15.3">
-  <link rel="stylesheet" href="style.css?v=1.15.3">
+  <title>JecoNAS OS 1.16.0 | jeconas</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=1.16.0">
+  <link rel="stylesheet" href="style.css?v=1.16.0">
 </head>
 <body>
 
@@ -18,7 +18,7 @@
       <button type="button" class="btn-logout" id="btn-sidebar-toggle" onclick="toggleSidebar()" title="Contraer o expandir menú lateral" style="padding:2px 7px; margin-right:2px;">☰</button>
       <span style="color:#38bdf8;">⚡</span>
       <span>JecoNAS</span>
-      <span class="badge" id="top-version">1.15.3</span>
+      <span class="badge" id="top-version">1.16.0</span>
       <span class="status-tag" id="top-updates-badge" style="display:none; cursor:pointer; margin-left:6px; white-space:nowrap;" data-act="jump-tab" data-tab="avanzado" data-subtab="updates" title="Ir a Actualizaciones del sistema"></span>
       <span class="sub" id="brand-sub">RN104 (Marvell Armada 370)</span>
     </div>
@@ -72,7 +72,7 @@
           <div class="wb-card-header">SISTEMA</div>
           <div class="wb-card-body">
             <div class="kv-list">
-              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.15.3</span></div>
+              <div class="kv-row"><span class="k">Versión:</span><span class="v" id="sys-version">JecoNAS 1.16.0</span></div>
               <div class="kv-row"><span class="k">Kernel:</span><span class="v" id="sys-kernel">-</span></div>
               <div class="kv-row"><span class="k">Arquitectura:</span><span class="v" id="sys-arch">armhf (ARMv7)</span></div>
               <div class="kv-row"><span class="k" id="sys-cpu-lbl">CPU SoC:</span><span class="v" id="sys-cpumodel">Armada 370 1.2GHz</span></div>
@@ -154,7 +154,7 @@
           <button type="button" class="wb-btn" data-mrange="24h" onclick="setHomeMetricsRange('24h')" style="padding:2px 8px; font-size:11px;">24 h</button>
         </div>
       </div>
-      <div class="grid-2">
+      <div class="monitor-grid">
         <!-- Gráfica de CPU en vivo -->
         <div class="wb-card">
           <div class="wb-card-header">
@@ -207,14 +207,14 @@
             <div id="disk-chart-lbl" style="font-size:10px; color:var(--text-dim); margin-top:4px; font-family:var(--font-mono);">-</div>
           </div>
         </div>
-      </div>
-      <div class="wb-card" style="margin-top:12px;">
-        <div class="wb-card-header">
-          <span>TEMPERATURAS (CPU Y DISCOS · °C)</span>
-          <span id="temp-chart-lbl" style="font-size:10px; color:var(--accent-text); font-family:var(--font-mono);">-</span>
-        </div>
-        <div class="wb-card-body">
-          <canvas id="temp-chart" width="940" height="115" style="width: 100%; height: 115px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
+        <div class="wb-card monitor-card-full">
+          <div class="wb-card-header">
+            <span>TEMPERATURAS (CPU Y DISCOS · °C)</span>
+            <span id="temp-chart-lbl" style="font-size:10px; color:var(--accent-text); font-family:var(--font-mono);">-</span>
+          </div>
+          <div class="wb-card-body">
+            <canvas id="temp-chart" width="940" height="115" style="width: 100%; height: 115px; background: #0d0f12; border: 1px solid var(--border); border-radius: 2px;"></canvas>
+          </div>
         </div>
       </div>
       </div> <!-- /home-panel-overview -->
@@ -1470,6 +1470,7 @@
             <form onsubmit="saveDiscovery(event)" style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
               <label class="form-check"><input type="checkbox" id="disc-wsdd" checked> WS-Discovery Windows 10/11 (UDP 3702 / HTTP 5357)</label>
               <label class="form-check"><input type="checkbox" id="disc-mdns" checked> mDNS / Bonjour macOS &amp; Linux (.local / Time Machine, UDP 5353)</label>
+              <label class="form-check" title="Oculta el NAS en descubridores LAN (UDP 57750, WSDD y mDNS) sin afectar al panel web ni SMB"><input type="checkbox" id="disc-silent"> Modo silencioso (ocultar NAS en red local)</label>
               <button type="submit" class="wb-btn primary">Guardar Descubrimiento</button>
             </form>
           </div>
@@ -2782,7 +2783,33 @@
           </div>
           <div id="login-error" style="color:var(--danger); font-size:11px; margin-bottom:8px; display:none;"></div>
           <button type="submit" class="wb-btn primary" style="width:100%; padding: 6px;">Iniciar Sesión</button>
+          <div id="login-recover-link" style="display:none; text-align:center; margin-top:8px;">
+            <a href="#" onclick="toggleLoginRecover(true); return false;" style="color:var(--accent-text); font-size:11px; text-decoration:underline;">¿Olvidaste tu contraseña? (recuperar por correo)</a>
+          </div>
         </form>
+        <div id="login-recover-box" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+          <div style="font-size:11px; color:var(--text-dim); margin-bottom:8px;">Se enviará un código temporal de 6 dígitos (10 min) al correo configurado en Alertas SMTP.</div>
+          <button type="button" class="wb-btn" id="btn-recover-send" onclick="requestSMTPRecoverCode()" style="width:100%; justify-content:center; margin-bottom:8px;">Enviar código al correo del administrador</button>
+          <div id="login-recover-step2" style="display:none;">
+            <div class="form-group">
+              <label>Código recibido (6 dígitos):</label>
+              <input type="text" id="recover-code" class="form-control" maxlength="6" placeholder="123456">
+            </div>
+            <div class="form-group">
+              <label>Nueva contraseña (mín. 8 caracteres):</label>
+              <input type="password" id="recover-new-pass" class="form-control" minlength="8" placeholder="Nueva contraseña">
+            </div>
+            <div class="form-group">
+              <label>Confirmar nueva contraseña:</label>
+              <input type="password" id="recover-new-pass2" class="form-control" minlength="8" placeholder="Repite la contraseña">
+            </div>
+            <button type="button" class="wb-btn primary" onclick="confirmSMTPRecover()" style="width:100%; justify-content:center;">Cambiar contraseña</button>
+          </div>
+          <div id="recover-msg" style="font-size:11px; margin-top:6px; display:none;"></div>
+          <div style="text-align:center; margin-top:8px;">
+            <a href="#" onclick="toggleLoginRecover(false); return false;" style="color:var(--text-dim); font-size:11px;">Volver al inicio de sesión</a>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -4000,6 +4027,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=1.15.3"></script>
+  <script src="app.js?v=1.16.0"></script>
 </body>
 </html>

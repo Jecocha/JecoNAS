@@ -738,10 +738,15 @@ async function saveSessionTimeout(e) {
 
 async function refreshLoginFirstBootNotice() {
   const box = document.getElementById('login-firstboot');
+  const recLink = document.getElementById('login-recover-link');
   if (!box) return;
   try {
     const r = await fetch('/api/login-info', { cache: 'no-store' });
-    if (!r.ok) { box.style.display = 'none'; return; }
+    if (!r.ok) {
+      box.style.display = 'none';
+      if (recLink) recLink.style.display = 'none';
+      return;
+    }
     const info = await r.json();
     if (info && info.firstBoot) {
       const du = info.defaultUser || 'admin';
@@ -756,8 +761,84 @@ async function refreshLoginFirstBootNotice() {
     } else {
       box.style.display = 'none';
     }
+    if (recLink) {
+      recLink.style.display = (info && info.smtpRecovery) ? 'block' : 'none';
+    }
   } catch (_) {
     box.style.display = 'none';
+    if (recLink) recLink.style.display = 'none';
+  }
+}
+
+function toggleLoginRecover(show) {
+  const rb = document.getElementById('login-recover-box');
+  const msg = document.getElementById('recover-msg');
+  if (rb) rb.style.display = show ? 'block' : 'none';
+  if (msg) { msg.style.display = 'none'; msg.innerText = ''; }
+}
+
+async function requestSMTPRecoverCode() {
+  const btn = document.getElementById('btn-recover-send');
+  const msg = document.getElementById('recover-msg');
+  const step2 = document.getElementById('login-recover-step2');
+  if (btn) btn.disabled = true;
+  if (msg) msg.style.display = 'none';
+  try {
+    const r = await fetch('/api/auth/recover/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-JN': '1' },
+      body: '{}'
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((d && d.error) ? d.error : 'No se pudo enviar el código');
+    if (step2) step2.style.display = 'block';
+    if (msg) {
+      msg.style.color = 'var(--success)';
+      msg.innerText = 'Código enviado por correo. Revisa tu bandeja (válido 10 min).';
+      msg.style.display = 'block';
+    }
+  } catch (e) {
+    if (msg) {
+      msg.style.color = 'var(--danger)';
+      msg.innerText = e.message;
+      msg.style.display = 'block';
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function confirmSMTPRecover() {
+  const code = (document.getElementById('recover-code')?.value || '').trim();
+  const p1 = document.getElementById('recover-new-pass')?.value || '';
+  const p2 = document.getElementById('recover-new-pass2')?.value || '';
+  const msg = document.getElementById('recover-msg');
+  if (p1 !== p2) {
+    if (msg) { msg.style.color = 'var(--danger)'; msg.innerText = 'Las contraseñas no coinciden'; msg.style.display = 'block'; }
+    return;
+  }
+  try {
+    const r = await fetch('/api/auth/recover/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-JN': '1' },
+      body: JSON.stringify({ code, newPassword: p1 })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((d && d.error) ? d.error : 'Error validando código');
+    toggleLoginRecover(false);
+    const step2 = document.getElementById('login-recover-step2');
+    if (step2) step2.style.display = 'none';
+    ['recover-code', 'recover-new-pass', 'recover-new-pass2'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+    toast('Contraseña restablecida. Ya puedes iniciar sesión.', 'ok');
+  } catch (e) {
+    if (msg) {
+      msg.style.color = 'var(--danger)';
+      msg.innerText = e.message;
+      msg.style.display = 'block';
+    }
   }
 }
 
@@ -1773,7 +1854,12 @@ async function loadStorage() {
     document.querySelector('#table-disks tbody').innerHTML = disksList.map(d => {
       const inRaid = (d.members && d.members.length > 0);
       const dn = esc(d.name);
-      const stateLbl = d.system ? '<span class="badge-flag">SISTEMA</span>' : (inRaid ? esc(d.members.join(', ')) : '<span style="color:var(--success);">Libre</span>');
+      const hasFreeData = !!(d.dataFree || (s.free || []).some(f => f.name === d.name || f.name === 'prep:' + d.name || (f.name && f.name.startsWith(d.name) && f.name.length > d.name.length)));
+      const stateLbl = d.system
+        ? (hasFreeData
+          ? '<span class="badge-flag" style="border-color:var(--success);color:var(--success);" title="Contiene partición SO y espacio libre para crear/ampliar volúmenes de datos">SISTEMA · Datos libres</span>'
+          : '<span class="badge-flag">SISTEMA</span>')
+        : (inRaid ? esc(d.members.join(', ')) : '<span style="color:var(--success);">Libre</span>');
       const bayCol = currentPlatform === 'pc' ? (d.system ? 'OS' : 'Unidad ' + Number(d.bay)) : ('Bahía ' + Number(d.bay));
       const isSSD = !d.rota;
       const typeTags = (isSSD ? '<span class="badge-flag" style="border-color:var(--accent);color:var(--accent-text);">SSD</span>' : (d.rpm ? Number(d.rpm) + ' RPM' : 'HDD')) +
@@ -3604,6 +3690,8 @@ async function loadShares() {
     if (res.discovery) {
       document.getElementById('disc-wsdd').checked = !!res.discovery.wsdd;
       document.getElementById('disc-mdns').checked = !!res.discovery.mdns;
+      const silEl = document.getElementById('disc-silent');
+      if (silEl) silEl.checked = !!res.discovery.silentMode;
     }
 
     if (res.ftp) {
@@ -3620,6 +3708,7 @@ async function saveDiscovery(e) {
   const payload = {
     wsdd: document.getElementById('disc-wsdd').checked,
     mdns: document.getElementById('disc-mdns').checked,
+    silentMode: !!document.getElementById('disc-silent')?.checked,
   };
   try {
     await req('/api/shares/discovery', { method: 'POST', body: JSON.stringify(payload) });

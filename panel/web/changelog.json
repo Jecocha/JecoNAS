@@ -8,6 +8,25 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.16.0",
+      "type": "minor",
+      "date": "2026-12-17",
+      "title": "Recuperación admin, modo silencioso, adaptación móvil/Chrome Android, clientes Windows v1.16.0 y pulidos QA dual",
+      "changes": [
+        "Reseteo rápido de contraseña admin sin perder configuración: nueva opción '7: Reset Admin' en el JecoNAS Boot Menu LCD (RN104) y soporte de pulsación de 5 s en el botón físico trasero Reset (devuelve admin/password con cambio obligatorio conservando red, usuarios y shares).",
+        "Recuperación de contraseña por correo SMTP en el login: enlace '¿Olvidaste tu contraseña?' cuando hay SMTP configurado, con código temporal CSPRNG de 6 dígitos (10 min, un solo uso, límite de intentos por IP).",
+        "Interfaz responsive y panel: rejilla simétrica 2+2+1 en Inicio -> Monitor de Recursos, adaptación móvil para Chrome Android (@media <= 768px, 100dvh, scroll táctil en tablas/subpestañas), etiqueta 'SISTEMA · Datos libres' en Unidades y Volúmenes y desplegable colapsable para versiones anteriores en el Historial de cambios.",
+        "Seguridad y red: modo silencioso en Descubrimiento en Red (oculta UDP 57750, WSDD y mDNS), rate-limit por IP en /s/{token} ante tokens inválidos, servicios rpcbind (:111) y nfs-blkmap detenidos por defecto sin NFS, y suite automatizada security_audit_test.go.",
+        "Clientes Windows (JecoNAS Finder y JecoNAS Sync 1.16.0): indicador amarillo 'Sin inicializar' cuando el NAS aún no completó el asistente inicial y aviso automático en amarillo (⬆ versión) cuando existe una release más nueva en GitHub.",
+        "Pulidos de almacenamiento (QA dual): cancelación de scrub sin ejecución devuelve HTTP 400 claro (no 500) y refresco inmediato de miembros en Volume.Devices desde /sys/fs/btrfs tras añadir discos con btrfs device add."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.15.3",
       "type": "patch",
       "date": "2026-12-17",

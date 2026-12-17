@@ -247,6 +247,7 @@ log_msg "Inicio initrd JecoNAS __JN_VERSION__ (kernel $(uname -r 2>/dev/null))"
 
 BOOT_RO=0
 FORCE_REINSTALL=0
+RESET_ADMIN_PASS=0
 mdev -s >/dev/null 2>&1 || true
 MENU_RC=0
 if [ -x /usr/sbin/jeconas-initrd-web ]; then
@@ -258,6 +259,7 @@ case "$MENU_RC" in
     11) BOOT_RO=1; lcd_msg "Boot Menu:" "Vol. Read-Only"; sleep 1 ;;
     12) FORCE_REINSTALL=1; lcd_msg "Boot Menu:" "OS Reinstall"; sleep 1 ;;
     13) lcd_msg "Boot Menu:" "Factory Reset!" ;;
+    15) RESET_ADMIN_PASS=1; lcd_msg "Boot Menu:" "Reset AdminPass"; sleep 1 ;;
     14)
         lcd_msg "USB Recovery..." "Buscando USB"
         mkdir -p /mnt/usb
@@ -525,6 +527,11 @@ fi
 lcd_msg "Montando md0..." "md0 montado OK"
 if [ "${FORCE_REINSTALL:-0}" -eq 1 ]; then
     : > /sysroot/.os_reinstall
+fi
+if [ "${RESET_ADMIN_PASS:-0}" -eq 1 ]; then
+    mkdir -p /sysroot/etc/jeconas
+    : > /sysroot/etc/jeconas/.reset_admin_pass
+    log_msg "Boot Menu: marcado /etc/jeconas/.reset_admin_pass (clave admin a password)"
 fi
 if [ -n "${OLD_PARTS:-}" ]; then
     lcd_msg "Unificando md0.." "Actualiz. espejo"
