@@ -6969,7 +6969,7 @@ async function loadChangelog() {
       minor: 'status-green',
       patch: 'status-yellow',
     };
-    box.innerHTML = rels.map((rel, idx) => {
+    const renderRel = (rel, open) => {
       const tp = (rel.type || 'patch').toLowerCase();
       const cls = tp === 'minor' ? 'status-green' : (tp === 'patch' ? 'status-yellow' : '');
       const st = tp === 'major' ? `style="${typeStyle.major}"` : '';
@@ -6989,11 +6989,18 @@ async function loadChangelog() {
         <span style="color:var(--text-main);">${esc(rel.title)}</span>
         <span style="margin-left:auto; color:var(--text-dim); font-family:var(--font-mono); font-size:10px;">${esc(rel.date)}</span>
       </div>`;
-      return `<details ${idx === 0 ? 'open' : ''} style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:8px 10px;">
+      return `<details ${open ? 'open' : ''} style="background:var(--bg-subpanel); border:1px solid var(--border); border-radius:4px; padding:8px 10px;">
         <summary style="cursor:pointer; display:flex; align-items:center; gap:8px; list-style:none;">${head}</summary>
         <ul style="margin:8px 0 2px 18px; font-size:11px; color:var(--text-dim); line-height:1.5;">${items}</ul>
       </details>`;
-    }).join('');
+    };
+    const prevHtml = rels.length > 1
+      ? `<details style="background:var(--bg-panel); border:1px dashed var(--border); border-radius:4px; padding:8px 10px;">
+          <summary style="cursor:pointer; color:var(--text-dim); font-size:11px; font-weight:600; user-select:none;">Ver versiones anteriores (${rels.length - 1})</summary>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">${rels.slice(1).map(rel => renderRel(rel, false)).join('')}</div>
+        </details>`
+      : '';
+    box.innerHTML = renderRel(rels[0], true) + prevHtml;
   } catch (e) {
     if (box) box.innerHTML = `<div style="color:var(--danger); font-size:11px;">Error cargando changelog: ${esc(e.message)}</div>`;
   }
