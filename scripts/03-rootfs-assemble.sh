@@ -502,6 +502,8 @@ EOF
 cat > "$ROOTFS/etc/sysctl.d/90-jeconas.conf" <<'EOF'
 vm.swappiness = 10
 vm.vfs_cache_pressure = 50
+vm.dirty_writeback_centisecs = 60000
+vm.dirty_expire_centisecs = 60000
 net.core.default_qdisc = fq_codel
 net.ipv4.ip_forward = 0
 net.ipv6.conf.all.forwarding = 0

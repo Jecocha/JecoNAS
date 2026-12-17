@@ -38,11 +38,109 @@ type LEDInfo struct {
 	Trigger    string `json:"trigger"`
 }
 
+type FanConfig struct {
+	Mode string `json:"mode"` // auto | manual
+	PWM  int    `json:"pwm"`  // 30-255 en manual
+}
+
+var fanCfgMu sync.Mutex
+
+func loadFanConfig() FanConfig {
+	fanCfgMu.Lock()
+	defer fanCfgMu.Unlock()
+	cfg := FanConfig{Mode: "auto", PWM: 128}
+	_ = loadJSON("fan.json", &cfg)
+	if cfg.Mode != "manual" {
+		cfg.Mode = "auto"
+	}
+	if cfg.PWM < 30 || cfg.PWM > 255 {
+		cfg.PWM = 128
+	}
+	return cfg
+}
+
+func saveFanConfig(cfg FanConfig) error {
+	fanCfgMu.Lock()
+	defer fanCfgMu.Unlock()
+	return saveJSON("fan.json", cfg)
+}
+
+// computeAutoFanPWM calcula el PWM (70-255) según la temperatura efectiva de CPU y HDDs para chips g762 sin sensor propio.
+func computeAutoFanPWM(cpuC, maxDiskC float64) int {
+	eff := cpuC
+	if maxDiskC > 0 && maxDiskC+8.0 > eff {
+		eff = maxDiskC + 8.0
+	}
+	switch {
+	case eff <= 0:
+		return 110
+	case eff < 38:
+		return 70
+	case eff < 45:
+		return 110
+	case eff < 52:
+		return 155
+	case eff < 60:
+		return 205
+	default:
+		return 255
+	}
+}
+
+func findFanHwmonPWMPath() (pwmPath, name string) {
+	hwmons, _ := filepath.Glob("/sys/class/hwmon/hwmon*")
+	for _, h := range hwmons {
+		nm := readFileTrim(filepath.Join(h, "name"))
+		if nm == "g762" || strings.Contains(nm, "fan") || strings.Contains(nm, "pwm") {
+			return filepath.Join(h, "pwm1"), nm
+		}
+	}
+	for _, h := range hwmons {
+		if readFileTrim(filepath.Join(h, "fan1_input")) != "" {
+			return filepath.Join(h, "pwm1"), filepath.Base(h)
+		}
+	}
+	return "", ""
+}
+
+func applyFanControl(cfg FanConfig) error {
+	pwmPath, _ := findFanHwmonPWMPath()
+	if pwmPath == "" {
+		return bad("Control de ventilador por hardware no disponible")
+	}
+	enablePath := filepath.Join(filepath.Dir(pwmPath), "pwm1_enable")
+	pwm := cfg.PWM
+	if cfg.Mode == "auto" {
+		cpuC, diskC := sampleThermalSummary(temps())
+		pwm = computeAutoFanPWM(cpuC, diskC)
+	}
+	if pwm < 30 {
+		pwm = 30
+	} else if pwm > 255 {
+		pwm = 255
+	}
+	// GMT G762 usa pwm1_enable=2 como lazo cerrado RPM (sin sensor térmico); usar modo PWM directo (=1)
+	_ = os.WriteFile(enablePath, []byte("1\n"), 0o644)
+	return os.WriteFile(pwmPath, []byte(fmt.Sprintf("%d\n", pwm)), 0o644)
+}
+
+func fanThermalLoop() {
+	if mock {
+		return
+	}
+	for {
+		cfg := loadFanConfig()
+		_ = applyFanControl(cfg)
+		time.Sleep(15 * time.Second)
+	}
+}
+
 func readFan() FanInfo {
 	if mock {
 		return mockFan()
 	}
-	f := FanInfo{RPM: 0, PWM: 128, Mode: "auto", MinRPM: 400, MaxRPM: 2200}
+	cfg := loadFanConfig()
+	f := FanInfo{RPM: 0, PWM: cfg.PWM, Mode: cfg.Mode, MinRPM: 400, MaxRPM: 2200}
 	hwmons, _ := filepath.Glob("/sys/class/hwmon/hwmon*")
 	for _, h := range hwmons {
 		name := readFileTrim(filepath.Join(h, "name"))
@@ -54,13 +152,6 @@ func readFan() FanInfo {
 			if pwmStr := readFileTrim(filepath.Join(h, "pwm1")); pwmStr != "" {
 				f.PWM, _ = strconv.Atoi(pwmStr)
 				f.PWMPath = filepath.Join(h, "pwm1")
-			}
-			if enableStr := readFileTrim(filepath.Join(h, "pwm1_enable")); enableStr != "" {
-				if enableStr == "1" {
-					f.Mode = "manual"
-				} else {
-					f.Mode = "auto"
-				}
 			}
 			return f
 		}
@@ -553,21 +644,16 @@ func postFan(r *http.Request) (any, error) {
 		return H{"ok": true}, nil
 	}
 
-	fan := readFan()
-	if fan.PWMPath == "" {
-		return nil, bad("Control de ventilador por hardware no disponible")
+	cfg := FanConfig{Mode: req.Mode, PWM: req.PWM}
+	if cfg.Mode == "auto" && (cfg.PWM < 30 || cfg.PWM > 255) {
+		cfg.PWM = 128
 	}
-
-	hwDir := filepath.Dir(fan.PWMPath)
-	enablePath := filepath.Join(hwDir, "pwm1_enable")
-
-	if req.Mode == "auto" {
-		_ = os.WriteFile(enablePath, []byte("2\n"), 0o644)
-	} else {
-		_ = os.WriteFile(enablePath, []byte("1\n"), 0o644)
-		_ = os.WriteFile(fan.PWMPath, []byte(fmt.Sprintf("%d\n", req.PWM)), 0o644)
+	if err := saveFanConfig(cfg); err != nil {
+		return nil, err
 	}
-
+	if err := applyFanControl(cfg); err != nil {
+		return nil, err
+	}
 	return H{"ok": true}, nil
 }
 

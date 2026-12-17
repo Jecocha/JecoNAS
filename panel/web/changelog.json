@@ -8,6 +8,24 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.16.1",
+      "type": "patch",
+      "date": "2026-12-17",
+      "title": "Curva térmica g762, reposo real HDD, recarga TZ en vivo, overlay reinicio y aviso en Avisos",
+      "changes": [
+        "Ventilador RN104 (GMT G762): modo automático reescrito con curva térmica proporcional por software (pwm1_enable = 1, 70–255 según temperatura CPU + HDD) y persistencia en fan.json en lugar de pwm1_enable = 2 sin sensor.",
+        "Reposo real de discos mecánicos (spindown HDD): montaje de /dev/md0 con noatime,nodiratime,commit=600, writeback en sysctl cada 600 s y omisión de lectura drivetemp en discos que ya están en standby.",
+        "Zona horaria dinámica: recarga de time.Local en caliente con time.LoadLocation() al cambiar timezone o al arrancar, evitando que las tareas programadas queden en UTC hasta reiniciar.",
+        "Overlay persistente al reiniciar o apagar desde Energía: mantiene aviso bloqueante en pantalla con contador y recarga automática cuando el NAS vuelve a estar accesible.",
+        "Notificaciones de firmware: al detectar una nueva versión disponible en la barra superior, queda registrada una entrada única en Avisos y notificaciones."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.16.0",
       "type": "minor",
       "date": "2026-12-17",

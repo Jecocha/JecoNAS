@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.16.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Curva térmica g762, reposo real HDD, recarga TZ en vivo, overlay reinicio y aviso en Avisos |
 | **1.16.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Recuperación admin, modo silencioso, adaptación móvil/Chrome Android, clientes Windows v1.16.0 y pulidos QA dual |
 | **1.15.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Correcciones QA RN104: TLS por IP, modales z-index, resync RAID, limpieza Btrfs multi-disco y mejoras UI |
 | **1.15.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-16 | Política APT auto-security por defecto y búsqueda automática programable de firmware |
@@ -42,6 +43,14 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.16.1 — Curva térmica g762, reposo real HDD, recarga TZ en vivo, overlay reinicio y aviso en Avisos (2026-12-17)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Ventilador RN104 (GMT G762): modo automático reescrito con curva térmica proporcional por software (pwm1_enable = 1, 70–255 según temperatura CPU + HDD) y persistencia en fan.json en lugar de pwm1_enable = 2 sin sensor.
+- Reposo real de discos mecánicos (spindown HDD): montaje de /dev/md0 con noatime,nodiratime,commit=600, writeback en sysctl cada 600 s y omisión de lectura drivetemp en discos que ya están en standby.
+- Zona horaria dinámica: recarga de time.Local en caliente con time.LoadLocation() al cambiar timezone o al arrancar, evitando que las tareas programadas queden en UTC hasta reiniciar.
+- Overlay persistente al reiniciar o apagar desde Energía: mantiene aviso bloqueante en pantalla con contador y recarga automática cuando el NAS vuelve a estar accesible.
+- Notificaciones de firmware: al detectar una nueva versión disponible en la barra superior, queda registrada una entrada única en Avisos y notificaciones.
 
 ## v1.16.0 — Recuperación admin, modo silencioso, adaptación móvil/Chrome Android, clientes Windows v1.16.0 y pulidos QA dual (2026-12-17)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

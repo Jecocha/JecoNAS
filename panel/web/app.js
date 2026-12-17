@@ -1119,7 +1119,16 @@ async function loadHome() {
           updBadge.innerText = sec > 0 ? `⬆ FW ${h.fwLatestVersion} · ${sec} seg.` : `⬆ FW ${h.fwLatestVersion} · ${tot} APT`;
         } else if (fwNew) {
           updBadge.innerText = `⬆ JecoNAS ${h.fwLatestVersion}`;
-        } else {
+        }
+        if (fwNew) {
+          try {
+            const seenFw = localStorage.getItem('jeconas_last_fw_notif_v1') || '';
+            if (seenFw !== String(h.fwLatestVersion)) {
+              localStorage.setItem('jeconas_last_fw_notif_v1', String(h.fwLatestVersion));
+              recordNotif(`Nueva actualización de firmware disponible: JecoNAS OS ${h.fwLatestVersion}.`, 'warn');
+            }
+          } catch (_) {}
+        } else if (tot > 0) {
           updBadge.innerText = sec > 0 ? `⚠ ${sec} seg. / ${tot} act.` : `⬆ ${tot} act.`;
         }
       } else {
@@ -5427,7 +5436,7 @@ async function loadPower() {
     const p = await req('/api/power');
     document.getElementById('fan-rpm').innerText = p.fan.rpm + ' RPM';
     document.getElementById('fan-pwm').innerText = p.fan.pwm + ' / 255';
-    document.getElementById('fan-mode-lbl').innerText = p.fan.mode === 'auto' ? 'Automático por Hardware' : 'Manual';
+    document.getElementById('fan-mode-lbl').innerText = p.fan.mode === 'auto' ? 'Automático (curva térmica)' : 'Manual';
     document.getElementById('fan-hwmon').innerText = p.fan.hwmon || 'g762';
     document.getElementById('fan-mode-select').value = p.fan.mode;
     document.getElementById('fan-slider').value = p.fan.pwm;
@@ -5709,6 +5718,34 @@ async function setLED(name, brightness, trigger) {
   } catch (err) { toast(err.message, 'err'); }
 }
 
+let powerLockState = null;
+
+function startPowerLockOverlay(act) {
+  powerLockState = { mode: act, startedAt: Date.now() };
+  syncTaskLockOverlay();
+  if (act === 'reboot') {
+    const tick = setInterval(() => {
+      if (!powerLockState || powerLockState.mode !== 'reboot') {
+        clearInterval(tick);
+        return;
+      }
+      syncTaskLockOverlay();
+    }, 1000);
+    setTimeout(() => {
+      const probe = setInterval(async () => {
+        try {
+          const r = await fetch('/api/login-info', { cache: 'no-store' });
+          if (r.ok) {
+            clearInterval(probe);
+            powerLockState = null;
+            location.reload();
+          }
+        } catch (_) {}
+      }, 3000);
+    }, 8000);
+  }
+}
+
 async function confirmPower(act) {
   const devName = currentPlatform === 'pc' ? 'el servidor JecoNAS' : 'el ReadyNAS RN104';
   const msg = act === 'reboot' ? `¿Deseas reiniciar ${devName} ahora?` : `¿Deseas apagar completamente ${devName}?`;
@@ -5718,6 +5755,7 @@ async function confirmPower(act) {
   try {
     const r = await req('/api/power/action', { method: 'POST', body: JSON.stringify({ action: act }) });
     toast(r.msg || 'Orden enviada', 'ok');
+    startPowerLockOverlay(act);
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -6065,16 +6103,33 @@ const TASKS_BLOCKING = new Set([
 function syncTaskLockOverlay() {
   const box = document.getElementById('modal-task-lock');
   if (!box) return;
-  const active = jnTasks.find(t => t.status === 'running' && TASKS_BLOCKING.has(t.url));
-  if (!active) {
-    box.classList.remove('open');
-    return;
-  }
   const titleEl = document.getElementById('task-lock-title');
   const phaseEl = document.getElementById('task-lock-phase');
   const pctEl = document.getElementById('task-lock-pct');
   const barEl = document.getElementById('task-lock-bar');
   const elEl = document.getElementById('task-lock-elapsed');
+  if (powerLockState) {
+    const sec = Math.max(0, Math.round((Date.now() - powerLockState.startedAt) / 1000));
+    if (powerLockState.mode === 'reboot') {
+      if (titleEl) titleEl.innerText = 'Reiniciando el NAS...';
+      if (phaseEl) phaseEl.innerText = 'Esperando a que vuelva a estar disponible; esta página se recargará automáticamente.';
+      if (pctEl) pctEl.innerText = '...';
+      if (barEl) barEl.style.width = Math.min(95, 10 + sec) + '%';
+    } else {
+      if (titleEl) titleEl.innerText = 'Apagando el NAS...';
+      if (phaseEl) phaseEl.innerText = 'Puedes cerrar esta pestaña cuando se apaguen los LEDs frontales.';
+      if (pctEl) pctEl.innerText = 'OFF';
+      if (barEl) barEl.style.width = '100%';
+    }
+    if (elEl) elEl.innerText = sec + ' s';
+    box.classList.add('open');
+    return;
+  }
+  const active = jnTasks.find(t => t.status === 'running' && TASKS_BLOCKING.has(t.url));
+  if (!active) {
+    box.classList.remove('open');
+    return;
+  }
   const pct = Math.max(5, Math.min(99, Math.round(active.progress || 5)));
   const sec = Math.max(0, (Date.now() - (active.startedAt || Date.now())) / 1000).toFixed(1);
   if (titleEl) titleEl.innerText = active.label || 'Operación crítica';

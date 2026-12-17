@@ -1589,7 +1589,24 @@ func validateTimezoneReq(tz, ntpServers, dateTime string) (string, string, error
 	return ntpLine, dt, nil
 }
 
+// reloadLocalTimezone actualiza time.Local en caliente para que los planificadores respeten el cambio sin reiniciar.
+func reloadLocalTimezone(tz string) error {
+	tz = strings.TrimSpace(tz)
+	if tz == "" {
+		return nil
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return err
+	}
+	time.Local = loc
+	return nil
+}
+
 func applyTimezoneInternal(tz string, ntp bool, ntpLine, dt string) (string, bool, error) {
+	if tz != "" {
+		_ = reloadLocalTimezone(tz)
+	}
 	if mock {
 		mockMu.Lock()
 		if tz != "" {

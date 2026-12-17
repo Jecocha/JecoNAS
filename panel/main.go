@@ -49,11 +49,20 @@ func main() {
 		fsRoot = filepath.Join(dataDir, "mockroot")
 		mockInit()
 	}
+	if !mock {
+		if tz := readFileTrim("/etc/timezone"); tz != "" {
+			_ = reloadLocalTimezone(tz)
+		}
+		go func() {
+			_, _ = run("mount", "-o", "remount,noatime,nodiratime,commit=600", "/")
+		}()
+	}
 	authInit()
 	devLogInit()
 	ddnsInit()
 	metricsInit()
 	go cpuSampler()
+	go fanThermalLoop()
 	go applySavedSpindown()
 	go alertMonitorLoop()
 	go lcdCarouselLoop()

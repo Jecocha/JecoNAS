@@ -517,12 +517,12 @@ mdadm --assemble /dev/md0 --uuid="$BEST_UUID" $BEST_PARTS >>"$LOG" 2>&1 || mdadm
 
 mkdir -p /sysroot
 lcd_msg "Montando md0..." "Montando ext4..."
-if ! mount -o rw /dev/md0 /sysroot >>"$LOG" 2>&1; then
+if ! mount -o rw,noatime,nodiratime,commit=600 /dev/md0 /sysroot >>"$LOG" 2>&1; then
     lcd_msg "Montando md0..." "Revisando ext4.."
     if [ -x /usr/sbin/e2fsck ]; then
         /usr/sbin/e2fsck -p /dev/md0 >>"$LOG" 2>&1 || true
     fi
-    mount -o rw /dev/md0 /sysroot >>"$LOG" 2>&1 || rescue_shell "ERR: mount md0" "Fallo ext4 md0"
+    mount -o rw,noatime,nodiratime,commit=600 /dev/md0 /sysroot >>"$LOG" 2>&1 || rescue_shell "ERR: mount md0" "Fallo ext4 md0"
 fi
 lcd_msg "Montando md0..." "md0 montado OK"
 if [ "${FORCE_REINSTALL:-0}" -eq 1 ]; then

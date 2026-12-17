@@ -384,6 +384,36 @@ type Temp struct {
 	Src  string  `json:"src"`
 }
 
+type standbyCacheEntry struct {
+	at      time.Time
+	standby bool
+}
+
+var standbyProbeMu sync.Mutex
+var standbyProbeMap = map[string]standbyCacheEntry{}
+
+func isDiskStandbyOutput(out string) bool {
+	return strings.Contains(strings.ToLower(out), "standby")
+}
+
+func isDiskInStandby(dev string) bool {
+	if !reDev.MatchString(dev) {
+		return false
+	}
+	standbyProbeMu.Lock()
+	if c, ok := standbyProbeMap[dev]; ok && time.Since(c.at) < 30*time.Second {
+		standbyProbeMu.Unlock()
+		return c.standby
+	}
+	standbyProbeMu.Unlock()
+	out, _ := run("hdparm", "-C", "/dev/"+dev)
+	st := isDiskStandbyOutput(out)
+	standbyProbeMu.Lock()
+	standbyProbeMap[dev] = standbyCacheEntry{at: time.Now(), standby: st}
+	standbyProbeMu.Unlock()
+	return st
+}
+
 func temps() []Temp {
 	if mock {
 		return mockTemps()
@@ -394,7 +424,11 @@ func temps() []Temp {
 		name := readFileTrim(d + "/name")
 		if name == "drivetemp" {
 			if blks, _ := filepath.Glob(d + "/device/block/*"); len(blks) > 0 {
-				name = "SATA (" + filepath.Base(blks[0]) + ")"
+				blk := filepath.Base(blks[0])
+				if isDiskInStandby(blk) {
+					continue
+				}
+				name = "SATA (" + blk + ")"
 			}
 		}
 		ins, _ := filepath.Glob(d + "/temp*_input")
