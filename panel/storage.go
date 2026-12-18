@@ -1349,6 +1349,16 @@ func postScrub(r *http.Request) (any, error) {
 
 var balanceMu sync.Mutex
 
+func isBalanceNotRunningErr(out string, err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(out + " " + err.Error())
+	return strings.Contains(low, "not in progress") ||
+		strings.Contains(low, "no balance found") ||
+		strings.Contains(low, "exit status 2")
+}
+
 func postBalance(r *http.Request) (any, error) {
 	var req struct{ Mount, Action string }
 	if err := readJSON(r, &req); err != nil {
@@ -1371,8 +1381,14 @@ func postBalance(r *http.Request) (any, error) {
 		}()
 		return H{"ok": true, "msg": "Btrfs balance iniciado en segundo plano (-dusage=50 -musage=50)"}, nil
 	case "cancel":
-		_, err := run("btrfs", "balance", "cancel", req.Mount)
-		return H{"ok": err == nil}, err
+		out, err := run("btrfs", "balance", "cancel", req.Mount)
+		if err != nil {
+			if isBalanceNotRunningErr(out, err) {
+				return nil, bad("No hay ningún balance Btrfs en curso")
+			}
+			return nil, err
+		}
+		return H{"ok": true}, nil
 	}
 	return nil, bad("accion invalida")
 }

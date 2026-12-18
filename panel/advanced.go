@@ -170,6 +170,9 @@ func postService(r *http.Request) (any, error) {
 	var err error
 	_ = withRaidResyncThrottled(func() error {
 		_, err = runCtx(120*time.Second, "", "systemctl", req.Action, "--", unit)
+		if req.Name == "nfs-server" && (req.Action == "stop" || req.Action == "disable") {
+			stopNFSCompanionServices()
+		}
 		return err
 	})
 	return H{"ok": err == nil}, err

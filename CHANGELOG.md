@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **1.16.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-18 | Pulido spindown HDD, balance cancel HTTP 400, parada RPC en NFS y Boot Menu LCD |
 | **1.16.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Curva térmica g762, reposo real HDD, recarga TZ en vivo, overlay reinicio y aviso en Avisos |
 | **1.16.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Recuperación admin, modo silencioso, adaptación móvil/Chrome Android, clientes Windows v1.16.0 y pulidos QA dual |
 | **1.15.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Correcciones QA RN104: TLS por IP, modales z-index, resync RAID, limpieza Btrfs multi-disco y mejoras UI |
@@ -43,6 +44,13 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v1.16.2 — Pulido spindown HDD, balance cancel HTTP 400, parada RPC en NFS y Boot Menu LCD (2026-12-18)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Reposo de discos mecánicos: isDiskInStandby() ya no cachea estado activo/idle durante 30 s, evitando despertar un HDD recién dormido en la siguiente lectura térmica drivetemp.
+- Almacenamiento Btrfs: POST /api/storage/balance (cancel) devuelve HTTP 400 claro cuando no hay ningún balance en curso (en lugar de HTTP 500), igual que scrub cancel.
+- Shares y Servicios NFS: al detener o deshabilitar nfs-server desde Shares o Servicios se detienen también en caliente rpcbind.socket, rpcbind.service y nfs-blkmap.service.
+- Boot Menu LCD en initrd (sin modificar U-Boot): muestra aviso 'JecoNAS Boot / Pulsa Backup...' durante 2,5 s y detecta tecla ya mantenida vía EVIOCGKEY.
 
 ## v1.16.1 — Curva térmica g762, reposo real HDD, recarga TZ en vivo, overlay reinicio y aviso en Avisos (2026-12-17)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

@@ -8,6 +8,23 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "1.16.2",
+      "type": "patch",
+      "date": "2026-12-18",
+      "title": "Pulido spindown HDD, balance cancel HTTP 400, parada RPC en NFS y Boot Menu LCD",
+      "changes": [
+        "Reposo de discos mecánicos: isDiskInStandby() ya no cachea estado activo/idle durante 30 s, evitando despertar un HDD recién dormido en la siguiente lectura térmica drivetemp.",
+        "Almacenamiento Btrfs: POST /api/storage/balance (cancel) devuelve HTTP 400 claro cuando no hay ningún balance en curso (en lugar de HTTP 500), igual que scrub cancel.",
+        "Shares y Servicios NFS: al detener o deshabilitar nfs-server desde Shares o Servicios se detienen también en caliente rpcbind.socket, rpcbind.service y nfs-blkmap.service.",
+        "Boot Menu LCD en initrd (sin modificar U-Boot): muestra aviso 'JecoNAS Boot / Pulsa Backup...' durante 2,5 s y detecta tecla ya mantenida vía EVIOCGKEY."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.16.1",
       "type": "patch",
       "date": "2026-12-17",

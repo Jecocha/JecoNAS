@@ -419,19 +419,42 @@ static int run_boot_menu(void) {
     }
     if (nfds == 0) return 0;
 
+    lcd_write_2lines("JecoNAS Boot", "Pulsa Backup...");
+
     int triggered = 0;
-    int pr = poll(pfds, (nfds_t)nfds, 1000);
-    if (pr > 0) {
-        for (int i = 0; i < nfds; i++) {
-            struct input_event ev;
-            while (read(pfds[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
-                if (ev.type == EV_KEY && ev.value == 1) triggered = 1;
+    for (int i = 0; i < nfds; i++) {
+        unsigned char keybits[(KEY_MAX + 7) / 8];
+        memset(keybits, 0, sizeof(keybits));
+        if (ioctl(pfds[i].fd, EVIOCGKEY(sizeof(keybits)), keybits) >= 0) {
+            for (size_t b = 0; b < sizeof(keybits); b++) {
+                if (keybits[b] != 0) {
+                    triggered = 1;
+                    break;
+                }
+            }
+        }
+        if (triggered) break;
+    }
+
+    if (!triggered) {
+        int pr = poll(pfds, (nfds_t)nfds, 2500);
+        if (pr > 0) {
+            for (int i = 0; i < nfds; i++) {
+                struct input_event ev;
+                while (read(pfds[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                    if (ev.type == EV_KEY && ev.value == 1) triggered = 1;
+                }
             }
         }
     }
     if (!triggered) {
+        lcd_write_2lines("JecoNAS OS", "Arrancando...");
         for (int i = 0; i < nfds; i++) close(pfds[i].fd);
         return 0;
+    }
+    for (int i = 0; i < nfds; i++) {
+        struct input_event ev;
+        while (read(pfds[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {}
     }
 
     int idx = 0;

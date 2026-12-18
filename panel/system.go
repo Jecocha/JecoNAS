@@ -391,6 +391,10 @@ type standbyCacheEntry struct {
 
 var standbyProbeMu sync.Mutex
 var standbyProbeMap = map[string]standbyCacheEntry{}
+var standbyProbeFn = func(dev string) string {
+	out, _ := run("hdparm", "-C", "/dev/"+dev)
+	return out
+}
 
 func isDiskStandbyOutput(out string) bool {
 	return strings.Contains(strings.ToLower(out), "standby")
@@ -401,15 +405,18 @@ func isDiskInStandby(dev string) bool {
 		return false
 	}
 	standbyProbeMu.Lock()
-	if c, ok := standbyProbeMap[dev]; ok && time.Since(c.at) < 30*time.Second {
+	if c, ok := standbyProbeMap[dev]; ok && c.standby && time.Since(c.at) < 30*time.Second {
 		standbyProbeMu.Unlock()
-		return c.standby
+		return true
 	}
 	standbyProbeMu.Unlock()
-	out, _ := run("hdparm", "-C", "/dev/"+dev)
-	st := isDiskStandbyOutput(out)
+	st := isDiskStandbyOutput(standbyProbeFn(dev))
 	standbyProbeMu.Lock()
-	standbyProbeMap[dev] = standbyCacheEntry{at: time.Now(), standby: st}
+	if st {
+		standbyProbeMap[dev] = standbyCacheEntry{at: time.Now(), standby: true}
+	} else {
+		delete(standbyProbeMap, dev)
+	}
 	standbyProbeMu.Unlock()
 	return st
 }

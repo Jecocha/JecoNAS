@@ -562,6 +562,10 @@ func postShareRecycleEmpty(r *http.Request) (any, error) {
 	return H{"ok": true, "msg": "Papelera vaciada para " + target.Name}, nil
 }
 
+func stopNFSCompanionServices() {
+	_, _ = runCtx(30*time.Second, "", "systemctl", "stop", "rpcbind.socket", "rpcbind.service", "nfs-blkmap.service")
+}
+
 func postShareService(r *http.Request) (any, error) {
 	defer invalidateHomeCache()
 	var req struct {
@@ -609,7 +613,7 @@ func postShareService(r *http.Request) (any, error) {
 			_, err = runCtx(120*time.Second, "", "systemctl", "disable", "--now", req.Service)
 		}
 		if req.Service == "nfs-server" {
-			_, _ = runCtx(30*time.Second, "", "systemctl", "stop", "nfs-blkmap.service", "rpcbind.service", "rpcbind.socket")
+			stopNFSCompanionServices()
 		}
 		return err
 	})
