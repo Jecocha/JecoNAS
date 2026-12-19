@@ -582,6 +582,16 @@ if [ -d "$ROOTFS/usr/share/locale" ]; then
 fi
 echo "[rootfs] Adelgazamiento NAND aplicado (docs/man/info/locales extra y cache apt limpiados)."
 
+# Embeber U-Boot moderno RN104 (para transicion fail-closed de mtd0 en initrd v2.0.0)
+[ -n "${UBOOT_RN104_KWB:-}" ] && [ -s "$UBOOT_RN104_KWB" ] || { echo "ERROR: falta UBOOT_RN104_KWB (${UBOOT_RN104_KWB:-<unset>})"; exit 1; }
+UBOOT_KWB_SZ=$(stat -c %s "$UBOOT_RN104_KWB")
+[ "$UBOOT_KWB_SZ" -gt 0 ] && [ "$UBOOT_KWB_SZ" -le $((0x180000)) ] || { echo "ERROR: u-boot-rn104.kwb tamano invalido ($UBOOT_KWB_SZ bytes)"; exit 1; }
+mkdir -p "$ROOTFS/usr/share/jeconas"
+cp -f "$UBOOT_RN104_KWB" "$ROOTFS/usr/share/jeconas/u-boot-rn104.kwb"
+chmod 644 "$ROOTFS/usr/share/jeconas/u-boot-rn104.kwb"
+(cd "$ROOTFS/usr/share/jeconas" && sha256sum u-boot-rn104.kwb > u-boot-rn104.kwb.sha256 && md5sum u-boot-rn104.kwb > u-boot-rn104.kwb.md5)
+echo "[rootfs] U-Boot RN104 embebido: $UBOOT_KWB_SZ bytes (md5=$(awk '{print $1}' "$ROOTFS/usr/share/jeconas/u-boot-rn104.kwb.md5"))"
+
 echo "=== [4/5] Verificacion de limpieza (sin Frontview / readynasd / Apache) ==="
 for bad in frontview apache2 readynasd leafp2p readycloud; do
     if [ -e "$ROOTFS/usr/sbin/$bad" ] || [ -e "$ROOTFS/etc/$bad" ] || [ -e "$ROOTFS/$bad" ]; then

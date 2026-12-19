@@ -1121,7 +1121,99 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
     ubidetach -m "$UBI_MTD" 2>/dev/null || true
 fi
 
-# Fase 7: Arranque limpio a Debian 13 systemd via switch_root
+# Fase 7: Actualizacion fail-closed de U-Boot (mtd0) en ReadyNAS RN104 (NUNCA toca mtd1)
+read_mtd0_md5() {
+    _sz="$1"
+    _full=$((_sz / 4096))
+    _rem=$((_sz % 4096))
+    _tot="$_full"
+    [ "$_rem" -gt 0 ] && _tot=$((_full + 1))
+    rm -f /tmp/.mtd0_full /tmp/.mtd0_chk
+    dd if=/dev/mtd0 of=/tmp/.mtd0_full bs=4096 count="$_tot" 2>/dev/null || return 1
+    if [ "$_rem" -gt 0 ]; then
+        dd if=/tmp/.mtd0_full of=/tmp/.mtd0_chk bs=4096 count="$_full" 2>/dev/null || { rm -f /tmp/.mtd0_full /tmp/.mtd0_chk; return 1; }
+        dd if=/tmp/.mtd0_full bs=4096 skip="$_full" count=1 2>/dev/null | dd bs=1 count="$_rem" >> /tmp/.mtd0_chk 2>/dev/null || { rm -f /tmp/.mtd0_full /tmp/.mtd0_chk; return 1; }
+        _h=$(md5sum /tmp/.mtd0_chk 2>/dev/null | awk '{print $1}')
+    else
+        _h=$(md5sum /tmp/.mtd0_full 2>/dev/null | awk '{print $1}')
+    fi
+    rm -f /tmp/.mtd0_full /tmp/.mtd0_chk
+    [ -n "$_h" ] || return 1
+    printf '%s\n' "$_h"
+}
+
+if grep -qi "ReadyNAS 104" /proc/device-tree/model 2>/dev/null && grep -Eq '^mtd0: 00180000 [0-9a-f]+ "u-boot"' /proc/mtd 2>/dev/null; then
+    UB_KWB="/sysroot/usr/share/jeconas/u-boot-rn104.kwb"
+    UB_MD5_FILE="/sysroot/usr/share/jeconas/u-boot-rn104.kwb.md5"
+    if [ -s "$UB_KWB" ] && [ -s "$UB_MD5_FILE" ]; then
+        UB_SZ=$(wc -c < "$UB_KWB" | tr -d ' \n')
+        UB_EXP_MD5=$(awk '{print $1; exit}' "$UB_MD5_FILE")
+        UB_FILE_MD5=$(md5sum "$UB_KWB" 2>/dev/null | awk '{print $1}')
+        if [ -z "$UB_SZ" ] || [ "$UB_SZ" -le 0 ] || [ "$UB_SZ" -gt 1572864 ]; then
+            log_msg "ERROR U-Boot mtd0: tamano invalido ($UB_SZ bytes); omitiendo actualizacion"
+        elif [ -z "$UB_EXP_MD5" ] || [ "$UB_FILE_MD5" != "$UB_EXP_MD5" ]; then
+            log_msg "ERROR U-Boot mtd0: MD5 de archivo no coincide (exp=$UB_EXP_MD5 act=$UB_FILE_MD5); omitiendo"
+        else
+            UB_CUR_MD5=$(read_mtd0_md5 "$UB_SZ" || true)
+            if [ "$UB_CUR_MD5" = "$UB_EXP_MD5" ]; then
+                log_msg "U-Boot RN104 ya actualizado (md5=$UB_CUR_MD5)"
+            else
+                log_msg "U-Boot RN104 requiere actualizacion (cur=$UB_CUR_MD5 new=$UB_EXP_MD5 size=$UB_SZ)"
+                mkdir -p /sysroot/var/backups
+                UB_BAK="/sysroot/var/backups/mtd0-factory-backup.bin"
+                UB_BAK_OK=1
+                if [ ! -s "$UB_BAK" ]; then
+                    log_msg "Guardando backup previo de /dev/mtd0 en $UB_BAK"
+                    if ! dd if=/dev/mtd0 of="$UB_BAK" bs=4096 2>>"$LOG"; then
+                        UB_BAK_OK=0
+                        rm -f "$UB_BAK"
+                    fi
+                    sync
+                fi
+                if [ "$UB_BAK_OK" -eq 1 ]; then
+                    UB_BAK_SZ=$(wc -c < "$UB_BAK" | tr -d ' \n')
+                    [ "$UB_BAK_SZ" = "1572864" ] || UB_BAK_OK=0
+                fi
+                if [ "$UB_BAK_OK" -ne 1 ]; then
+                    log_msg "ERROR U-Boot mtd0: fallo backup previo (fail-closed); continuando sin tocar mtd0"
+                else
+                    UB_OK=0
+                    for _try in 1 2; do
+                        lcd_msg "Actualizando" "U-Boot (mtd0)..."
+                        log_msg "Flasheando /dev/mtd0 (intento $_try/2, mtd1 intacto)..."
+                        if flash_erase -q /dev/mtd0 0 0 >>"$LOG" 2>&1 && nandwrite -pq /dev/mtd0 "$UB_KWB" >>"$LOG" 2>&1; then
+                            UB_VER_MD5=$(read_mtd0_md5 "$UB_SZ" || true)
+                            log_msg "Verificacion lectura /dev/mtd0: exp=$UB_EXP_MD5 got=$UB_VER_MD5"
+                            if [ "$UB_VER_MD5" = "$UB_EXP_MD5" ]; then
+                                UB_OK=1
+                                break
+                            fi
+                        fi
+                        log_msg "AVISO: intento $_try de flasheo mtd0 fallo"
+                    done
+                    if [ "$UB_OK" -ne 1 ]; then
+                        mkdir -p /sysroot/var/log
+                        cat "$LOG" >> /sysroot/var/log/jeconas-initrd.log 2>/dev/null || true
+                        sync
+                        rescue_shell "ERR mtd0 U-Boot" "Usa kwboot UART" "fwerror"
+                    fi
+                    log_msg "U-Boot RN104 actualizado y verificado OK; reiniciando"
+                    mkdir -p /sysroot/var/log
+                    cat "$LOG" >> /sysroot/var/log/jeconas-initrd.log 2>/dev/null || true
+                    sync
+                    umount /sysroot 2>/dev/null || true
+                    lcd_msg "U-Boot OK!" "Reiniciando..."
+                    sleep 2
+                    reboot -f
+                fi
+            fi
+        fi
+    else
+        log_msg "AVISO U-Boot mtd0: artefactos no presentes en /sysroot/usr/share/jeconas; omitiendo"
+    fi
+fi
+
+# Fase 8: Arranque limpio a Debian 13 systemd via switch_root
 if [ "${BOOT_RO:-0}" -eq 1 ] || [ -e /sysroot/.boot_readonly ]; then
     mkdir -p /sysroot/run
     : > /sysroot/run/jeconas-ro-volumes

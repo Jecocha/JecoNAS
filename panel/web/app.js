@@ -6763,6 +6763,8 @@ async function loadDrive() {
     }
     const drvBody = document.getElementById('drv-body-wrap');
     if (drvBody) drvBody.style.display = driveEnabledState ? 'block' : 'none';
+    const drvNote = document.getElementById('drv-disabled-note');
+    if (drvNote) drvNote.style.display = driveEnabledState ? 'none' : 'block';
     setSubtabDot('dot-app-drive', driveEnabledState ? 'on' : '');
     const dlBtn = document.getElementById('btn-drv-win-dl');
     if (dlBtn) {

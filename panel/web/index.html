@@ -1025,8 +1025,8 @@
             <span class="status-tag" id="iperf-status-tag">IPERF3 PARADO</span>
           </div>
           <div class="wb-card-body">
-            <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center;">
-              <form onsubmit="runPing(event)" style="display:flex; gap:6px; flex:1;">
+            <div style="display:flex; gap:8px; margin-bottom:8px; align-items:center; flex-wrap:wrap;">
+              <form onsubmit="runPing(event)" style="display:flex; gap:6px; flex:1 1 260px; align-items:center;">
                 <input type="text" id="ping-target" class="form-control" placeholder="1.1.1.1 o 192.168.1.1" required>
                 <button type="submit" class="wb-btn primary">Ping (4)</button>
               </form>
@@ -1043,7 +1043,7 @@
               <form onsubmit="saveHostname(event)">
                 <div class="form-group">
                   <label>Hostname del NAS:</label>
-                  <div style="display:flex; gap:6px;">
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                     <input type="text" id="net-hostname-input" class="form-control" placeholder="jeconas" required>
                     <button type="submit" class="wb-btn primary">Cambiar Hostname</button>
                   </div>
@@ -1052,7 +1052,7 @@
               <form onsubmit="saveGlobalDNS(event)">
                 <div class="form-group">
                   <label>Servidores DNS Globales (aplicables incluso con DHCP, separados por espacio):</label>
-                  <div style="display:flex; gap:6px;">
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                     <input type="text" id="net-dns-servers" class="form-control" placeholder="1.1.1.1 8.8.8.8">
                     <input type="text" id="net-dns-fallback" class="form-control" style="max-width:160px;" placeholder="Fallback (9.9.9.9)">
                     <button type="submit" class="wb-btn primary">Guardar DNS</button>
@@ -1641,9 +1641,9 @@
               <label>Volumen de datos destino:</label>
               <select id="pkg-volume" class="form-control"></select>
             </div>
-            <div class="form-group" style="margin:0; flex:1; min-width:240px;">
+            <div class="form-group" style="margin:0; flex:1 1 280px; min-width:260px;">
               <label>Instalar paquete offline (<code>.japp</code>):</label>
-              <input type="file" id="pkg-upload-file" class="form-control" accept=".japp,.tar.gz,.tgz" style="padding:4px 6px;">
+              <input type="file" id="pkg-upload-file" class="form-control" accept=".japp,.tar.gz,.tgz" style="padding:4px 6px; width:100%;">
             </div>
             <button type="button" class="wb-btn primary" onclick="uploadJappPackage()">Subir e Instalar .japp</button>
           </div>
@@ -1866,6 +1866,7 @@
             <span>Motor nativo integrado en JecoNAS (HTTPS + SHA-256 + Bearer token). Compatible con el cliente <b>JecoNAS Sync</b> para Windows (modos Bidireccional, Solo copia PC→NAS y Solo descarga NAS→PC).</span>
             <span style="font-family:var(--font-mono); font-size:10px;">Huella TLS: <code id="drv-fingerprint">-</code></span>
           </div>
+          <div id="drv-disabled-note" style="margin-top:10px; padding:8px 10px; font-size:11px; color:var(--text-dim); background:var(--bg-subpanel); border:1px dashed var(--border); border-radius:3px;">ℹ️ <b>JecoNAS Mirror</b> (replicación NAS ↔ NAS) y las carpetas sincronizables PC ↔ NAS se configuran aquí una vez que pulses <b>Activar JecoNAS Sync</b>.</div>
           <div id="drv-body-wrap" style="display:none; margin-top:12px;">
 
           <!-- Carpetas sincronizables -->
@@ -2143,7 +2144,7 @@
             <div class="wb-card-header">
               <span>FECHA, HORA, ZONA HORARIA Y NTP</span>
               <div style="display:flex; align-items:center; gap:8px;">
-                <span style="font-size:10px; color:var(--accent-text);" id="tz-current-time">-</span>
+                <span style="font-size:10px; color:var(--accent-text);" id="tz-current-time">Cargando...</span>
                 <button type="button" class="wb-btn" style="padding:2px 8px; font-size:11px;" onclick="syncTimeWithPC()">Sincronizar con este PC</button>
               </div>
             </div>
@@ -2152,7 +2153,7 @@
                 <div class="form-row">
                   <div class="form-group">
                     <label>Zona Horaria:</label>
-                    <select id="tz-select" class="form-control"></select>
+                    <select id="tz-select" class="form-control"><option value="">Cargando...</option></select>
                   </div>
                   <div class="form-group" style="display:flex; align-items:flex-end; padding-bottom:6px;">
                     <label class="form-check"><input type="checkbox" id="tz-ntp" checked onchange="toggleDateTimeInputs()"> Sincronización NTP Automática</label>
@@ -2315,8 +2316,8 @@
               <button class="wb-btn" id="btn-apt-clean" onclick="runAptAction('clean')">Limpiar caché</button>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:var(--bg-subpanel); border:1px solid var(--border); border-radius:3px; padding:8px; margin-bottom:8px;">
-              <span style="font-size:11px; font-weight:600;">Política automática:</span>
-              <select id="apt-mode" class="form-control" style="min-width:290px; flex:1;" onchange="toggleAptTimeInput()">
+              <span style="font-size:11px; font-weight:600; white-space:nowrap;">Política automática:</span>
+              <select id="apt-mode" class="form-control" style="min-width:240px; flex:1 1 260px; white-space:nowrap;" onchange="toggleAptTimeInput()">
                 <option value="manual">Manual (solo cuando pulses actualizar)</option>
                 <option value="notify">Solo comprobar cada 24h (avisar sin instalar)</option>
                 <option value="auto-security" selected>Automático: solo parches de seguridad (sin reiniciar)</option>
@@ -2368,13 +2369,13 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:8px;">
                   <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <span style="font-size:11px; color:var(--text-dim); font-weight:600;">Comprobación automática:</span>
-                    <select id="fw-chk-freq" class="form-control" style="width:auto; min-width:96px; white-space:nowrap; padding:2px 6px; font-size:11px;" onchange="toggleFWCheckInputs()">
+                    <select id="fw-chk-freq" class="form-control" style="width:auto; min-width:128px; flex-shrink:0; white-space:nowrap; padding:2px 8px; font-size:11px;" onchange="toggleFWCheckInputs()">
                       <option value="disabled">Desactivada</option>
                       <option value="daily">Diaria</option>
                       <option value="weekly" selected>Semanal</option>
                       <option value="monthly">Mensual</option>
                     </select>
-                    <select id="fw-chk-weekday" class="form-control" style="width:auto; min-width:96px; white-space:nowrap; padding:2px 6px; font-size:11px;">
+                    <select id="fw-chk-weekday" class="form-control" style="width:auto; min-width:128px; flex-shrink:0; white-space:nowrap; padding:2px 8px; font-size:11px;">
                       <option value="1" selected>Lunes</option>
                       <option value="2">Martes</option>
                       <option value="3">Miércoles</option>
@@ -2538,7 +2539,7 @@
             <div class="kv-list" id="wol-status-list" style="margin-bottom: 12px;"></div>
             <div style="border-top: 1px solid var(--border); padding-top: 10px;">
               <label style="font-weight: 600; display: block; margin-bottom: 4px;">Enviar Paquete Mágico Wake-on-LAN:</label>
-              <form onsubmit="sendWakePacket(event)" style="display: flex; gap: 6px;">
+              <form onsubmit="sendWakePacket(event)" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
                 <input type="text" id="wake-mac-input" class="form-control" placeholder="AA:BB:CC:DD:EE:FF" required>
                 <button type="submit" class="wb-btn primary">Despertar Equipo</button>
               </form>

@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **2.0.0** | `MAJOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Mainline U-Boot 2027.01-rc3 en RN104 (transición fail-closed mtd0) y pulidos visuales/UX |
 | **1.16.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-19 | Auditoría integral v1.16.2: seguridad, paridad x86-64, Boot Menu LCD, UX y clientes Windows v1.16.3 |
 | **1.16.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-18 | Pulido spindown HDD, balance cancel HTTP 400, parada RPC en NFS y Boot Menu LCD |
 | **1.16.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-17 | Curva térmica g762, reposo real HDD, recarga TZ en vivo, overlay reinicio y aviso en Avisos |
@@ -45,6 +46,12 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v2.0.0 — Mainline U-Boot 2027.01-rc3 en RN104 (transición fail-closed mtd0) y pulidos visuales/UX (2026-12-20)
+- **Tipo:** MAJOR (X.0.0 — Cambio mayor de arquitectura / bootloader) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Bootloader moderno en ReadyNAS RN104 (`U-Boot 2027.01-rc3` validado en hardware real desde arranque en frío 0 V por NAND): 5 correcciones upstream Armada 370/RN104 (`orion-timer` 18.75 MHz, `mvtwsi` `t_BUF`, NAND Hynix `0xf1ad`, PHY USB 2.0/3.0 y `GE0_PUP_EN | GE1_PUP_EN` en `cpu.c`, y `cpuidle.off=1` en `bootargs`), `mvneta_port_power_up()` + inicialización de PHY `eth0` (`0x01410e90`) en `EVT_LAST_STAGE_INIT` para arranque directo sin pasar por `ping`, pantalla LCD HD44780 (`JecoNAS U-Boot / Booting...`), control PWM inicial `g762`, `bootdelay=2`, `mkimage -a 0x00800000 -e 0x00800000` + realineación BootROM 1.08 (`0x014000`) y utilidad nativa Windows `kwboot_win` para recuperación por UART TTL.
+- Imagen única de transición (`JN_HDR_VERSION="7.0.0"` fijo para compatibilidad directa desde ReadyNAS OS 6.10.10 o JecoNAS 1.x): la nueva Fase 7 del `initrd` actualiza `/dev/mtd0` de forma *fail-closed* e idempotente (comprobación de modelo/geometría, verificación MD5 compatible con BusyBox 1.24.1, backup obligatorio de `mtd0` en `/var/backups/mtd0-factory-backup.bin`, lectura de verificación bit a bit con reintento y `rescue_shell` ante fallo), preservando **intacto `/dev/mtd1`** (`ethaddr`/`eth1addr`/`SerialNum`/`UUID`).
+- Pulidos visuales y UX a `1015px`: tabla SATA de 12 columnas compactada en `≤ 1200px`; `white-space: nowrap` y `flex-wrap` en botones de `Red` y `Energía`; `min-width` y etiquetas sin salto en `Política automática` y selector de día en `Actualizaciones y Firmware`; mejor espaciado de columnas y ancho del selector `.japp` en `Apps`; estado inicial `Cargando...` en `Zona Horaria:`; y nota orientativa de `JecoNAS Mirror` cuando `JecoNAS Sync` está desactivado.
 
 ## v1.16.3 — Auditoría integral v1.16.2: seguridad, paridad x86-64, Boot Menu LCD, UX y clientes Windows v1.16.3 (2026-12-19)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

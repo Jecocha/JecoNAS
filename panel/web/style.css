@@ -293,6 +293,8 @@ main#content {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .wb-btn:hover { background-color: var(--bg-hover); color: var(--text-bright); border-color: var(--text-dim); }
 .wb-btn.primary { background-color: var(--accent); color: white; border-color: var(--accent); }
@@ -1005,4 +1007,26 @@ select.form-control option { background-color: var(--bg-darker); color: var(--te
   .subtab-btn { flex-shrink: 0; }
   .wb-card-body { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .modal-box { width: calc(100vw - 16px) !important; max-width: none !important; max-height: 90dvh; overflow-y: auto; }
+}
+
+/* v2.0.0 UI/UX polish: Apps table spacing & compact SATA table at intermediate widths */
+#table-app-packages th, #table-app-packages td {
+  padding: 6px 12px;
+  vertical-align: middle;
+}
+#table-app-packages th {
+  white-space: nowrap;
+}
+@media (max-width: 1200px) {
+  #table-disks {
+    font-size: 10px;
+  }
+  #table-disks th, #table-disks td {
+    padding: 4px 5px;
+    font-size: 10px;
+  }
+  #table-disks .wb-btn {
+    padding: 2px 5px;
+    font-size: 10px;
+  }
 }

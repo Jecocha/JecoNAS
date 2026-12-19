@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0+
+
+/ {
+	aliases {
+		ethernet0 = &eth0;
+		ethernet1 = &eth1;
+		i2c0 = &i2c0;
+	};
+};
+
+&uart0 {
+	clock-frequency = <200000000>;
+};
+
+&nand_controller {
+	marvell,nand-enable-arbiter;
+	nand-ecc-strength = <4>;
+	nand-ecc-step-size = <512>;
+};
+
+#include "mvebu-u-boot.dtsi"
