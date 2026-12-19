@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,10 +19,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"sync"
 	"strings"
+	"sync"
 	"time"
 )
+
+const setupVersion = "1.16.3"
 
 const (
 	trailerBegin   = "\nJNRD_CFG_BEGIN\n"
@@ -50,7 +54,7 @@ var (
 func parseTrailer(tail []byte) (*EmbeddedConfig, error) {
 	idxEnd := bytes.LastIndex(tail, []byte(trailerEndPref))
 	if idxEnd < 0 {
-		return nil, errors.New("sin configuracion embebida")
+		return nil, errors.New("sin configuración embebida")
 	}
 	after := tail[idxEnd+len(trailerEndPref):]
 	if len(after) < 8 {
@@ -59,7 +63,7 @@ func parseTrailer(tail []byte) (*EmbeddedConfig, error) {
 	hexLen := string(after[:8])
 	payloadLen, err := strconv.ParseInt(hexLen, 16, 32)
 	if err != nil || payloadLen <= 0 || payloadLen > maxTrailerSize {
-		return nil, fmt.Errorf("longitud de trailer invalida: %q", hexLen)
+		return nil, fmt.Errorf("longitud de trailer inválida: %q", hexLen)
 	}
 	jsonStart := idxEnd - int(payloadLen)
 	if jsonStart < len(trailerBegin) {
@@ -70,7 +74,7 @@ func parseTrailer(tail []byte) (*EmbeddedConfig, error) {
 	}
 	var cfg EmbeddedConfig
 	if err := json.Unmarshal(tail[jsonStart:idxEnd], &cfg); err != nil {
-		return nil, fmt.Errorf("JSON embebido invalido: %w", err)
+		return nil, fmt.Errorf("JSON embebido inválido: %w", err)
 	}
 	return &cfg, nil
 }
@@ -152,18 +156,18 @@ func validateConfig(cfg *EmbeddedConfig) error {
 		cfg.Relay = cfg.Host
 	}
 	if !validServerEndpoint(cfg.Host) {
-		return fmt.Errorf("servidor ID invalido: %q", cfg.Host)
+		return fmt.Errorf("servidor ID inválido: %q", cfg.Host)
 	}
 	if !validServerEndpoint(cfg.Relay) {
-		return fmt.Errorf("servidor Relay invalido: %q", cfg.Relay)
+		return fmt.Errorf("servidor Relay inválido: %q", cfg.Relay)
 	}
 	if cfg.Key != "" && !reSafeKey.MatchString(cfg.Key) {
-		return errors.New("clave publica Ed25519 invalida")
+		return errors.New("clave pública Ed25519 inválida")
 	}
 	if cfg.ConfigString == "" {
 		cfg.ConfigString = encodeRustDeskConfigString(cfg.Host, cfg.Relay, cfg.Key)
 	} else if strings.ContainsAny(cfg.ConfigString, " \t\r\n\"'`$&|;<>\\") {
-		return errors.New("cadena de configuracion invalida")
+		return errors.New("cadena de configuración inválida")
 	}
 	return nil
 }
@@ -264,10 +268,17 @@ func findRustDeskExe() string {
 
 func isAllowedDownloadURL(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" {
+	if err != nil || u.Scheme != "https" || u.User != nil {
 		return false
 	}
-	return allowedDLHosts[strings.ToLower(u.Hostname())]
+	host := strings.ToLower(u.Hostname())
+	if !allowedDLHosts[host] {
+		return false
+	}
+	if host == "github.com" && !strings.HasPrefix(u.Path, "/rustdesk/rustdesk/releases/download/") {
+		return false
+	}
+	return true
 }
 
 func newSecureHTTPClient(timeout time.Duration) *http.Client {
@@ -281,11 +292,22 @@ func newSecureHTTPClient(timeout time.Duration) *http.Client {
 				return errors.New("demasiadas redirecciones")
 			}
 			if !isAllowedDownloadURL(req.URL.String()) {
-				return fmt.Errorf("redireccion bloqueada a host no permitido: %s", req.URL.Hostname())
+				return fmt.Errorf("redirección bloqueada a host no permitido: %s", req.URL.Hostname())
 			}
 			return nil
 		},
 	}
+}
+
+func parseSHA256Digest(raw string) (string, error) {
+	wantHex, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(raw)), "sha256:")
+	if !ok || len(wantHex) != 64 {
+		return "", errors.New("el release de RustDesk no incluye digest sha256 válido")
+	}
+	if _, err := hex.DecodeString(wantHex); err != nil {
+		return "", errors.New("el digest sha256 del release de RustDesk es inválido")
+	}
+	return wantHex, nil
 }
 
 func downloadAndInstallRustDesk() (string, error) {
@@ -294,7 +316,7 @@ func downloadAndInstallRustDesk() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "JecoNAS-RustDesk-Setup/1.11.0")
+	req.Header.Set("User-Agent", "JecoNAS-RustDesk-Setup/"+setupVersion)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -302,53 +324,78 @@ func downloadAndInstallRustDesk() (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("GitHub API devolvio HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("GitHub API devolvió HTTP %d", resp.StatusCode)
 	}
 	var rel struct {
 		Assets []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
+			Name   string `json:"name"`
+			URL    string `json:"browser_download_url"`
+			Size   int64  `json:"size"`
+			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel); err != nil {
-		return "", fmt.Errorf("respuesta de GitHub invalida: %w", err)
+		return "", fmt.Errorf("respuesta de GitHub inválida: %w", err)
 	}
 	dlURL := ""
 	dlName := ""
+	var dlSize int64
+	dlDigest := ""
 	for _, a := range rel.Assets {
 		nl := strings.ToLower(a.Name)
 		if strings.HasPrefix(nl, "rustdesk-") && strings.HasSuffix(nl, "-x86_64.exe") {
 			dlURL = a.URL
 			dlName = a.Name
+			dlSize = a.Size
+			dlDigest = strings.TrimSpace(a.Digest)
 			break
 		}
 	}
 	if dlURL == "" || !isAllowedDownloadURL(dlURL) {
-		return "", errors.New("no se encontro un instalador oficial x86_64 de RustDesk valido")
+		return "", errors.New("no se encontró un instalador oficial x86_64 de RustDesk válido")
+	}
+	if dlSize < 5<<20 || dlSize > maxDownloadMB<<20 {
+		return "", fmt.Errorf("tamaño anunciado inválido del instalador oficial de RustDesk (%d bytes)", dlSize)
+	}
+	wantHex, err := parseSHA256Digest(dlDigest)
+	if err != nil {
+		return "", err
 	}
 
 	dlClient := newSecureHTTPClient(5 * time.Minute)
 	dlReq, _ := http.NewRequest(http.MethodGet, dlURL, nil)
-	dlReq.Header.Set("User-Agent", "JecoNAS-RustDesk-Setup/1.11.0")
+	dlReq.Header.Set("User-Agent", "JecoNAS-RustDesk-Setup/"+setupVersion)
 	dlResp, err := dlClient.Do(dlReq)
 	if err != nil {
-		return "", fmt.Errorf("fallo descargando %s: %w", dlName, err)
+		return "", fmt.Errorf("falló descargando %s: %w", dlName, err)
 	}
 	defer dlResp.Body.Close()
 	if dlResp.StatusCode != 200 {
-		return "", fmt.Errorf("descarga de RustDesk devolvio HTTP %d", dlResp.StatusCode)
+		return "", fmt.Errorf("la descarga de RustDesk devolvió HTTP %d", dlResp.StatusCode)
 	}
 
-	tmpExe := filepath.Join(os.TempDir(), "rustdesk-official-x86_64.exe")
-	f, err := os.OpenFile(tmpExe, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o700)
+	tmpDir, err := os.MkdirTemp("", "jeconas-rd-*")
 	if err != nil {
 		return "", err
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(dlResp.Body, maxDownloadMB<<20))
+	defer os.RemoveAll(tmpDir)
+	tmpExe := filepath.Join(tmpDir, "rustdesk-installer.exe")
+	f, err := os.OpenFile(tmpExe, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o700)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(dlResp.Body, maxDownloadMB<<20))
 	closeErr := f.Close()
-	defer os.Remove(tmpExe)
 	if copyErr != nil || closeErr != nil || n < 5<<20 {
 		return "", fmt.Errorf("instalador incompleto (%d bytes)", n)
+	}
+	if n != dlSize {
+		return "", fmt.Errorf("tamaño inesperado del instalador (%d != %d bytes)", n, dlSize)
+	}
+	gotHex := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(gotHex, wantHex) {
+		return "", fmt.Errorf("verificación SHA-256 fallida (%s != %s)", gotHex[:12], wantHex[:12])
 	}
 
 	head := make([]byte, 2)
@@ -357,18 +404,22 @@ func downloadAndInstallRustDesk() (string, error) {
 		_ = hf.Close()
 	}
 	if string(head) != "MZ" {
-		return "", errors.New("el archivo descargado no es un ejecutable Windows valido")
+		return "", errors.New("el archivo descargado no es un ejecutable Windows válido")
+	}
+
+	if sigErr := verifyAuthenticode(tmpExe); sigErr != nil {
+		return "", fmt.Errorf("la firma digital Authenticode del instalador no es válida: %w", sigErr)
 	}
 
 	if _, err := runHiddenCmd(tmpExe, "--silent-install"); err != nil {
 		if e2 := runElevatedInstaller(tmpExe, "--silent-install"); e2 != nil {
-			return "", fmt.Errorf("no se pudo instalar RustDesk automaticamente: %v", e2)
+			return "", fmt.Errorf("no se pudo instalar RustDesk automáticamente: %v", e2)
 		}
 	}
 	if exe := findRustDeskExe(); exe != "" {
 		return exe, nil
 	}
-	return "", errors.New("instalacion completada pero no se encontro rustdesk.exe; abre RustDesk manualmente o vuelve a ejecutar este configurador")
+	return "", errors.New("instalación completada pero no se encontró rustdesk.exe; abre RustDesk manualmente o vuelve a ejecutar este configurador")
 }
 
 func updateTOMLFile(path, host, relay, key string) error {
@@ -389,10 +440,14 @@ func applyRustDeskConfig(rdExe string, cfg *EmbeddedConfig) error {
 	_ = updateTOMLFile(svcToml, cfg.Host, cfg.Relay, cfg.Key)
 
 	if _, err := runHiddenCmd(rdExe, "--config", cfg.ConfigString); err != nil {
-		return fmt.Errorf("rustdesk.exe --config fallo: %w", err)
+		return fmt.Errorf("rustdesk.exe --config falló: %w", err)
 	}
-	_, _ = runHiddenCmd("net", "stop", "RustDesk")
-	_, _ = runHiddenCmd("net", "start", "RustDesk")
+	netExe := "net"
+	if sr := strings.TrimSpace(os.Getenv("SystemRoot")); sr != "" {
+		netExe = filepath.Join(sr, "System32", "net.exe")
+	}
+	_, _ = runHiddenCmd(netExe, "stop", "RustDesk")
+	_, _ = runHiddenCmd(netExe, "start", "RustDesk")
 	_ = startDetachedCmd(rdExe)
 	return nil
 }
@@ -400,9 +455,9 @@ func applyRustDeskConfig(rdExe string, cfg *EmbeddedConfig) error {
 func main() {
 	fHost := flag.String("host", "", "Servidor ID hbbs (IP o dominio[:puerto])")
 	fRelay := flag.String("relay", "", "Servidor Relay hbbr (opcional)")
-	fKey := flag.String("key", "", "Clave publica Ed25519")
+	fKey := flag.String("key", "", "Clave pública Ed25519")
 	fCfg := flag.String("config", "", "Cadena --config de RustDesk")
-	fDry := flag.Bool("dry-run", false, "Validar configuracion sin modificar el equipo")
+	fDry := flag.Bool("dry-run", false, "Validar configuración sin modificar el equipo")
 	flag.Parse()
 
 	var cfg EmbeddedConfig
@@ -424,7 +479,7 @@ func main() {
 
 	if err := validateConfig(&cfg); err != nil {
 		showMessageBox("JecoNAS RustDesk Setup",
-			"No hay configuracion valida de servidor RustDesk.\n\nDescarga este ejecutador directamente desde el panel web de JecoNAS (APPS -> RustDesk).\n\nDetalle: "+err.Error(), true)
+			"No hay configuración válida de servidor RustDesk.\n\nDescarga este ejecutable directamente desde el panel web de JecoNAS (APPS -> RustDesk).\n\nDetalle: "+err.Error(), true)
 		os.Exit(1)
 	}
 
@@ -440,7 +495,7 @@ func main() {
 		rdExe, err = downloadAndInstallRustDesk()
 		if err != nil {
 			showMessageBox("JecoNAS RustDesk Setup",
-				"RustDesk no esta instalado y fallo la instalacion automatica:\n\n"+err.Error()+"\n\nInstala RustDesk desde https://rustdesk.com y vuelve a ejecutar este programa.", true)
+				"RustDesk no está instalado y falló la instalación automática:\n\n"+err.Error()+"\n\nInstala RustDesk desde https://rustdesk.com y vuelve a ejecutar este programa.", true)
 			os.Exit(1)
 		}
 		installedNow = true
@@ -448,7 +503,7 @@ func main() {
 
 	if err := applyRustDeskConfig(rdExe, &cfg); err != nil {
 		showMessageBox("JecoNAS RustDesk Setup",
-			"No se pudo aplicar la configuracion en RustDesk:\n\n"+err.Error(), true)
+			"No se pudo aplicar la configuración en RustDesk:\n\n"+err.Error(), true)
 		os.Exit(1)
 	}
 
@@ -457,7 +512,7 @@ func main() {
 		actionTxt = "RustDesk instalado y configurado correctamente con tu JecoNAS."
 	}
 	idOK, relOK, reachTxt := testServerReachability(cfg.Host, cfg.Relay, 2500*time.Millisecond)
-	fullMsg := fmt.Sprintf("%s\n\nServidor ID: %s\nRelay: %s\nClave publica: aplicada automaticamente.\n\nConectividad:\n%s",
+	fullMsg := fmt.Sprintf("%s\n\nServidor ID: %s\nRelay: %s\nClave pública: aplicada automáticamente.\n\nConectividad:\n%s",
 		actionTxt, cfg.Host, cfg.Relay, reachTxt)
 	if !idOK || !relOK {
 		showWarningBox("JecoNAS RustDesk Setup", fullMsg)

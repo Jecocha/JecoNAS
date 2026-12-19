@@ -21,18 +21,16 @@ cp -f "$TOP/panel/jeconas-panel-arm" "$ROOTFS/usr/local/bin/jeconas-panel"
 chmod 755 "$ROOTFS/usr/local/bin/jeconas-panel"
 
 # Instalador cliente Windows JecoNAS Sync (servido en streaming desde disco bajo /api/apps/drive/client/windows)
-WIN_DRV_EXE="/mnt/y/JecoNAS OS/apps/windows/JecoNAS-Sync-Setup.exe"
-WIN_DRV_SHA="9948bc29f5ef511dda8ea50caeaf9cee0c5f1aa83c673888ee699844235643cc"
 [ -f "$WIN_DRV_EXE" ] || { echo "ERROR: falta $WIN_DRV_EXE"; exit 1; }
 echo "${WIN_DRV_SHA}  ${WIN_DRV_EXE}" | sha256sum -c -
 mkdir -p "$ROOTFS/usr/share/jeconas"
 cp -f "$WIN_DRV_EXE" "$ROOTFS/usr/share/jeconas/JecoNAS-Sync-Setup.exe"
 chmod 644 "$ROOTFS/usr/share/jeconas/JecoNAS-Sync-Setup.exe"
-echo "[rootfs] JecoNAS-Sync-Setup.exe incluido (SHA256 OK)"
+printf '%s\n' "${WIN_SYNC_VERSION}" > "$ROOTFS/usr/share/jeconas/JecoNAS-Sync-Setup.version"
+chmod 644 "$ROOTFS/usr/share/jeconas/JecoNAS-Sync-Setup.version"
+echo "[rootfs] JecoNAS-Sync-Setup.exe v${WIN_SYNC_VERSION} incluido (SHA256 OK)"
 
 # Auto-configurador Windows RustDesk (personalizado al vuelo con IP y clave publica al descargar)
-WIN_RD_EXE="/mnt/y/JecoNAS OS/apps/windows/JecoNAS-RustDesk-Setup.exe"
-WIN_RD_SHA="3c95a052a4dde8499350d312294aa9b700d2320481e61cd1adda8f8240f95751"
 [ -f "$WIN_RD_EXE" ] || { echo "ERROR: falta $WIN_RD_EXE"; exit 1; }
 echo "${WIN_RD_SHA}  ${WIN_RD_EXE}" | sha256sum -c -
 cp -f "$WIN_RD_EXE" "$ROOTFS/usr/share/jeconas/JecoNAS-RustDesk-Setup.exe"
@@ -214,23 +212,24 @@ cat > "$ROOTFS/etc/systemd/resolved.conf.d/99-jeconas.conf" <<'EOF'
 FallbackDNS=1.1.1.1 8.8.8.8
 EOF
 
-# Activacion automatica de swap (prioriza array swap existente de ReadyNAS / zram0 256M)
+# Activacion automatica de swap (prioriza zram0 256M prio 100 antes que md swap prio 10)
 cat > "$ROOTFS/usr/local/sbin/jeconas-swap.sh" <<'EOF'
 #!/bin/sh
-# Activa cualquier particion/RAID swap existente (p.ej. md1/md126) o zram0 (256M) si no hay swap
-if [ "$(awk 'NR>1{c++} END{print c+0}' /proc/swaps 2>/dev/null)" -gt 0 ]; then
-    exit 0
+# Prioriza zram0 (256M, prio 100) y añade RAID swap existente (md*, prio 10) como respaldo
+if ! grep -q '^/dev/zram0[[:space:]]' /proc/swaps 2>/dev/null; then
+    if modprobe zram 2>/dev/null && [ -w /sys/block/zram0/disksize ]; then
+        echo 268435456 > /sys/block/zram0/disksize 2>/dev/null || true
+        mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null || true
+    fi
 fi
 for dev in /dev/md*; do
     [ -b "$dev" ] || continue
-    if blkid -o value -s TYPE "$dev" 2>/dev/null | grep -qx swap; then
-        swapon "$dev" 2>/dev/null && exit 0
+    if ! grep -q "^${dev}[[:space:]]" /proc/swaps 2>/dev/null; then
+        if blkid -o value -s TYPE "$dev" 2>/dev/null | grep -qx swap; then
+            swapon -p 10 "$dev" 2>/dev/null || true
+        fi
     fi
 done
-if modprobe zram 2>/dev/null && [ -w /sys/block/zram0/disksize ]; then
-    echo 268435456 > /sys/block/zram0/disksize 2>/dev/null || exit 0
-    mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null || true
-fi
 EOF
 chmod 755 "$ROOTFS/usr/local/sbin/jeconas-swap.sh"
 cat > "$ROOTFS/lib/systemd/system/jeconas-swap.service" <<'EOF'
@@ -353,6 +352,21 @@ Pin: release *
 Pin-Priority: -1
 EOF
 chmod 644 "$ROOTFS/etc/apt/preferences.d/99-jeconas-no-kernel"
+
+# Adelgazamiento seguro para flash NAND del RN104 (aplicado ya antes de apt-get upgrade)
+mkdir -p "$ROOTFS/etc/dpkg/dpkg.cfg.d"
+rm -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/90jeconas-nodoc"
+cat > "$ROOTFS/etc/dpkg/dpkg.cfg.d/01-jeconas-nodoc" <<'NODOCEOF'
+path-exclude=/usr/share/doc/*
+path-include=/usr/share/doc/*/copyright
+path-exclude=/usr/share/man/*
+path-exclude=/usr/share/info/*
+path-exclude=/usr/share/lintian/*
+path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/es*
+path-include=/usr/share/locale/en*
+path-include=/usr/share/locale/locale.alias
+NODOCEOF
 
 # Asegurar paquetes requeridos y parches de seguridad/estables Debian 13 en la imagen base
 echo "[rootfs] Sincronizando paquetes y parches de seguridad Debian 13 ARM..."
@@ -558,18 +572,8 @@ for f in passwd shadow group gshadow hostname fstab; do
 done
 
 
-# Adelgazamiento seguro para flash NAND del RN104 (sin afectar funcionalidad)
-mkdir -p "$ROOTFS/etc/dpkg/dpkg.cfg.d"
-cat > "$ROOTFS/etc/dpkg/dpkg.cfg.d/01-jeconas-nodoc" <<'NODOCEOF'
-path-exclude=/usr/share/doc/*
-path-exclude=/usr/share/man/*
-path-exclude=/usr/share/info/*
-path-exclude=/usr/share/lintian/*
-path-exclude=/usr/share/locale/*
-path-include=/usr/share/locale/es*
-path-include=/usr/share/locale/en*
-path-include=/usr/share/locale/locale.alias
-NODOCEOF
+# Adelgazamiento seguro de restos y locales extra en el rootfs RN104
+rm -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/90jeconas-nodoc"
 
 rm -rf "$ROOTFS/usr/share/doc/"*        "$ROOTFS/usr/share/man/"*        "$ROOTFS/usr/share/info/"*        "$ROOTFS/usr/share/lintian/"*        "$ROOTFS/usr/share/zsh/"*        "$ROOTFS/usr/share/fish/"*        "$ROOTFS/usr/share/bug/"*        "$ROOTFS/usr/share/doc-base/"*        "$ROOTFS/var/cache/apt/archives/"*.deb        "$ROOTFS/var/cache/apt/"*.bin        "$ROOTFS/var/lib/apt/lists/"*        "$ROOTFS/var/log/"*.log        "$ROOTFS/var/log/apt/"*        "$ROOTFS/tmp/"* 2>/dev/null || true
 
@@ -588,6 +592,7 @@ done
 echo "[rootfs] Verificado: Frontview/Apache/readynasd inexistentes en JecoNAS."
 
 echo "=== [5/5] Compresion LZMA clasica (.lzma) del rootfs (root.tlz) ==="
+chown -R 0:0 "$ROOTFS/lib/modules" "$ROOTFS/usr/local/bin" "$ROOTFS/usr/local/sbin" "$ROOTFS/usr/share/jeconas"
 rm -f "$PAYLOAD/root.tlz"
 tar --numeric-owner --format=gnu -cpf - -C "$ROOTFS" . | xz --format=lzma -6 > "$PAYLOAD/root.tlz"
 TLZ_MAGIC=$(head -c 3 "$PAYLOAD/root.tlz" | od -An -tx1 | tr -d ' \n')

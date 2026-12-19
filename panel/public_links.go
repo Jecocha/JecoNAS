@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -33,15 +35,79 @@ type PublicLink struct {
 	PassHash     string `json:"passHash,omitempty"`
 }
 
+type linkRangeGrant struct {
+	exp    time.Time
+	budget int64
+	used   int64
+}
+
 var (
 	linksMu     sync.Mutex
 	linksLoaded bool
 	publicLinks []PublicLink
 	reLinkToken = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-	linkFailMu sync.Mutex
-	linkFails  = map[string][]time.Time{}
+	linkFailMu      sync.Mutex
+	linkFails       = map[string][]time.Time{}
+	linkRangeGrants = map[string]linkRangeGrant{}
 )
+
+func parseSingleRangeLen(hdr string, fileSize int64) (start int64, reqLen int64, isRange bool) {
+	s := strings.ToLower(strings.TrimSpace(hdr))
+	if !strings.HasPrefix(s, "bytes=") || strings.Contains(s, ",") {
+		return 0, fileSize, false
+	}
+	spec := strings.TrimPrefix(s, "bytes=")
+	parts := strings.SplitN(spec, "-", 2)
+	if len(parts) != 2 || parts[0] == "" {
+		return 0, fileSize, false
+	}
+	st, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || st < 0 || st >= fileSize {
+		return 0, fileSize, false
+	}
+	end := fileSize - 1
+	if parts[1] != "" {
+		e, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || e < st {
+			return 0, fileSize, false
+		}
+		if e < end {
+			end = e
+		}
+	}
+	return st, (end - st) + 1, true
+}
+
+func isContinuationRange(hdr string) bool {
+	s := strings.ToLower(strings.TrimSpace(hdr))
+	if !strings.HasPrefix(s, "bytes=") || strings.Contains(s, ",") {
+		return false
+	}
+	spec := strings.TrimPrefix(s, "bytes=")
+	parts := strings.SplitN(spec, "-", 2)
+	if len(parts) != 2 || parts[0] == "" {
+		return false
+	}
+	start, err := strconv.ParseInt(parts[0], 10, 64)
+	return err == nil && start > 0
+}
+
+func pruneRangeGrantsLocked(token string, now time.Time) {
+	if token != "" {
+		pfx := token + "|"
+		for k := range linkRangeGrants {
+			if strings.HasPrefix(k, pfx) {
+				delete(linkRangeGrants, k)
+			}
+		}
+	}
+	for k, g := range linkRangeGrants {
+		if now.After(g.exp) {
+			delete(linkRangeGrants, k)
+		}
+	}
+}
 
 func loadLinksLocked() {
 	if linksLoaded {
@@ -185,6 +251,7 @@ func postPublicLinkDelete(r *http.Request) (any, error) {
 		return nil, bad("enlace no encontrado")
 	}
 	publicLinks = keep
+	pruneRangeGrantsLocked(req.ID, time.Now())
 	if err := saveLinksLocked(); err != nil {
 		return nil, err
 	}
@@ -201,6 +268,7 @@ func postPublicLinkPrune(r *http.Request) (any, error) {
 	for _, l := range publicLinks {
 		exhausted := l.MaxDownloads > 0 && l.Downloads >= l.MaxDownloads
 		if isLinkExpired(l, now) || exhausted {
+			pruneRangeGrantsLocked(l.ID, now)
 			removed++
 			continue
 		}
@@ -293,7 +361,10 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lnk := publicLinks[idx]
-	if isLinkExpired(lnk, now) || (lnk.MaxDownloads > 0 && lnk.Downloads >= lnk.MaxDownloads) {
+	grantKey := token + "|" + ip
+	gEarly, hasEarlyGrant := linkRangeGrants[grantKey]
+	earlyCont := isContinuationRange(r.Header.Get("Range")) && hasEarlyGrant && !now.After(gEarly.exp)
+	if isLinkExpired(lnk, now) || (!earlyCont && lnk.MaxDownloads > 0 && lnk.Downloads >= lnk.MaxDownloads) {
 		linksMu.Unlock()
 		http.Error(w, "Este enlace temporal ha caducado o alcanzó el máximo de descargas.", http.StatusGone)
 		return
@@ -310,6 +381,7 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		_ = r.ParseForm()
 		pass := r.FormValue("password")
 		salt, _ := hex.DecodeString(lnk.PassSalt)
@@ -339,9 +411,11 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Incrementar contador de forma atómica bajo lock
+	// Incrementar contador atómicamente solo en descargas reales (nunca en HEAD ni continuaciones Range > 0 ya autorizadas)
+	isHead := r.Method == http.MethodHead
 	linksMu.Lock()
 	loadLinksLocked()
+	pruneRangeGrantsLocked("", now)
 	curIdx := -1
 	for i := range publicLinks {
 		if publicLinks[i].ID == token {
@@ -349,13 +423,39 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if curIdx < 0 || isLinkExpired(publicLinks[curIdx], now) || (publicLinks[curIdx].MaxDownloads > 0 && publicLinks[curIdx].Downloads >= publicLinks[curIdx].MaxDownloads) {
+	if curIdx < 0 || isLinkExpired(publicLinks[curIdx], now) {
+		linksMu.Unlock()
+		http.Error(w, "Enlace no disponible o caducado.", http.StatusGone)
+		return
+	}
+	grant, hasGrant := linkRangeGrants[grantKey]
+	rStart, rLen, isSingleRange := parseSingleRangeLen(r.Header.Get("Range"), fi.Size())
+	isCont := !isHead && !fi.IsDir() && isContinuationRange(r.Header.Get("Range")) && isSingleRange && rStart > 0 && hasGrant && !now.After(grant.exp) && (grant.used+rLen <= grant.budget)
+	exhausted := publicLinks[curIdx].MaxDownloads > 0 && publicLinks[curIdx].Downloads >= publicLinks[curIdx].MaxDownloads
+	if !isCont && exhausted {
 		linksMu.Unlock()
 		http.Error(w, "Enlace no disponible o límite alcanzado.", http.StatusGone)
 		return
 	}
-	publicLinks[curIdx].Downloads++
-	_ = saveLinksLocked()
+	if !isHead {
+		if isCont {
+			grant.used += rLen
+			linkRangeGrants[grantKey] = grant
+		} else {
+			publicLinks[curIdx].Downloads++
+			if !fi.IsDir() {
+				if len(linkRangeGrants) >= 1024 {
+					linkRangeGrants = map[string]linkRangeGrant{}
+				}
+				linkRangeGrants[grantKey] = linkRangeGrant{
+					exp:    now.Add(30 * time.Minute),
+					budget: fi.Size() + 65536,
+					used:   rLen,
+				}
+			}
+			_ = saveLinksLocked()
+		}
+	}
 	linksMu.Unlock()
 
 	safeDisp := strings.Map(func(c rune) rune {
@@ -368,12 +468,16 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
 	if !fi.IsDir() {
-		f, err := os.Open(hostPath)
+		f, err := os.OpenFile(hostPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
 		defer f.Close()
+		if fst, err := f.Stat(); err != nil || !fst.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", safeDisp))
 		http.ServeContent(w, r, safeDisp, fi.ModTime(), f)
 		return
@@ -381,6 +485,10 @@ func handlePublicShareLink(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", safeDisp+".zip"))
+	if isHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	zw := zip.NewWriter(w)
 	defer zw.Close()
 

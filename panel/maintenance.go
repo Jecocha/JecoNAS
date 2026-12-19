@@ -26,9 +26,7 @@ type MaintenanceConfig struct {
 
 var maintMu sync.Mutex
 
-func loadMaintConfig() MaintenanceConfig {
-	maintMu.Lock()
-	defer maintMu.Unlock()
+func loadMaintConfigLocked() MaintenanceConfig {
 	var c MaintenanceConfig
 	if err := loadJSON("maintenance.json", &c); err != nil {
 		c = MaintenanceConfig{
@@ -56,6 +54,12 @@ func loadMaintConfig() MaintenanceConfig {
 	return c
 }
 
+func loadMaintConfig() MaintenanceConfig {
+	maintMu.Lock()
+	defer maintMu.Unlock()
+	return loadMaintConfigLocked()
+}
+
 func getMaintenance(r *http.Request) (any, error) {
 	return H{"config": loadMaintConfig()}, nil
 }
@@ -81,13 +85,16 @@ func postMaintenance(r *http.Request) (any, error) {
 	if req.ScrubMount != "" && (!strings.HasPrefix(req.ScrubMount, "/") || strings.Contains(req.ScrubMount, "..")) {
 		return nil, bad("punto de montaje inválido para Scrub")
 	}
-	cur := loadMaintConfig()
+	if req.ScrubEnabled && req.ScrubMount != "" && !mountedBtrfsVolume(req.ScrubMount) {
+		return nil, bad("selecciona un volumen Btrfs montado para Scrub")
+	}
+
+	maintMu.Lock()
+	cur := loadMaintConfigLocked()
 	req.LastSmartRun = cur.LastSmartRun
 	req.LastSmartSummary = cur.LastSmartSummary
 	req.LastScrubRun = cur.LastScrubRun
 	req.LastScrubSummary = cur.LastScrubSummary
-
-	maintMu.Lock()
 	err := saveJSON("maintenance.json", req)
 	maintMu.Unlock()
 	if err != nil {
@@ -139,10 +146,10 @@ func runScheduledSmart(mode string) {
 		summary += " — AVISO: " + strings.Join(warnings, "; ")
 		notifyAlert("maint-smart", "Aviso SMART en mantenimiento programado", summary)
 	}
-	c := loadMaintConfig()
+	maintMu.Lock()
+	c := loadMaintConfigLocked()
 	c.LastSmartRun = time.Now().Format("2006-01-02 15:04")
 	c.LastSmartSummary = summary
-	maintMu.Lock()
 	_ = saveJSON("maintenance.json", c)
 	maintMu.Unlock()
 	logCmd("Mantenimiento SMART: " + summary)
@@ -153,7 +160,7 @@ func runScheduledScrub(targetMount string) {
 	ran := 0
 	var errs []string
 	for _, v := range vols {
-		if !v.Mounted || v.Mount == "" || v.Mount == "/" {
+		if !v.Mounted || !v.IsBtrfs || v.Mount == "" || v.Mount == "/" {
 			continue
 		}
 		if targetMount != "" && v.Mount != targetMount {
@@ -179,10 +186,10 @@ func runScheduledScrub(targetMount string) {
 		summary = "Errores Scrub: " + strings.Join(errs, "; ")
 		notifyAlert("maint-scrub", "Errores en Btrfs Scrub programado", summary)
 	}
-	c := loadMaintConfig()
+	maintMu.Lock()
+	c := loadMaintConfigLocked()
 	c.LastScrubRun = time.Now().Format("2006-01-02 15:04")
 	c.LastScrubSummary = summary
-	maintMu.Lock()
 	_ = saveJSON("maintenance.json", c)
 	maintMu.Unlock()
 	logCmd("Mantenimiento Btrfs Scrub: " + summary)
@@ -287,20 +294,33 @@ func getActiveSessions(r *http.Request) (any, error) {
 	// 3. Dispositivos JecoNAS Sync activos en los últimos 10 min
 	driveMu.Lock()
 	dcfg := loadDriveConfigLocked()
+	rtSnap := make(map[string]driveDevRuntime, len(driveDevStatus))
+	for k, v := range driveDevStatus {
+		rtSnap[k] = v
+	}
 	driveMu.Unlock()
 	if dcfg.Enabled {
 		cut := time.Now().Add(-10 * time.Minute)
 		for _, d := range dcfg.Devices {
-			if d.LastSeen == "" {
+			lastSeen, lastIP := d.LastSeen, d.LastIP
+			if rt, ok := rtSnap[d.ID]; ok {
+				if rt.LastSeen != "" {
+					lastSeen = rt.LastSeen
+				}
+				if rt.LastIP != "" {
+					lastIP = rt.LastIP
+				}
+			}
+			if lastSeen == "" {
 				continue
 			}
-			if ts, err := time.ParseInLocation("2006-01-02 15:04:05", d.LastSeen, time.Local); err == nil && ts.After(cut) {
+			if ts, err := time.ParseInLocation("2006-01-02 15:04:05", lastSeen, time.Local); err == nil && ts.After(cut) {
 				list = append(list, ActiveSession{
 					Proto:  "Drive",
 					User:   d.Name,
-					Client: d.LastIP,
+					Client: lastIP,
 					Detail: "JecoNAS Sync",
-					Since:  d.LastSeen,
+					Since:  lastSeen,
 				})
 			}
 		}

@@ -43,6 +43,7 @@ var (
 	acmeDirectoryStaging = "https://acme-staging-v02.api.letsencrypt.org/directory"
 
 	acmeMu         sync.Mutex
+	acmeIssuing    bool
 	acmeHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 	acmeChallengeMu sync.RWMutex
@@ -449,9 +450,15 @@ func issueACMECertificate(cfg ACMEConfig) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	tlsCertMu.Lock()
-	activeCert = &pair
-	tlsCertMu.Unlock()
+	acmeMu.Lock()
+	curCfg := loadACMEConfig()
+	stillMatches := curCfg.Enabled && strings.EqualFold(curCfg.Domain, cfg.Domain)
+	acmeMu.Unlock()
+	if stillMatches {
+		tlsCertMu.Lock()
+		activeCert = &pair
+		tlsCertMu.Unlock()
+	}
 	return leafParsed.NotAfter, nil
 }
 
@@ -493,7 +500,7 @@ func validateACMEInput(req *ACMEConfig) error {
 	}
 	if req.Enabled || req.Domain != "" {
 		if req.Domain == "" || !reRelayHost.MatchString(req.Domain) || net.ParseIP(req.Domain) != nil {
-			return bad("dominio ACME inválido (debe ser un dominio DNS público, ej. minass.duckdns.org)")
+			return bad("dominio ACME inválido (debe ser un dominio DNS público, ej. minas.duckdns.org)")
 		}
 	}
 	if req.Email != "" && (!strings.Contains(req.Email, "@") || strings.ContainsAny(req.Email, " \r\n\x00")) {
@@ -505,11 +512,13 @@ func validateACMEInput(req *ACMEConfig) error {
 func getACMEStatus(r *http.Request) (any, error) {
 	acmeMu.Lock()
 	c := loadACMEConfig()
+	issuing := acmeIssuing
 	acmeMu.Unlock()
 	_, active := loadACMECertIfValid()
 	return H{
 		"config":        c,
 		"certActive":    active,
+		"issuing":       issuing,
 		"ddnsHostname":  currentDDNSHost(),
 		"caFingerprint": serverCertFingerprint(),
 	}, nil
@@ -539,9 +548,16 @@ func postACMEConfig(r *http.Request) (any, error) {
 
 func postACMEIssue(r *http.Request) (any, error) {
 	var req ACMEConfig
-	_ = readJSON(r, &req)
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := readJSON(r, &req); err != nil {
+			return nil, err
+		}
+	}
 	acmeMu.Lock()
-	defer acmeMu.Unlock()
+	if acmeIssuing {
+		acmeMu.Unlock()
+		return nil, apiErr{409, "ya hay una emisión de certificado ACME en curso"}
+	}
 	cur := loadACMEConfig()
 	if req.Domain == "" {
 		req.Domain = cur.Domain
@@ -554,26 +570,40 @@ func postACMEIssue(r *http.Request) (any, error) {
 	}
 	req.Enabled = true
 	if err := validateACMEInput(&req); err != nil {
+		acmeMu.Unlock()
 		return nil, err
 	}
+	acmeIssuing = true
 	_ = saveACMEConfig(req)
+	acmeMu.Unlock()
+
+	defer func() {
+		acmeMu.Lock()
+		acmeIssuing = false
+		acmeMu.Unlock()
+	}()
 
 	exp, err := issueACMECertificate(req)
 	nowStr := time.Now().Format("2006-01-02 15:04:05")
+
+	acmeMu.Lock()
+	latest := loadACMEConfig()
 	if err != nil {
 		safeErr := redactSecrets(err.Error())
-		req.LastStatus = "error"
-		req.LastError = safeErr
-		_ = saveACMEConfig(req)
+		latest.LastStatus = "error"
+		latest.LastError = safeErr
+		_ = saveACMEConfig(latest)
+		acmeMu.Unlock()
 		return nil, bad("error emitiendo certificado Let's Encrypt: %s", safeErr)
 	}
-	req.LastIssue = nowStr
-	req.ExpiresAt = exp.Format("2006-01-02 15:04:05")
-	req.LastStatus = "ok"
-	req.LastError = ""
-	_ = saveACMEConfig(req)
+	latest.LastIssue = nowStr
+	latest.ExpiresAt = exp.Format("2006-01-02 15:04:05")
+	latest.LastStatus = "ok"
+	latest.LastError = ""
+	_ = saveACMEConfig(latest)
+	acmeMu.Unlock()
 	logCmd("Certificado ACME/Let's Encrypt emitido para " + req.Domain)
-	return H{"ok": true, "config": req, "fingerprint": serverCertFingerprint()}, nil
+	return H{"ok": true, "config": latest, "fingerprint": serverCertFingerprint()}, nil
 }
 
 func postACMEDisable(r *http.Request) (any, error) {
@@ -596,8 +626,9 @@ func acmeRenewalLoop() {
 	for {
 		acmeMu.Lock()
 		c := loadACMEConfig()
-		if c.Enabled && c.Domain != "" {
-			needRenew := true
+		needRenew := false
+		if !acmeIssuing && c.Enabled && c.Domain != "" {
+			needRenew = true
 			if pair, ok := loadACMECertIfValid(); ok {
 				if leaf, err := x509.ParseCertificate(pair.Certificate[0]); err == nil {
 					if time.Until(leaf.NotAfter) > 30*24*time.Hour {
@@ -606,20 +637,28 @@ func acmeRenewalLoop() {
 				}
 			}
 			if needRenew {
-				if exp, err := issueACMECertificate(c); err == nil {
-					c.LastIssue = time.Now().Format("2006-01-02 15:04:05")
-					c.ExpiresAt = exp.Format("2006-01-02 15:04:05")
-					c.LastStatus = "ok"
-					c.LastError = ""
-					_ = saveACMEConfig(c)
-				} else {
-					c.LastStatus = "error"
-					c.LastError = redactSecrets(err.Error())
-					_ = saveACMEConfig(c)
-				}
+				acmeIssuing = true
 			}
 		}
 		acmeMu.Unlock()
+
+		if needRenew {
+			exp, err := issueACMECertificate(c)
+			acmeMu.Lock()
+			latest := loadACMEConfig()
+			if err == nil {
+				latest.LastIssue = time.Now().Format("2006-01-02 15:04:05")
+				latest.ExpiresAt = exp.Format("2006-01-02 15:04:05")
+				latest.LastStatus = "ok"
+				latest.LastError = ""
+			} else {
+				latest.LastStatus = "error"
+				latest.LastError = redactSecrets(err.Error())
+			}
+			_ = saveACMEConfig(latest)
+			acmeIssuing = false
+			acmeMu.Unlock()
+		}
 		time.Sleep(12 * time.Hour)
 	}
 }

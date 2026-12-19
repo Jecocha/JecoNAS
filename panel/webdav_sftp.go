@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -247,12 +248,16 @@ func newWebDAVHandler(cfg WebDAVConfig) http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			f, err := os.Open(hostPath)
+			f, err := os.OpenFile(hostPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
 			defer f.Close()
+			if st, sErr := f.Stat(); sErr != nil || !st.Mode().IsRegular() {
+				http.NotFound(w, r)
+				return
+			}
 			http.ServeContent(w, r, filepath.Base(hostPath), fi.ModTime(), f)
 
 		case "PROPFIND":
@@ -353,14 +358,26 @@ func newWebDAVHandler(cfg WebDAVConfig) http.Handler {
 				return
 			}
 			tmpPath := tmp.Name()
-			if _, err := io.Copy(tmp, io.LimitReader(r.Body, 8<<30)); err != nil {
-				tmp.Close()
+			const maxDavPutBytes = int64(8) << 30
+			n, err := io.Copy(tmp, io.LimitReader(r.Body, maxDavPutBytes+1))
+			if err != nil {
+				_ = tmp.Close()
 				_ = os.Remove(tmpPath)
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			if n > maxDavPutBytes {
+				_ = tmp.Close()
+				_ = os.Remove(tmpPath)
+				http.Error(w, "Payload Too Large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			_ = tmp.Chmod(0o664)
-			_ = tmp.Close()
+			if err := tmp.Close(); err != nil {
+				_ = os.Remove(tmpPath)
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 			if err := os.Rename(tmpPath, hostPath); err != nil {
 				_ = os.Remove(tmpPath)
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -401,21 +418,34 @@ func newWebDAVHandler(cfg WebDAVConfig) http.Handler {
 					return
 				}
 			} else {
-				srcF, err := os.Open(hostPath)
+				srcF, err := os.OpenFile(hostPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 				if err != nil {
 					http.NotFound(w, r)
 					return
 				}
 				defer srcF.Close()
-				dstF, err := os.OpenFile(dstHost, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o664)
+				st, sErr := srcF.Stat()
+				if sErr != nil || !st.Mode().IsRegular() {
+					http.Error(w, "Solo se pueden copiar archivos regulares", http.StatusForbidden)
+					return
+				}
+				dstF, err := os.OpenFile(dstHost, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o664)
 				if err != nil {
 					http.Error(w, err.Error(), http.StatusConflict)
 					return
 				}
-				_, cErr := io.Copy(dstF, srcF)
-				_ = dstF.Close()
-				if cErr != nil {
-					http.Error(w, cErr.Error(), http.StatusInternalServerError)
+				const maxDavCopy = int64(8) << 30
+				n, cErr := io.Copy(dstF, io.LimitReader(srcF, maxDavCopy+1))
+				clErr := dstF.Close()
+				if cErr != nil || n > maxDavCopy || clErr != nil {
+					_ = os.Remove(dstHost)
+					if n > maxDavCopy {
+						http.Error(w, "Archivo demasiado grande", http.StatusRequestEntityTooLarge)
+					} else if cErr != nil {
+						http.Error(w, cErr.Error(), http.StatusInternalServerError)
+					} else {
+						http.Error(w, clErr.Error(), http.StatusInternalServerError)
+					}
 					return
 				}
 			}
@@ -612,6 +642,50 @@ func getSFTP(r *http.Request) (any, error) {
 	return H{"config": c, "sshActive": sshActive, "mounts": dataMounts()}, nil
 }
 
+func sshdConfigDefinesSFTPSubsystem() bool {
+	raw := readSys("/etc/ssh/sshd_config")
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && strings.EqualFold(fields[0], "Subsystem") && strings.EqualFold(fields[1], "sftp") {
+			return true
+		}
+	}
+	return false
+}
+
+func validateSFTPChrootOwnership(cleanPath string) error {
+	cur := filepath.Clean(cleanPath)
+	for {
+		hostP := sysPath(cur)
+		fi, err := os.Lstat(hostP)
+		if err != nil {
+			return bad("ruta Chroot SFTP inaccesible (%s): %v", cur, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+			return bad("ChrootDirectory %s debe ser un directorio real (sin enlaces simbólicos)", cur)
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 {
+			return bad("OpenSSH ChrootDirectory exige propietario root:root en toda la ruta (falla %s con UID %d)", cur, st.Uid)
+		}
+		if fi.Mode().Perm()&0o022 != 0 {
+			return bad("OpenSSH ChrootDirectory exige permisos sin escritura de grupo ni terceros (<= 0755) en %s", cur)
+		}
+		if cur == "/" {
+			break
+		}
+		next := filepath.Dir(cur)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	return nil
+}
+
 func postSFTP(r *http.Request) (any, error) {
 	var req SFTPConfig
 	if err := readJSON(r, &req); err != nil {
@@ -636,6 +710,11 @@ func postSFTP(r *http.Request) (any, error) {
 		if len(cleanUsers) == 0 {
 			return nil, bad("indica al menos un usuario permitido para activar Chroot SFTP")
 		}
+		if req.Enabled && !mock {
+			if err := validateSFTPChrootOwnership(req.RootPath); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	sftpMu.Lock()
@@ -643,7 +722,9 @@ func postSFTP(r *http.Request) (any, error) {
 	var b strings.Builder
 	b.WriteString("# Generado por JecoNAS OS (SFTP)\n")
 	if req.Enabled {
-		b.WriteString("Subsystem sftp internal-sftp\n")
+		if !sshdConfigDefinesSFTPSubsystem() {
+			b.WriteString("Subsystem sftp internal-sftp\n")
+		}
 		if req.ChrootEnabled && req.RootPath != "" && len(cleanUsers) > 0 {
 			fmt.Fprintf(&b, "Match User %s\n", req.AllowUsers)
 			fmt.Fprintf(&b, "  ChrootDirectory %s\n", req.RootPath)
@@ -655,6 +736,12 @@ func postSFTP(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !mock {
+		if keys, _ := filepath.Glob(sysPath("/etc/ssh/ssh_host_*_key")); len(keys) == 0 {
+			if _, err := run("ssh-keygen", "-A"); err != nil {
+				sftpMu.Unlock()
+				return nil, fmt.Errorf("no se pudieron generar las claves del servidor SSH: %w", err)
+			}
+		}
 		if _, err := run("sshd", "-t"); err != nil {
 			_ = os.Remove(sysPath("/etc/ssh/sshd_config.d/jeconas-sftp.conf"))
 			sftpMu.Unlock()

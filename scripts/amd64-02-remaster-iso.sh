@@ -31,7 +31,7 @@ LABEL jeconas-interactive
     APPEND initrd=/install.amd/initrd.gz priority=high preseed/file=/cdrom/jeconas/preseed-interactive.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
 
 LABEL jeconas-raid1
-    MENU LABEL Instalar JecoNAS ${JN_VERSION} (Auto RAID 1 espejo: sda+sdb)
+    MENU LABEL Instalar JecoNAS ${JN_VERSION} (Auto RAID 1 espejo: 2 discos -> OS + /data)
     KERNEL /install.amd/vmlinuz
     APPEND initrd=/install.amd/initrd.gz auto=true priority=critical preseed/file=/cdrom/jeconas/preseed-raid1.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
 
@@ -76,7 +76,7 @@ menuentry "Instalar JecoNAS ${JN_VERSION} (Interactivo - elegir discos/RAID)" {
     initrd   /install.amd/initrd.gz
 }
 
-menuentry "Instalar JecoNAS ${JN_VERSION} (Auto RAID 1 espejo: sda+sdb)" {
+menuentry "Instalar JecoNAS ${JN_VERSION} (Auto RAID 1 espejo: 2 discos -> OS + /data)" {
     set background_color=black
     linux    /install.amd/vmlinuz auto=true priority=critical preseed/file=/cdrom/jeconas/preseed-raid1.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
     initrd   /install.amd/initrd.gz

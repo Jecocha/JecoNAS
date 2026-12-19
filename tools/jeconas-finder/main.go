@@ -84,7 +84,11 @@ func openBrowserWindow(url string) {
 			}
 		}
 	}
-	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+	sr := os.Getenv("SystemRoot")
+	if sr == "" {
+		sr = `C:\Windows`
+	}
+	_ = exec.Command(filepath.Join(sr, "System32", "rundll32.exe"), "url.dll,FileProtocolHandler", url).Start()
 }
 
 const finderHTML = `<!DOCTYPE html>
@@ -165,6 +169,7 @@ async function scan(){
   st.innerText='Enviando broadcast en tu red local...';
   try{
     const r=await apiFetch('/api/scan');
+    if(!r.ok) throw new Error(await r.text() || ('HTTP '+r.status));
     const devs=await r.json();
     const tb=document.getElementById('rows');
     if(!devs.length){
@@ -234,6 +239,7 @@ async function runPingTick(){
   const cfg=pingCfg;
   try{
     const r=await apiFetch('/api/host-ping?ip='+encodeURIComponent(cfg.ip)+'&httpsPort='+cfg.httpsPort+'&httpPort='+cfg.httpPort);
+    if(!r.ok) return;
     const d=await r.json();
     if(pingCfg!==cfg) return;
     const pill=document.getElementById('ping-pill');
@@ -270,10 +276,17 @@ async function copyIP(ip){
 }
 async function openPanel(u){
   if(!u) return;
-  try{await apiFetch('/api/open-url?url='+encodeURIComponent(u),{method:'POST'});}catch(_){}
+  try{
+    const r=await apiFetch('/api/open-url?url='+encodeURIComponent(u),{method:'POST'});
+    if(!r.ok) document.getElementById('st').innerText='Error abriendo panel (HTTP '+r.status+')';
+  }catch(e){document.getElementById('st').innerText='Error abriendo panel: '+e.message;}
 }
 async function openSMB(ip){
-  await apiFetch('/api/open-smb?ip='+encodeURIComponent(ip),{method:'POST'});
+  if(!ip) return;
+  try{
+    const r=await apiFetch('/api/open-smb?ip='+encodeURIComponent(ip),{method:'POST'});
+    if(!r.ok) document.getElementById('st').innerText='Error abriendo carpeta SMB (HTTP '+r.status+')';
+  }catch(e){document.getElementById('st').innerText='Error abriendo carpeta SMB: '+e.message;}
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-act]');
@@ -286,7 +299,7 @@ document.addEventListener('click',e=>{
 });
 try{ const ka=new EventSource('/api/keepalive'); ka.onerror=()=>{}; }catch(_){}
 setInterval(()=>{fetch('/api/ping').catch(()=>{});}, 5000);
-window.addEventListener('beforeunload', ()=>{navigator.sendBeacon('/api/bye');});
+window.addEventListener('beforeunload', ()=>{navigator.sendBeacon('/api/bye?t='+encodeURIComponent(CSRF));});
 scan();
 </script>
 </body>
@@ -335,7 +348,7 @@ func runGUI() error {
 	checkCSRF := func(w http.ResponseWriter, r *http.Request) bool {
 		got := r.Header.Get("X-JNF")
 		if len(got) != len(csrf) || subtle.ConstantTimeCompare([]byte(got), []byte(csrf)) != 1 {
-			http.Error(w, "CSRF invalido", http.StatusForbidden)
+			http.Error(w, "CSRF inválido", http.StatusForbidden)
 			return false
 		}
 		return true
@@ -427,7 +440,10 @@ func runGUI() error {
 			http.Error(w, "invalid ip", 400)
 			return
 		}
-		_ = finderlib.OpenSMB(ip.String())
+		if err := finderlib.OpenSMB(ip.String()); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("POST /api/open-url", func(w http.ResponseWriter, r *http.Request) {
@@ -451,6 +467,14 @@ func runGUI() error {
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("POST /api/bye", func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("X-JNF")
+		if got == "" {
+			got = r.URL.Query().Get("t")
+		}
+		if len(got) != len(csrf) || subtle.ConstantTimeCompare([]byte(got), []byte(csrf)) != 1 {
+			http.Error(w, "CSRF inválido", http.StatusForbidden)
+			return
+		}
 		w.WriteHeader(204)
 		go func() {
 			time.Sleep(250 * time.Millisecond)

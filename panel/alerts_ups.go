@@ -52,6 +52,7 @@ type AlertConfig struct {
 
 var (
 	alertMu       sync.Mutex
+	alertCfgMu    sync.Mutex
 	alertCooldown = map[string]time.Time{}
 )
 
@@ -83,7 +84,7 @@ func extractBareEmail(s string) string {
 	return s
 }
 
-func loadAlertConfig() AlertConfig {
+func loadAlertConfigLocked() AlertConfig {
 	var c AlertConfig
 	if err := loadJSON("alerts.json", &c); err != nil {
 		c = AlertConfig{
@@ -107,6 +108,12 @@ func loadAlertConfig() AlertConfig {
 	return c
 }
 
+func loadAlertConfig() AlertConfig {
+	alertCfgMu.Lock()
+	defer alertCfgMu.Unlock()
+	return loadAlertConfigLocked()
+}
+
 func getAlerts(r *http.Request) (any, error) {
 	c := loadAlertConfig()
 	hasPass := c.Password != ""
@@ -118,12 +125,12 @@ func getAlerts(r *http.Request) (any, error) {
 	return H{"config": c, "hasPassword": hasPass, "hasTgToken": hasTg, "hasDiscordWebhook": hasDisc}, nil
 }
 
-func validateAndPrepareAlertConfig(req AlertConfig) (AlertConfig, error) {
+func validateAndPrepareAlertConfigLocked(req AlertConfig) (AlertConfig, error) {
 	req.Host = strings.TrimSpace(req.Host)
 	req.User = strings.TrimSpace(req.User)
 	req.From = strings.TrimSpace(req.From)
 	req.To = strings.TrimSpace(req.To)
-	cur := loadAlertConfig()
+	cur := loadAlertConfigLocked()
 	targetChanged := (req.Host != cur.Host) || (req.Port != cur.Port) || (req.Security != cur.Security) || (req.User != cur.User)
 	if req.Password == "" {
 		if targetChanged && cur.Password != "" {
@@ -186,8 +193,28 @@ func validateAndPrepareAlertConfig(req AlertConfig) (AlertConfig, error) {
 	return req, nil
 }
 
+func validateAndPrepareAlertConfig(req AlertConfig) (AlertConfig, error) {
+	alertCfgMu.Lock()
+	defer alertCfgMu.Unlock()
+	return validateAndPrepareAlertConfigLocked(req)
+}
+
 func saveAlertConfigInternal(cfg AlertConfig) error {
+	alertCfgMu.Lock()
+	defer alertCfgMu.Unlock()
 	return saveJSON("alerts.json", cfg)
+}
+
+func recordAlertLastStatus(msg string) string {
+	cleanMsg := redactSecrets(msg)
+	nowStr := time.Now().Format("2006-01-02 15:04:05")
+	alertCfgMu.Lock()
+	cur := loadAlertConfigLocked()
+	cur.LastAlertTime = nowStr
+	cur.LastAlertMsg = cleanMsg
+	_ = saveJSON("alerts.json", cur)
+	alertCfgMu.Unlock()
+	return cleanMsg
 }
 
 func postAlerts(r *http.Request) (any, error) {
@@ -195,11 +222,13 @@ func postAlerts(r *http.Request) (any, error) {
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	cfg, err := validateAndPrepareAlertConfig(req)
+	alertCfgMu.Lock()
+	defer alertCfgMu.Unlock()
+	cfg, err := validateAndPrepareAlertConfigLocked(req)
 	if err != nil {
 		return nil, err
 	}
-	if err := saveAlertConfigInternal(cfg); err != nil {
+	if err := saveJSON("alerts.json", cfg); err != nil {
 		return nil, err
 	}
 	return H{"ok": true}, nil
@@ -404,10 +433,8 @@ func postAlertsTest(r *http.Request) (any, error) {
 	if len(errs) > 0 {
 		msg += " (errores: " + strings.Join(errs, "; ") + ")"
 	}
-	saved.LastAlertTime = time.Now().Format("2006-01-02 15:04:05")
-	saved.LastAlertMsg = redactSecrets(msg)
-	_ = saveJSON("alerts.json", saved)
-	return H{"ok": true, "msg": saved.LastAlertMsg}, nil
+	savedMsg := recordAlertLastStatus(msg)
+	return H{"ok": true, "msg": savedMsg}, nil
 }
 
 func notifyAlert(key, subject, body string) {
@@ -437,9 +464,7 @@ func notifyAlert(key, subject, body string) {
 		sentAny = true
 	}
 	if sentAny {
-		c.LastAlertTime = time.Now().Format("2006-01-02 15:04:05")
-		c.LastAlertMsg = redactSecrets(subject)
-		_ = saveJSON("alerts.json", c)
+		recordAlertLastStatus(subject)
 	}
 }
 

@@ -2,6 +2,7 @@
 let currentTab = 'inicio';
 let isAuthenticated = false;
 let mustChangePassword = false;
+let adminPassForced = false;
 let activeStorSubtab = 'disks';
 let activeNetSubtab = 'ifaces';
 let activeUsrSubtab = 'users';
@@ -11,7 +12,7 @@ let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
-let currentVersion = '1.15.3';
+let currentVersion = '1.16.3';
 let currentHostname = 'jeconas';
 function updatePageTitle(ver, host) {
   if (ver) currentVersion = ver;
@@ -87,6 +88,14 @@ function applyPlatformBranding(platform, arch, version, hostname, model, fullVer
 
   const rstCard = document.getElementById('adv-reset-card');
   if (rstCard) rstCard.style.display = 'none';
+  const rcInfo = document.getElementById('rclone-info-txt');
+  if (rcInfo) rcInfo.innerHTML = 'Copia o sincroniza tus carpetas hacia la nube con cifrado extremo a extremo AES (<code>rclone crypt</code>). Se instala y gestiona automáticamente en tu volumen de datos.';
+  const rcBtn = document.getElementById('btn-install-rclone');
+  if (rcBtn) rcBtn.innerText = '⬇ Instalar rclone';
+  const rtrDesc = document.getElementById('rtr-desc-txt');
+  if (rtrDesc) rtrDesc.innerHTML = 'Convierte el servidor JecoNAS en router completo entre tu entrada Internet/PPPoE (WAN) y la boca local hacia tu PC o switch (LAN) con NAT, firewall <code>nftables</code> y servidor DHCP integrado.';
+  const baddNote = document.getElementById('badd-plat-note');
+  if (baddNote) baddNote.innerText = 'Si la unidad es nueva se preparará automáticamente su partición de datos Btrfs antes de añadirla al volumen.';
 }
 
 function setSubtabDot(id, state) {
@@ -352,6 +361,7 @@ function clearSessionState() {
   updateTasksBadge();
   isAuthenticated = false;
   mustChangePassword = false;
+  adminPassForced = false;
   if (typeof devStopTimer === 'function') devStopTimer();
   if (typeof stopProcPolling === 'function') stopProcPolling();
   if (aptPollTimer) {
@@ -411,19 +421,26 @@ async function req(url, options = {}) {
       showModal('modal-login');
       throw new Error('No autenticado');
     }
-    const data = await r.json();
+    let data = null;
+    const rawText = await r.text();
+    if (rawText) {
+      try { data = JSON.parse(rawText); } catch (_) { data = null; }
+    }
     if (r.status === 403 && data && data.mustChange) {
       const wm = document.getElementById('modal-setup-wizard');
       if (!wm || !wm.classList.contains('open')) openSetupWizard(true);
     }
     if (!r.ok) {
-      const msg = (data && data.error) ? data.error : 'Error en la petición';
+      const msg = (data && data.error) ? data.error : (rawText && rawText.length < 200 ? rawText.trim() : `Error HTTP ${r.status}`);
       if (trackId) taskEnd(trackId, 'err', msg);
       if (typeof devModeActive !== 'undefined' && devModeActive && !skipDev) {
         devLoggedErr = true;
         devRecord(r.status >= 500 ? 'ERROR' : 'WARN', 'HTTP', `${method} ${url} -> ${r.status} (${ms} ms)`, msg, true);
       }
       throw new Error(msg);
+    }
+    if (data === null && rawText) {
+      throw new Error(`Respuesta inválida del servidor (HTTP ${r.status})`);
     }
     if (typeof devModeActive !== 'undefined' && devModeActive && !skipDev) {
       let detail = '';
@@ -469,13 +486,18 @@ function formatUptime(sec) {
   return (d > 0 ? d + 'd ' : '') + h + 'h ' + (m < 10 ? '0' : '') + m + 'm';
 }
 
+function notifyLoaderError(err) {
+  if (err && err.message && err.message !== 'No autenticado') toast(err.message, 'err');
+}
+
 function timeAgo(unix) {
-  if (!unix || unix <= 0) return 'never';
+  if (!unix || unix <= 0) return 'nunca';
   const diff = Math.floor(Date.now() / 1000) - unix;
-  if (diff < 5) return 'just now';
-  if (diff < 60) return diff + 's ago';
-  if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
-  return Math.floor(diff / 3600) + 'h ago';
+  if (diff < 5) return 'ahora mismo';
+  if (diff < 60) return 'hace ' + diff + 's';
+  if (diff < 3600) return 'hace ' + Math.floor(diff / 60) + 'm';
+  if (diff < 86400) return 'hace ' + Math.floor(diff / 3600) + 'h';
+  return 'hace ' + Math.floor(diff / 86400) + 'd';
 }
 
 // ---------------------------------------------------------------- NAVEGACIÓN
@@ -581,6 +603,11 @@ async function checkSession() {
     }
     closeModal('modal-login');
     mustChangePassword = !!(s.mustChange && !s.mock);
+    if (typeof s.idleTimeoutMin === 'number') {
+      idleTimeoutMin = s.idleTimeoutMin;
+      syncSessionTimeoutUI();
+      idleCheck();
+    }
     if (s.needsWizard && !s.mock) {
       openSetupWizard(true);
       return;
@@ -588,11 +615,6 @@ async function checkSession() {
     if (mustChangePassword) {
       openAdminPassModal(true);
       return;
-    }
-    if (typeof s.idleTimeoutMin === 'number') {
-      idleTimeoutMin = s.idleTimeoutMin;
-      syncSessionTimeoutUI();
-      idleCheck();
     }
     loadHome();
   } catch (e) {
@@ -903,6 +925,7 @@ async function logout() {
 }
 
 function openAdminPassModal(forced = false) {
+  adminPassForced = !!forced;
   const modal = document.getElementById('modal-admin-pass');
   if (modal && !modal.classList.contains('open')) {
     document.getElementById('adm-old-pass').value = '';
@@ -973,6 +996,7 @@ async function submitAdminPassword(e) {
       })
     });
     mustChangePassword = false;
+    adminPassForced = false;
     closeModal('modal-admin-pass');
     document.getElementById('btn-admin-pass').classList.remove('btn-warn-pulse');
     if (r && r.relogin) {
@@ -1060,7 +1084,8 @@ async function loadHome() {
 
     applyPlatformBranding(h.platform, h.arch, h.version, h.hostname, h.model, h.fullVersion);
     if (h.lcd) {
-      const l1 = (h.lcd.line1 || 'ReadyNAS 104').padEnd(16, ' ');
+      const defL1 = currentPlatform === 'pc' ? 'JecoNAS OS' : 'ReadyNAS 104';
+      const l1 = (h.lcd.line1 || defL1).padEnd(16, ' ');
       const l2 = (h.lcd.line2 || ('JecoNAS ' + h.version)).padEnd(16, ' ');
       const p1 = document.getElementById('lcd-cfg-preview-1');
       const p2 = document.getElementById('lcd-cfg-preview-2');
@@ -2913,6 +2938,8 @@ async function addStaticRoute(e) {
 }
 
 async function deleteStaticRoute(id) {
+  const ok = await uiConfirm('Eliminar Ruta Estática', '¿Eliminar esta ruta estática de la tabla de enrutamiento?', true);
+  if (!ok) return;
   try {
     await req('/api/network/route', { method: 'POST', body: JSON.stringify({ action: 'delete', id }) });
     toast('Ruta estática eliminada', 'ok');
@@ -3096,6 +3123,8 @@ async function addRouterForward(e) {
 }
 
 async function delRouterForward(id) {
+  const ok = await uiConfirm('Eliminar Reenvío de Puerto', '¿Eliminar esta regla de reenvío de puertos del router?', true);
+  if (!ok) return;
   try {
     const r = await req('/api/network/router/forward/delete', { method: 'POST', body: JSON.stringify({ id }) });
     renderRouterForwards(r.portForwards || []);
@@ -3184,7 +3213,7 @@ function renderWGPeers(peers) {
       <td><code>${esc(p.allowedAddress)}</code></td>
       <td id="peer-rx-${pid}">0 B</td>
       <td id="peer-tx-${pid}">0 B</td>
-      <td id="peer-hs-${pid}">never</td>
+      <td id="peer-hs-${pid}">nunca</td>
       <td>
         <div class="btn-group">
           <button class="wb-btn success" data-act="wg-peer-qr" data-id="${pid}">Config / QR</button>
@@ -3261,7 +3290,7 @@ async function wgToolbarAction(act) {
 }
 
 function openAddWGIface() {
-  document.getElementById('modal-wg-iface-title').innerText = 'New WireGuard Interface';
+  document.getElementById('modal-wg-iface-title').innerText = 'Nueva Interfaz WireGuard';
   document.getElementById('wg-iface-orig').value = '';
   document.getElementById('wg-iface-name').value = 'wg0';
   document.getElementById('wg-iface-port').value = 13231;
@@ -3281,7 +3310,7 @@ function openAddWGIface() {
 function openEditWGIface(name) {
   const i = (wgData.interfaces || []).find(x => x.name === name);
   if (!i) return;
-  document.getElementById('modal-wg-iface-title').innerText = 'Edit WireGuard Interface: ' + name;
+  document.getElementById('modal-wg-iface-title').innerText = 'Editar Interfaz WireGuard: ' + name;
   document.getElementById('wg-iface-orig').value = name;
   document.getElementById('wg-iface-name').value = i.name;
   document.getElementById('wg-iface-port').value = i.listenPort;
@@ -3347,7 +3376,7 @@ function openAddWGPeer() {
     toast('Crea primero una interfaz WireGuard en la pestaña "WireGuard"', 'warn');
     return;
   }
-  document.getElementById('modal-wg-peer-title').innerText = 'New WireGuard Peer';
+  document.getElementById('modal-wg-peer-title').innerText = 'Nuevo Peer WireGuard';
   document.getElementById('wg-peer-id').value = '';
   document.getElementById('wg-peer-name').value = '';
   document.getElementById('wg-peer-pub').value = '';
@@ -3362,14 +3391,14 @@ function openAddWGPeer() {
   document.getElementById('wg-peer-client-ep').value = (wgData.hostIPs && wgData.hostIPs[0]) || '';
   document.getElementById('wg-peer-client-priv').value = '';
   document.getElementById('wg-peer-comment').value = '';
-  document.getElementById('wg-peer-iface').innerHTML = (wgData.interfaces || []).map(i => `<option value="${esc(i.name)}">${esc(i.name)} (Port ${Number(i.listenPort || 0)})</option>`).join('');
+  document.getElementById('wg-peer-iface').innerHTML = (wgData.interfaces || []).map(i => `<option value="${esc(i.name)}">${esc(i.name)} (Puerto ${Number(i.listenPort || 0)})</option>`).join('');
   showModal('modal-wg-peer');
 }
 
 function openEditWGPeer(id) {
   const p = (wgData.peers || []).find(x => x.id === id);
   if (!p) return;
-  document.getElementById('modal-wg-peer-title').innerText = 'Edit Peer: ' + (p.name || id);
+  document.getElementById('modal-wg-peer-title').innerText = 'Editar Peer: ' + (p.name || id);
   document.getElementById('wg-peer-id').value = p.id;
   document.getElementById('wg-peer-name').value = p.name || '';
   document.getElementById('wg-peer-pub').value = p.publicKey;
@@ -4562,7 +4591,7 @@ async function loadServices() {
       return `<tr>
         <td><b>${sn}</b></td>
         <td><span class="status-tag ${isAct ? 'status-green' : 'status-red'}">${esc((s.activeState || '').toUpperCase())}</span></td>
-        <td><span class="status-tag ${s.enabled ? 'status-green' : ''}">${s.enabled ? 'Enabled' : 'Disabled'}</span></td>
+        <td><span class="status-tag ${s.enabled ? 'status-green' : ''}">${s.enabled ? 'Habilitado' : 'Deshabilitado'}</span></td>
         <td style="color:var(--text-dim);">${esc(s.description || '-')}</td>
         <td>
           <div class="btn-group">
@@ -4570,7 +4599,7 @@ async function loadServices() {
               ? `<button class="wb-btn" data-act="svc-act" data-svc="${sn}" data-op="restart">Reiniciar</button>
                  <button class="wb-btn danger" data-act="svc-act" data-svc="${sn}" data-op="stop">Detener</button>`
               : `<button class="wb-btn success" data-act="svc-act" data-svc="${sn}" data-op="start">Iniciar</button>`}
-            <button class="wb-btn" data-act="svc-act" data-svc="${sn}" data-op="${s.enabled ? 'disable' : 'enable'}">${s.enabled ? 'Disable' : 'Enable'}</button>
+            <button class="wb-btn" data-act="svc-act" data-svc="${sn}" data-op="${s.enabled ? 'disable' : 'enable'}">${s.enabled ? 'Deshabilitar' : 'Habilitar'}</button>
           </div>
         </td>
       </tr>`;
@@ -4579,6 +4608,14 @@ async function loadServices() {
 }
 
 async function serviceAction(name, action) {
+  if (action === 'stop' || action === 'disable') {
+    const title = action === 'stop' ? 'Detener Servicio' : 'Deshabilitar Servicio';
+    const msg = action === 'stop'
+      ? `¿Seguro que deseas detener el servicio "${name}"?`
+      : `¿Seguro que deseas deshabilitar "${name}" en el arranque del sistema?`;
+    const ok = await uiConfirm(title, msg, true);
+    if (!ok) return;
+  }
   try {
     await req('/api/services', { method: 'POST', body: JSON.stringify({ name, action }) });
     toast(`Servicio ${name}: ${action}`, 'ok');
@@ -4698,7 +4735,7 @@ async function loadFWStatus() {
   try {
     const r = await req('/api/firmware/status');
     if (r.staged && r.staged.ready) renderStagedFW(r.staged);
-  } catch (e) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function loadFWOnlineStatus() {
@@ -4706,7 +4743,7 @@ async function loadFWOnlineStatus() {
     const r = await req('/api/firmware/online');
     if (r && r.config) renderFWCheckConfig(r.config, r.nextCheck);
     if (r && r.release) renderFWOnline(r.release);
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 function toggleFWCheckInputs() {
@@ -5114,11 +5151,13 @@ async function applyFirmware() {
 }
 
 async function discardFirmware() {
+  const ok = await uiConfirm('Descartar Firmware Preparado', '¿Descartar la imagen de actualización preparada en staging?', true);
+  if (!ok) return;
   try {
     await req('/api/firmware/discard', { method: 'POST', body: '{}' });
     document.getElementById('fw-staging-info').style.display = 'none';
     toast('Imagen descartada', 'info');
-  } catch (e) {}
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 async function uploadConfigRestore(input) {
@@ -5152,7 +5191,7 @@ async function loadTimezone() {
     if (tz.timezone && !list.includes(tz.timezone)) list.unshift(tz.timezone);
     sel.innerHTML = list.map(z => `<option value="${esc(z)}" ${z === tz.timezone ? 'selected' : ''}>${esc(z)}</option>`).join('');
     toggleDateTimeInputs();
-  } catch (e) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function syncTimeWithPC() {
@@ -5220,7 +5259,7 @@ async function loadAlerts() {
     tag.innerText = c.enabled ? ('ACTIVO (' + (chans.join(' + ') || 'Sin canal') + ')') : 'DESACTIVADO';
     document.getElementById('smtp-last-info').innerText = c.lastAlertTime ? `Último: ${c.lastAlertTime} (${c.lastAlertMsg})` : '';
     toggleAlertInputs();
-  } catch (e) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 function toggleAlertInputs() {
@@ -5721,7 +5760,7 @@ async function setLED(name, brightness, trigger) {
 let powerLockState = null;
 
 function startPowerLockOverlay(act) {
-  powerLockState = { mode: act, startedAt: Date.now() };
+  powerLockState = { mode: act, startedAt: Date.now(), sawDown: false };
   syncTaskLockOverlay();
   if (act === 'reboot') {
     const tick = setInterval(() => {
@@ -5733,14 +5772,28 @@ function startPowerLockOverlay(act) {
     }, 1000);
     setTimeout(() => {
       const probe = setInterval(async () => {
+        if (!powerLockState || powerLockState.mode !== 'reboot') {
+          clearInterval(probe);
+          clearInterval(tick);
+          return;
+        }
+        const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const to = ac ? setTimeout(() => ac.abort(), 2500) : null;
         try {
-          const r = await fetch('/api/login-info', { cache: 'no-store' });
-          if (r.ok) {
+          const r = await fetch('/api/login-info?t=' + Date.now(), { cache: 'no-store', signal: ac ? ac.signal : undefined });
+          if (r.ok && (powerLockState.sawDown || (Date.now() - powerLockState.startedAt) >= 90000)) {
             clearInterval(probe);
+            clearInterval(tick);
             powerLockState = null;
             location.reload();
+          } else if (!r.ok && r.status >= 500) {
+            powerLockState.sawDown = true;
           }
-        } catch (_) {}
+        } catch (_) {
+          if (powerLockState) powerLockState.sawDown = true;
+        } finally {
+          if (to) clearTimeout(to);
+        }
       }, 3000);
     }, 8000);
   }
@@ -5765,13 +5818,27 @@ function showModal(id) {
   if (m) m.classList.add('open');
   if (id === 'modal-login') refreshLoginFirstBootNotice();
 }
-function closeModal(id) { const m = document.getElementById(id); if (m) m.classList.remove('open'); }
+function closeModal(id) {
+  if (id === 'modal-admin-pass' && (mustChangePassword || adminPassForced)) return;
+  if (id === 'modal-setup-wizard' && (wizFirstBootMode || mustChangePassword) && (!wizStateData || !wizStateData.mock)) return;
+  const m = document.getElementById(id);
+  if (m) m.classList.remove('open');
+}
 
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
+  const taskLock = document.getElementById('modal-task-lock');
+  if (taskLock && taskLock.classList.contains('open')) return;
+  const rebOv = document.getElementById('jn-reboot-overlay');
+  if (rebOv && rebOv.style.display !== 'none') return;
   const dlg = document.getElementById('modal-dialog');
   if (dlg && dlg.classList.contains('open')) {
     resolveDialog(null);
+    return;
+  }
+  const dev = document.getElementById('modal-devlog');
+  if (dev && dev.classList.contains('open')) {
+    closeModal('modal-devlog');
     return;
   }
   const fp = document.getElementById('modal-folder-picker');
@@ -5779,7 +5846,25 @@ document.addEventListener('keydown', e => {
     closeModal('modal-folder-picker');
     return;
   }
-  const closable = ['modal-devlog', 'modal-tasks', 'modal-notifs', 'modal-smart', 'modal-user', 'modal-group', 'modal-group-members', 'modal-array-members', 'modal-mount-vol', 'modal-create-snap', 'modal-create-vol', 'modal-add-disk-vol', 'modal-backup-job', 'modal-share', 'modal-admin-pass'];
+  const loginM = document.getElementById('modal-login');
+  if (loginM && loginM.classList.contains('open')) return;
+  const wizM = document.getElementById('modal-setup-wizard');
+  if (wizM && wizM.classList.contains('open')) {
+    if (!wizFirstBootMode && !mustChangePassword) closeSetupWizard();
+    return;
+  }
+  const admM = document.getElementById('modal-admin-pass');
+  if (admM && admM.classList.contains('open')) {
+    if (!mustChangePassword && !adminPassForced) closeModal('modal-admin-pass');
+    return;
+  }
+  const closable = [
+    'modal-tasks', 'modal-notifs', 'modal-smart', 'modal-user', 'modal-group',
+    'modal-group-members', 'modal-array-members', 'modal-mount-vol', 'modal-create-snap',
+    'modal-create-vol', 'modal-btrfs-add-disk', 'modal-raid-grow', 'modal-backup-job',
+    'modal-cloud-remote', 'modal-cloud-job', 'modal-share', 'modal-share-link',
+    'modal-drv-versions', 'modal-wg-iface', 'modal-wg-peer', 'modal-wg-qr', 'modal-fw-rule'
+  ];
   for (const id of closable) {
     const el = document.getElementById(id);
     if (el && el.classList.contains('open')) {
@@ -5808,8 +5893,16 @@ function initDelegatedActions() {
         case 'arr-del': deleteArray(actEl.dataset.arr); break;
         case 'arr-migrate': openArrayGrowModal(actEl.dataset.arr, 'migrate'); break;
         case 'arr-expand': openArrayGrowModal(actEl.dataset.arr, 'expand'); break;
-        case 'arr-fail': arrayAction(actEl.dataset.arr, actEl.dataset.dev, 'fail'); break;
-        case 'arr-remove': arrayAction(actEl.dataset.arr, actEl.dataset.dev, 'remove'); break;
+        case 'arr-fail':
+          uiConfirm('Marcar disco fallido', `¿Marcar /dev/${actEl.dataset.dev} como fallido en /dev/${actEl.dataset.arr}?`, 'Marcar Fallido', true).then(ok => {
+            if (ok) arrayAction(actEl.dataset.arr, actEl.dataset.dev, 'fail');
+          });
+          break;
+        case 'arr-remove':
+          uiConfirm('Retirar disco del array', `¿Retirar /dev/${actEl.dataset.dev} de /dev/${actEl.dataset.arr}?`, 'Retirar', true).then(ok => {
+            if (ok) arrayAction(actEl.dataset.arr, actEl.dataset.dev, 'remove');
+          });
+          break;
         case 'arr-add': {
           const sel = document.getElementById('arr-add-dev');
           if (sel) arrayAction(actEl.dataset.arr, sel.value, 'add');
@@ -6112,7 +6205,9 @@ function syncTaskLockOverlay() {
     const sec = Math.max(0, Math.round((Date.now() - powerLockState.startedAt) / 1000));
     if (powerLockState.mode === 'reboot') {
       if (titleEl) titleEl.innerText = 'Reiniciando el NAS...';
-      if (phaseEl) phaseEl.innerText = 'Esperando a que vuelva a estar disponible; esta página se recargará automáticamente.';
+      if (phaseEl) phaseEl.innerText = powerLockState.sawDown
+        ? 'El NAS está arrancando; esta página se recargará automáticamente en cuanto vuelva.'
+        : 'Esperando desconexión y reinicio del NAS; esta página se recargará automáticamente.';
       if (pctEl) pctEl.innerText = '...';
       if (barEl) barEl.style.width = Math.min(95, 10 + sec) + '%';
     } else {
@@ -6647,7 +6742,7 @@ function togglePowerSchedAction() {
 }
 
 
-// ---------------------------------------------------------------- JECOBACKUP DRIVE
+// ---------------------------------------------------------------- JECONAS SYNC
 let driveEnabledState = false;
 
 function downloadDriveWinClient() { window.location.href = '/api/apps/drive/client/windows'; }
@@ -6741,7 +6836,7 @@ async function loadDrive() {
         </tr>`;
       }).join('') : '<tr><td colspan="6" style="color:var(--text-dim);">Sin actividad todavía</td></tr>';
     }
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function toggleDrive() {
@@ -6787,8 +6882,12 @@ async function testDrivePeer() {
       token: document.getElementById('drv-peer-tok').value.trim(),
       fingerprint: document.getElementById('drv-peer-fp').value.trim(),
     })});
-    if (r.fingerprint && !document.getElementById('drv-peer-fp').value) {
+    if (r.fingerprint) {
       document.getElementById('drv-peer-fp').value = r.fingerprint;
+    }
+    if (r.fingerprintOnly) {
+      toast('Huella TLS SHA-256 detectada. Verifica que coincide con el NAS remoto y pulsa "Probar" de nuevo para conectar.', 'warn');
+      return;
     }
     driveRemotePeerFolders = r.folders || [];
     const sel = document.getElementById('drv-peer-rem');
@@ -6923,7 +7022,7 @@ async function loadMaintenance() {
     if (cl) cl.innerText = c.lastScrubRun ? ('Último Scrub: ' + c.lastScrubRun + ' — ' + (c.lastScrubSummary || '')) : 'Último Scrub: Nunca';
     setSubtabDot('dot-stor-maint', (c.smartEnabled || c.scrubEnabled) ? 'on' : '');
     toggleMaintInputs();
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function saveMaintenance(e) {
@@ -6961,7 +7060,7 @@ async function loadRsyncConfig() {
     const p = document.getElementById('rsync-pass'); if (p) { p.value = ''; p.placeholder = r.hasPassword ? '•••••••• (guardada)' : 'Nueva contraseña'; }
     const ra = document.getElementById('rsync-runas'); if (ra) ra.value = c.runAs || 'admin';
     const al = document.getElementById('rsync-allow'); if (al) al.value = c.allowHosts || '10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.1';
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function saveRsyncConfig(e) {
@@ -6991,7 +7090,7 @@ async function loadActiveSessions() {
       <td>${esc(s.detail)}</td>
       <td>${esc(s.since)}</td>
     </tr>`).join('') : '<tr><td colspan="5" style="color:var(--text-dim);">Sin conexiones activas</td></tr>';
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 // ---------------------------------------------------------------- JECO DLNA
@@ -7016,7 +7115,7 @@ async function loadDLNA() {
     }
     setSubtabDot('dot-app-dlna', r.running ? 'on' : (c.enabled ? 'warn' : ''));
     toggleDLNAInputs();
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function saveDLNA(e) {
@@ -7035,7 +7134,7 @@ async function saveDLNA(e) {
   } catch (err) { toast(err.message, 'err'); }
 }
 
-// ---------------------------------------------------------------- VERSIONES JECOBACKUP DRIVE
+// ---------------------------------------------------------------- VERSIONES JECONAS SYNC
 let activeDriveVerFolder = '';
 async function openDriveVersions(folderID) {
   activeDriveVerFolder = folderID;
@@ -7057,7 +7156,7 @@ async function openDriveVersions(folderID) {
           <button type="button" class="wb-btn primary" data-act="drv-ver-rest" data-fid="${esc(folderID)}" data-ver="${esc(v.verRel)}">Restaurar</button>
           <button type="button" class="wb-btn danger" data-act="drv-ver-del" data-fid="${esc(folderID)}" data-ver="${esc(v.verRel)}">Borrar</button>
         </td>
-      </tr>`).join('') : '<tr><td colspan="5" style="color:var(--text-dim);">No hay versiones archivadas en .jbd-versions</td></tr>';
+      </tr>`).join('') : '<tr><td colspan="5" style="color:var(--text-dim);">No hay versiones archivadas</td></tr>';
     }
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -7321,7 +7420,7 @@ async function openSetupWizard(firstBoot = false) {
 }
 
 function closeSetupWizard() {
-  if (wizFirstBootMode && wizStateData && wizStateData.mustChange && !wizStateData.mock) return;
+  if ((wizFirstBootMode || mustChangePassword) && (!wizStateData || !wizStateData.mock)) return;
   closeModal('modal-setup-wizard');
 }
 
@@ -7617,7 +7716,7 @@ async function wizApply() {
     wizCompletedRedirectUrl = res.newUrl || '';
     const items = (res.steps || []).map(s => `<li>${esc(s)}</li>`).join('');
     let redirHTML = '';
-    if (wizCompletedRedirectUrl) {
+    if (wizCompletedRedirectUrl && /^https?:\/\//i.test(wizCompletedRedirectUrl)) {
       redirHTML = `<div style="margin-top:8px; padding:8px; background:rgba(56,189,248,0.12); border:1px solid var(--accent); border-radius:4px;">🌐 La dirección IP está cambiando a <a href="${esc(wizCompletedRedirectUrl)}" style="color:var(--accent-text); font-weight:700;">${esc(wizCompletedRedirectUrl)}</a>. Pulsa <b>Entrar al panel</b> para abrir la nueva dirección.</div>`;
     }
     resBox.innerHTML = `<b style="color:var(--success);">✅ Configuración inicial aplicada correctamente</b><ul>${items}</ul>${redirHTML}`;
@@ -8571,7 +8670,7 @@ async function loadQuotas() {
       <td><button type="button" class="wb-btn" data-act="quota-set" data-name="${esc(s.name)}" data-q="${Number(s.quotaGB || 0)}">Ajustar Cuota</button></td>
     </tr>`).join('') || '<tr><td colspan="5">No hay carpetas compartidas</td></tr>';
     syncStorSectionState('sec-stor-quotas', 'badge-stor-quotas', (r.volumes || []).length + (r.shares || []).length);
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function toggleBtrfsQuota(mount, enabled) {
@@ -8609,7 +8708,7 @@ async function loadRecyclePolicy() {
     if (st) { st.className = 'status-tag ' + (p.enabled ? 'status-green' : ''); st.innerText = p.enabled ? 'ACTIVA' : 'DESACTIVADA'; }
     const last = document.getElementById('rec-pol-last');
     if (last) last.innerText = p.lastRun ? `Última purga: ${p.lastRun} (${p.lastPurgedFiles || 0} archivos, ${formatBytes(p.lastFreedBytes || 0)})` : '';
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function saveRecyclePolicy(e) {
@@ -8685,7 +8784,7 @@ async function loadCloudBackups() {
         </div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="7" style="color:var(--text-dim);">Sin tareas nube configuradas</td></tr>';
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function installRclone() {
@@ -8836,7 +8935,7 @@ async function loadPanelPorts() {
     const r = await req('/api/system/ports');
     document.getElementById('port-http').value = r.httpPort || 80;
     document.getElementById('port-https').value = r.httpsPort || 443;
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function savePanelPorts(e) {
@@ -8873,7 +8972,7 @@ async function loadACME() {
     if (inf) {
       inf.innerText = c.expiresAt ? `Caduca: ${c.expiresAt}` : (c.lastError ? `Último error: ${c.lastError}` : '');
     }
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 function fillACMEFromDDNS() {
@@ -8914,6 +9013,8 @@ async function issueACMECert() {
 }
 
 async function disableACMECert() {
+  const ok = await uiConfirm('Desactivar Let\'s Encrypt', '¿Desactivar ACME y revertir el panel HTTPS al certificado autofirmado de la CA local?', true);
+  if (!ok) return;
   try {
     await req('/api/system/acme/disable', { method: 'POST', body: '{}' });
     toast('Certificado revertido a CA local', 'ok');
@@ -8932,7 +9033,7 @@ async function load2FA() {
     const rc = document.getElementById('totp-rec-count');
     if (rc) rc.innerText = String(r.recoveryCount || 0);
     setSubtabDot('dot-adv-sec', on ? 'on' : '');
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function start2FASetup() {
@@ -9030,7 +9131,7 @@ async function loadFirewall() {
       </tr>`);
     });
     document.querySelector('#table-fw-blocked tbody').innerHTML = blkRows.join('') || '<tr><td colspan="5" style="color:var(--text-dim);">No hay IPs bloqueadas actualmente</td></tr>';
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function saveFirewallConfig(e) {
@@ -9088,6 +9189,8 @@ async function submitFWRule(e) {
 }
 
 async function deleteFWRule(id) {
+  const ok = await uiConfirm('Eliminar Regla de Firewall', '¿Eliminar esta regla de nftables? El cambio se aplica inmediatamente.', true);
+  if (!ok) return;
   try {
     await req('/api/network/firewall/rule/delete', { method: 'POST', body: JSON.stringify({ id }) });
     toast('Regla eliminada', 'ok');
@@ -9111,6 +9214,8 @@ async function blockIPSubmit(e) {
 }
 
 async function unblockIP(ip) {
+  const ok = await uiConfirm('Desbloquear IP', `¿Desbloquear la dirección IP ${ip} en el firewall / protección de login?`, false);
+  if (!ok) return;
   try {
     await req('/api/network/firewall/unblock', { method: 'POST', body: JSON.stringify({ ip }) });
     toast(`IP ${ip} desbloqueada`, 'ok');
@@ -9136,7 +9241,7 @@ async function loadWebDAV() {
     const prev = document.getElementById('wd-url-preview');
     if (prev) prev.innerText = c.enabled ? `URL WebDAV: ${proto}://${location.hostname}:${c.port || 5006}/` : '';
     setSubtabDot('dot-shr-webdav', c.enabled ? 'on' : '');
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function saveWebDAV(e) {
@@ -9167,7 +9272,7 @@ async function loadSFTP() {
     document.getElementById('sftp-users').value = c.allowUsers || '';
     const tag = document.getElementById('sftp-status-tag');
     if (tag) { tag.className = 'status-tag ' + (c.enabled && r.sshActive ? 'status-green' : ''); tag.innerText = c.enabled ? (r.sshActive ? 'ACTIVO (:22)' : 'CONFIGURADO') : 'INACTIVO'; }
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 async function saveSFTP(e) {
@@ -9212,7 +9317,7 @@ async function loadPublicLinks() {
         </div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="6" style="color:var(--text-dim);">Sin enlaces temporales activos — pulsa 🔗 en cualquier archivo o carpeta</td></tr>';
-  } catch (_) {}
+  } catch (e) { notifyLoaderError(e); }
 }
 
 function openShareLinkModal(path) {
@@ -9256,6 +9361,8 @@ function copyPublicLinkById(id) {
 }
 
 async function deletePublicLink(id) {
+  const ok = await uiConfirm('Revocar Enlace Público', '¿Revocar permanentemente este enlace temporal /s/? Dejará de funcionar de inmediato.', true);
+  if (!ok) return;
   try {
     await req('/api/files/links/delete', { method: 'POST', body: JSON.stringify({ id }) });
     toast('Enlace revocado', 'ok');

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -224,6 +225,7 @@ func applyFirewallLocked(cfg FirewallConfig) error {
 		cleanCheck := strings.Replace(nftTxt, "delete table inet jeconas_fw\n", "", 1)
 		tmpCheck := nftPath + ".check"
 		_ = writeFileAtomic(tmpCheck, []byte(cleanCheck), 0o644)
+		defer os.Remove(tmpCheck)
 		_, err2 := run("nft", "-c", "-f", tmpCheck)
 		if err2 != nil {
 			return fmt.Errorf("error validando sintaxis nftables: %w", err2)

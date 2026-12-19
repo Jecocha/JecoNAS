@@ -38,6 +38,8 @@ echo "=== [JecoNAS \${JN_VERSION}] Instalando binarios ==="
 install -m 0755 "\$SCRIPT_DIR/jeconas-panel" /usr/local/bin/jeconas-panel
 mkdir -p /usr/share/jeconas
 install -m 0644 "\$SCRIPT_DIR/JecoNAS-Sync-Setup.exe" /usr/share/jeconas/JecoNAS-Sync-Setup.exe
+printf '%s\n' "${WIN_SYNC_VERSION}" > /usr/share/jeconas/JecoNAS-Sync-Setup.version
+chmod 0644 /usr/share/jeconas/JecoNAS-Sync-Setup.version
 install -m 0644 "\$SCRIPT_DIR/JecoNAS-RustDesk-Setup.exe" /usr/share/jeconas/JecoNAS-RustDesk-Setup.exe
 
 echo "=== [JecoNAS \${JN_VERSION}] Configurando APT (sin CD-ROM) ==="
@@ -147,6 +149,15 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 ENTRIES=\$(awk '!/^[[:space:]]*#/ && \$3=="btrfs" && \$2 ~ /^\// {print \$1 "|" \$2}' /etc/fstab)
 [ -n "\$ENTRIES" ] || exit 0
 
+RO_VOLUMES=0
+[ -f /run/jeconas-ro-volumes ] && RO_VOLUMES=1
+if [ -f /.boot_readonly ]; then
+    RO_VOLUMES=1
+    rm -f /.boot_readonly 2>/dev/null || true
+fi
+grep -qw 'jeconas.ro_volumes=1' /proc/cmdline 2>/dev/null && RO_VOLUMES=1
+[ "\$RO_VOLUMES" -eq 1 ] && logger -t jeconas-mount-btrfs "Modo Read-Only activo: montando volumenes Btrfs en solo lectura" 2>/dev/null || true
+
 attempt=1
 while [ "\$attempt" -le 15 ]; do
     mdadm --assemble --scan --config=partitions >/dev/null 2>&1 || true
@@ -160,14 +171,26 @@ while [ "\$attempt" -le 15 ]; do
         [ -n "\$mp" ] || continue
         mkdir -p "\$mp" 2>/dev/null || true
         if ! mountpoint -q "\$mp" 2>/dev/null; then
-            mount "\$mp" >/dev/null 2>&1 || true
-            if ! mountpoint -q "\$mp" 2>/dev/null; then
-                case "\$spec" in
-                    UUID=*)
-                        dev=\$(blkid -t "\$spec" -o device 2>/dev/null | head -n 1 || true)
-                        [ -n "\$dev" ] && mount -t btrfs -o defaults,noatime,nosuid,nodev "\$dev" "\$mp" >/dev/null 2>&1 || true
-                        ;;
-                esac
+            if [ "\$RO_VOLUMES" -eq 1 ]; then
+                mount -o ro "\$mp" >/dev/null 2>&1 || true
+                if ! mountpoint -q "\$mp" 2>/dev/null; then
+                    case "\$spec" in
+                        UUID=*)
+                            dev=\$(blkid -t "\$spec" -o device 2>/dev/null | head -n 1 || true)
+                            [ -n "\$dev" ] && mount -t btrfs -o ro,degraded,noatime,nosuid,nodev "\$dev" "\$mp" >/dev/null 2>&1 || true
+                            ;;
+                    esac
+                fi
+            else
+                mount "\$mp" >/dev/null 2>&1 || true
+                if ! mountpoint -q "\$mp" 2>/dev/null; then
+                    case "\$spec" in
+                        UUID=*)
+                            dev=\$(blkid -t "\$spec" -o device 2>/dev/null | head -n 1 || true)
+                            [ -n "\$dev" ] && mount -t btrfs -o defaults,noatime,nosuid,nodev "\$dev" "\$mp" >/dev/null 2>&1 || true
+                            ;;
+                    esac
+                fi
             fi
         fi
         mountpoint -q "\$mp" 2>/dev/null || pending=\$((pending + 1))
@@ -395,22 +418,44 @@ if grep -q '^md[0-9]' /proc/mdstat 2>/dev/null; then
     } > /etc/mdadm/mdadm.conf
     update-initramfs -u || true
     if [ ! -d /sys/firmware/efi ] && command -v grub-install >/dev/null 2>&1; then
-        [ -b /dev/sda ] && grub-install /dev/sda || true
-        [ -b /dev/sdb ] && grub-install /dev/sdb || true
+        RAID_PARENTS=""
+        for sl in /sys/block/md*/slaves/*; do
+            [ -e "\$sl" ] || continue
+            sdev="/dev/\${sl##*/}"
+            pk=\$(lsblk -ndo PKNAME "\$sdev" 2>/dev/null || true)
+            [ -n "\$pk" ] && RAID_PARENTS="\$RAID_PARENTS /dev/\$pk"
+        done
+        for bd in \$(printf '%s\n' \$RAID_PARENTS | sort -u); do
+            [ -b "\$bd" ] && grub-install "\$bd" || true
+        done
     fi
 fi
 
-# Redundancia UEFI en RAID 1 si existe segunda particion EFI FAT32 en /dev/sdb
+# Redundancia UEFI en RAID 1: solo copiar a particiones GPT ESP (c12a7328-...) en discos miembro de RAID
 if [ -d /sys/firmware/efi ] && mountpoint -q /boot/efi 2>/dev/null; then
-    ESP2=\$(blkid -t TYPE=vfat -o device 2>/dev/null | grep -E '^/dev/sdb[0-9]+' | head -n1 || true)
-    if [ -n "\$ESP2" ] && [ -b "\$ESP2" ]; then
+    ESP1=\$(findmnt -n -o SOURCE /boot/efi 2>/dev/null || true)
+    RAID_DISKS=""
+    for sl in /sys/block/md*/slaves/*; do
+        [ -e "\$sl" ] || continue
+        pk=\$(lsblk -ndo PKNAME "/dev/\${sl##*/}" 2>/dev/null || true)
+        [ -n "\$pk" ] && RAID_DISKS="\$RAID_DISKS \$pk"
+    done
+    RAID_DISKS=\$(printf '%s\n' \$RAID_DISKS | sort -u)
+    for ESP_C in \$(blkid -t PARTTYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b -o device 2>/dev/null || true); do
+        [ -n "\$ESP_C" ] && [ -b "\$ESP_C" ] && [ "\$ESP_C" != "\$ESP1" ] || continue
+        epk=\$(lsblk -ndo PKNAME "\$ESP_C" 2>/dev/null || true)
+        in_raid=0
+        for rd in \$RAID_DISKS; do
+            [ "\$epk" = "\$rd" ] && in_raid=1 && break
+        done
+        [ "\$in_raid" -eq 1 ] || continue
         mkdir -p /tmp/jeconas-esp2
-        if mount "\$ESP2" /tmp/jeconas-esp2 2>/dev/null; then
+        if mount "\$ESP_C" /tmp/jeconas-esp2 2>/dev/null; then
             cp -a /boot/efi/. /tmp/jeconas-esp2/ 2>/dev/null || true
             umount /tmp/jeconas-esp2 2>/dev/null || true
         fi
         rmdir /tmp/jeconas-esp2 2>/dev/null || true
-    fi
+    done
 fi
 
 echo "=== [JecoNAS \${JN_VERSION}] Configuracion finalizada ==="
@@ -479,8 +524,30 @@ d-i grub-installer/bootdev string default
 EOF
 
 cat > "$PAYLOAD_AMD64/preseed-raid1.cfg" <<'EOF'
-# JecoNAS - Instalacion automatica RAID 1 espejo (sda + sdb -> md0 /)
+# JecoNAS - Instalacion automatica RAID 1 espejo (2 primeros discos fijos -> 16G / ext4 + resto /data btrfs)
 d-i preseed/include string preseed-common.cfg
+
+d-i partman/early_command string \
+  INST_DISKS=""; \
+  BOOT_SRC=$(grep -E ' (/cdrom|/hd-media) ' /proc/mounts 2>/dev/null | awk '{print $1}'); \
+  for b in /sys/block/*; do \
+    dn=${b##*/}; \
+    case "$dn" in loop*|ram*|sr*|fd*|dm-*|md*|zram*) continue;; esac; \
+    [ -d "$b/device" ] || continue; \
+    [ "$(cat "$b/removable" 2>/dev/null || echo 1)" = "0" ] || continue; \
+    skip=0; \
+    for bs in $BOOT_SRC; do case "$bs" in /dev/${dn}*) skip=1;; esac; done; \
+    [ "$skip" -eq 1 ] && continue; \
+    INST_DISKS="$INST_DISKS $dn"; \
+  done; \
+  set -- $INST_DISKS; \
+  if [ "$#" -lt 2 ]; then echo "ERROR: Auto RAID 1 requiere al menos 2 discos fijos no extraibles (encontrados: $#)" >&2; exit 1; fi; \
+  D1="$1"; D2="$2"; \
+  case "$D1" in nvme*|mmcblk*) P1="${D1}p";; *) P1="${D1}";; esac; \
+  case "$D2" in nvme*|mmcblk*) P2="${D2}p";; *) P2="${D2}";; esac; \
+  debconf-set partman-auto/disk "/dev/$D1 /dev/$D2"; \
+  debconf-set partman-auto-raid/recipe "1 2 0 ext4 / /dev/${P1}1#/dev/${P2}1 . 1 2 0 btrfs /data /dev/${P1}2#/dev/${P2}2 ."; \
+  debconf-set grub-installer/bootdev "/dev/$D1 /dev/$D2"
 
 d-i partman-auto/disk string /dev/sda /dev/sdb
 d-i partman-auto/method string raid
@@ -495,8 +562,11 @@ d-i mdadm/boot_degraded boolean true
 
 d-i partman-auto/expert_recipe string \
   jeconas-raid1 :: \
-    4096 10000 -1 raid \
+    16384 16384 16384 raid \
       $primary{ } method{ raid } \
+    . \
+    1024 10000 -1 raid \
+      method{ raid } \
     . \
     512 512 512 free \
       $iflabel{ gpt } \
@@ -508,6 +578,9 @@ d-i partman-auto/choose_recipe select jeconas-raid1
 d-i partman-auto-raid/recipe string \
   1 2 0 ext4 / \
     /dev/sda1#/dev/sdb1 \
+  . \
+  1 2 0 btrfs /data \
+    /dev/sda2#/dev/sdb2 \
   .
 
 d-i partman-partitioning/confirm_write_new_label boolean true

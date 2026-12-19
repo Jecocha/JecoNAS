@@ -294,9 +294,15 @@ func postUserSmb(r *http.Request) (any, error) {
 	if !reUsername.MatchString(req.Username) {
 		return nil, bad("Nombre de usuario inválido")
 	}
+	if req.Username == "root" || req.Username == "nobody" || req.Username == "airdcpp" || req.Username == "transmission" || req.Username == "nut" {
+		return nil, bad("No se permite modificar acceso Samba de usuarios protegidos del sistema")
+	}
 	if mock {
 		mockSetUserSmb(req.Username, req.Enable)
 		return H{"ok": true}, nil
+	}
+	if uid, ok := lookupUID(req.Username); !ok || uid < 1000 || uid == 65534 {
+		return nil, bad("Solo se puede configurar Samba para cuentas de usuario estándar (UID >= 1000)")
 	}
 
 	if req.Enable {

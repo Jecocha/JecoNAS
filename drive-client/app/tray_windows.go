@@ -202,9 +202,9 @@ func showTrayMenu(hwnd syscall.Handle) {
 	addItem(menuFindNAS, "Buscar NAS en la red")
 	addItem(menuSyncNow, "Sincronizar ahora")
 	if isPaused() {
-		addItem(menuTogglePause, "Reanudar sincronizacion")
+		addItem(menuTogglePause, "Reanudar sincronización")
 	} else {
-		addItem(menuTogglePause, "Pausar sincronizacion")
+		addItem(menuTogglePause, "Pausar sincronización")
 	}
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	addItem(menuQuit, "Salir")
@@ -273,7 +273,7 @@ func runTrayLoop() {
 		CbSize: uint32(unsafe.Sizeof(notifyIconDataW{})), Hwnd: syscall.Handle(hwnd),
 		UID: 1, UFlags: nifMessage | nifIcon | nifTip, UCallbackMessage: wmTrayCallback, HIcon: syscall.Handle(icon),
 	}
-	tip, _ := syscall.UTF16FromString("JecoNAS Sync - Sincronizacion JecoNAS")
+	tip, _ := syscall.UTF16FromString("JecoNAS Sync — Sincronización JecoNAS")
 	copy(trayNID.SzTip[:], tip)
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&trayNID)))
 	var m msg

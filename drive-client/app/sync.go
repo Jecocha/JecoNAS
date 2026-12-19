@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,7 +23,7 @@ import (
 	"time"
 )
 
-const clientVersion = "1.16.0"
+const clientVersion = "1.16.3"
 
 var (
 	latestClientVer string
@@ -225,7 +227,7 @@ func togglePause() {
 	p := syncPaused
 	syncStatus = map[bool]string{true: "Pausado", false: "Listo"}[p]
 	cfgMu.Unlock()
-	addLog("-", "INFO", "-", map[bool]string{true: "Sincronizacion pausada", false: "Sincronizacion reanudada"}[p])
+	addLog("-", "INFO", "-", map[bool]string{true: "Sincronización pausada", false: "Sincronización reanudada"}[p])
 	if !p {
 		triggerSyncNow()
 	}
@@ -255,17 +257,63 @@ func normalizeServerURL(raw string) (string, error) {
 	return strings.TrimRight(u.Scheme+"://"+u.Host, "/"), nil
 }
 
+func probeTLSFingerprint(serverURL string) (string, error) {
+	base, err := normalizeServerURL(serverURL)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	host := u.Hostname()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cfg := &tls.Config{
+		InsecureSkipVerify: true, // Solo handshake TLS sin enviar credenciales para detectar huella SHA-256
+		MinVersion:         tls.VersionTLS12,
+	}
+	if net.ParseIP(host) == nil {
+		cfg.ServerName = host
+	}
+	d := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 10 * time.Second},
+		Config:    cfg,
+	}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	tconn, ok := conn.(*tls.Conn)
+	if !ok {
+		return "", errors.New("conexión TLS inválida")
+	}
+	st := tconn.ConnectionState()
+	if len(st.PeerCertificates) == 0 {
+		return "", errors.New("el servidor no envió certificado TLS")
+	}
+	return certSHA256Colon(st.PeerCertificates[0]), nil
+}
+
 func makeHTTPClient(pinnedFP string) (*http.Client, func() string, func()) {
 	want := strings.ToUpper(strings.TrimSpace(pinnedFP))
 	var fpMu sync.Mutex
 	detected := ""
 	tr := &http.Transport{
 		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true, // Pinning SHA-256 manual en VerifyPeerCertificate
+			InsecureSkipVerify: true, // Pinning SHA-256 manual fail-closed en VerifyPeerCertificate
 			MinVersion:         tls.VersionTLS12,
 			VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+				if want == "" {
+					return errors.New("huella TLS SHA-256 obligatoria (fija y verifica el certificado antes de enviar credenciales)")
+				}
 				if len(rawCerts) == 0 {
-					return errors.New("el servidor no envio certificado TLS")
+					return errors.New("el servidor no envió certificado TLS")
 				}
 				cert, err := x509.ParseCertificate(rawCerts[0])
 				if err != nil {
@@ -275,7 +323,7 @@ func makeHTTPClient(pinnedFP string) (*http.Client, func() string, func()) {
 				fpMu.Lock()
 				detected = got
 				fpMu.Unlock()
-				if want != "" && got != want {
+				if got != want {
 					return fmt.Errorf("huella TLS no coincide (esperada %s, recibida %s)", want, got)
 				}
 				return nil
@@ -298,6 +346,9 @@ func apiInfo(serverURL, token, fp string) (string, []RemoteFolder, string, error
 	if err != nil {
 		return "", nil, "", err
 	}
+	if strings.TrimSpace(fp) == "" {
+		return "", nil, "", errors.New("huella TLS SHA-256 obligatoria antes de enviar el token")
+	}
 	req, err := http.NewRequest("GET", base+"/api/drive/sync/info", nil)
 	if err != nil {
 		return "", nil, "", err
@@ -319,7 +370,7 @@ func apiInfo(serverURL, token, fp string) (string, []RemoteFolder, string, error
 		Folders       []RemoteFolder `json:"folders"`
 		Error         string         `json:"error"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&res)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&res)
 	if resp.StatusCode != 200 || !res.OK {
 		if res.Error != "" {
 			return "", nil, "", errors.New(res.Error)
@@ -341,6 +392,9 @@ func installUpdateFromNAS() error {
 	cfgMu.Unlock()
 	if srvURL == "" || strings.TrimSpace(tok) == "" {
 		return errors.New("configura y guarda primero la conexión con tu JecoNAS")
+	}
+	if fp == "" {
+		return errors.New("por seguridad, fija y verifica la huella TLS SHA-256 del NAS antes de auto-actualizar")
 	}
 	if wantSha == "" {
 		if _, _, _, err := apiInfo(srvURL, tok, fp); err != nil {
@@ -372,34 +426,37 @@ func installUpdateFromNAS() error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("error descargando actualización (HTTP %d)", resp.StatusCode)
 	}
-	baseDir := os.Getenv("LOCALAPPDATA")
-	if baseDir == "" {
-		baseDir = os.TempDir()
-	}
-	dir := filepath.Join(baseDir, "JecoNASSync")
-	_ = os.MkdirAll(dir, 0o700)
-	tmpExe := filepath.Join(dir, "JecoNAS-Sync-Setup-update.exe")
-	f, err := os.OpenFile(tmpExe, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o700)
+	tmpDir, err := os.MkdirTemp("", "jeconas-upd-*")
 	if err != nil {
+		return err
+	}
+	tmpExe := filepath.Join(tmpDir, "JecoNAS-Sync-Setup-update.exe")
+	f, err := os.OpenFile(tmpExe, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o700)
+	if err != nil {
+		_ = os.RemoveAll(tmpDir)
 		return err
 	}
 	h := sha256.New()
 	_, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 64<<20))
 	closeErr := f.Close()
 	if copyErr != nil {
-		_ = os.Remove(tmpExe)
+		_ = os.RemoveAll(tmpDir)
 		return copyErr
 	}
 	if closeErr != nil {
-		_ = os.Remove(tmpExe)
+		_ = os.RemoveAll(tmpDir)
 		return closeErr
 	}
 	gotSha := hex.EncodeToString(h.Sum(nil))
 	if !strings.EqualFold(gotSha, wantSha) {
-		_ = os.Remove(tmpExe)
+		_ = os.RemoveAll(tmpDir)
 		return fmt.Errorf("verificación SHA-256 fallida (%s != %s)", gotSha[:12], wantSha[:12])
 	}
-	return exec.Command(tmpExe, "--silent").Start()
+	if err := exec.Command(tmpExe, "--silent").Start(); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return err
+	}
+	return nil
 }
 
 func isIgnoredLocal(rel string) bool {
@@ -552,12 +609,21 @@ func downloadFile(hc *http.Client, baseURL, token, folderID, rel, localPath stri
 			_ = os.Remove(tmpPath)
 		}
 	}()
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, h), resp.Body); err != nil {
 		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	want := strings.TrimSpace(remoteMeta.SHA256)
+	if want == "" {
+		return fmt.Errorf("el NAS no envió hash SHA-256 para verificar %s", rel)
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, want) {
+		return fmt.Errorf("verificación SHA-256 fallida al descargar %s (%s != %s)", rel, got[:min(12, len(got))], want[:min(12, len(want))])
 	}
 	mt := remoteMeta.Mtime
 	if hdr := resp.Header.Get("X-Drive-Mtime"); hdr != "" {
@@ -614,12 +680,27 @@ func syncAllPairs() {
 	syncStatus = "Sincronizando..."
 	cfgMu.Unlock()
 
+	hadErr := false
+	defer func() {
+		cfgMu.Lock()
+		if !syncPaused {
+			if hadErr {
+				syncStatus = "Error"
+			} else {
+				syncStatus = "Sincronizado"
+			}
+		}
+		syncLastRun = time.Now().Format("15:04:05")
+		cfgMu.Unlock()
+	}()
+
 	if needUpdCheck {
 		_, _, _, _ = apiInfo(cfg.ServerURL, cfg.Token, cfg.Fingerprint)
 	}
 
 	baseURL, err := normalizeServerURL(cfg.ServerURL)
 	if err != nil {
+		hadErr = true
 		addLog("-", "ERROR", cfg.ServerURL, err.Error())
 		return
 	}
@@ -631,6 +712,7 @@ func syncAllPairs() {
 			continue
 		}
 		if err := os.MkdirAll(pair.LocalPath, 0o755); err != nil {
+			hadErr = true
 			addLog(pair.FolderName, "ERROR", pair.LocalPath, err.Error())
 			continue
 		}
@@ -640,11 +722,13 @@ func syncAllPairs() {
 		}
 		loc, err := scanLocal(pair.LocalPath, prev, pair.Excludes)
 		if err != nil {
+			hadErr = true
 			addLog(pair.FolderName, "ERROR", pair.LocalPath, err.Error())
 			continue
 		}
 		remRaw, err := fetchRemoteManifest(hc, baseURL, cfg.Token, pair.FolderID)
 		if err != nil {
+			hadErr = true
 			addLog(pair.FolderName, "ERROR", pair.FolderName, err.Error())
 			continue
 		}
@@ -683,6 +767,7 @@ func syncAllPairs() {
 			case "backup":
 				if hasL && (!hasR || l.SHA256 != r.SHA256) {
 					if m, err := uploadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, l.Mtime); err != nil {
+						hadErr = true
 						addLog(pair.FolderName, "ERROR", rel, err.Error())
 					} else {
 						nextState[rel] = m
@@ -694,6 +779,7 @@ func syncAllPairs() {
 			case "download":
 				if hasR && (!hasL || l.SHA256 != r.SHA256) {
 					if err := downloadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, r); err != nil {
+						hadErr = true
 						addLog(pair.FolderName, "ERROR", rel, err.Error())
 					} else {
 						nextState[rel] = r
@@ -715,6 +801,7 @@ func syncAllPairs() {
 					rChanged := !hasP || r.SHA256 != p.SHA256
 					if lChanged && !rChanged {
 						if m, err := uploadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, l.Mtime); err != nil {
+							hadErr = true
 							addLog(pair.FolderName, "ERROR", rel, err.Error())
 						} else {
 							nextState[rel] = m
@@ -722,6 +809,7 @@ func syncAllPairs() {
 						}
 					} else if rChanged && !lChanged {
 						if err := downloadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, r); err != nil {
+							hadErr = true
 							addLog(pair.FolderName, "ERROR", rel, err.Error())
 						} else {
 							nextState[rel] = r
@@ -732,11 +820,15 @@ func syncAllPairs() {
 						baseNoExt := strings.TrimSuffix(fullLocal, ext)
 						confPath := fmt.Sprintf("%s.conflict-%s%s", baseNoExt, time.Now().Format("20060102-150405"), ext)
 						if err := os.Rename(fullLocal, confPath); err != nil {
+							hadErr = true
 							addLog(pair.FolderName, "ERROR", rel, "Conflicto aplazado (archivo en uso): "+err.Error())
 							continue
 						}
 						if err := downloadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, r); err == nil {
 							nextState[rel] = r
+						} else {
+							hadErr = true
+							addLog(pair.FolderName, "ERROR", rel, err.Error())
 						}
 						addLog(pair.FolderName, "CONFLICTO", rel, "Copia local: "+filepath.Base(confPath))
 					}
@@ -746,6 +838,7 @@ func syncAllPairs() {
 						addLog(pair.FolderName, "BORRADO", rel, "Borrado en NAS -> eliminado en PC")
 					} else {
 						if m, err := uploadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, l.Mtime); err != nil {
+							hadErr = true
 							addLog(pair.FolderName, "ERROR", rel, err.Error())
 						} else {
 							nextState[rel] = m
@@ -755,6 +848,7 @@ func syncAllPairs() {
 				} else if !hasL && hasR {
 					if hasP && r.SHA256 == p.SHA256 {
 						if err := deleteRemoteFile(hc, baseURL, cfg.Token, pair.FolderID, rel); err != nil {
+							hadErr = true
 							addLog(pair.FolderName, "ERROR", rel, err.Error())
 							nextState[rel] = r
 						} else {
@@ -762,6 +856,7 @@ func syncAllPairs() {
 						}
 					} else {
 						if err := downloadFile(hc, baseURL, cfg.Token, pair.FolderID, rel, fullLocal, r); err != nil {
+							hadErr = true
 							addLog(pair.FolderName, "ERROR", rel, err.Error())
 						} else {
 							nextState[rel] = r
@@ -784,13 +879,6 @@ func syncAllPairs() {
 			cfgMu.Unlock()
 		}
 	}
-
-	cfgMu.Lock()
-	if !syncPaused {
-		syncStatus = "Sincronizado"
-	}
-	syncLastRun = time.Now().Format("15:04:05")
-	cfgMu.Unlock()
 }
 
 func syncLoop() {
@@ -866,7 +954,7 @@ func safeLocalSyncPath(rootDir, rel string) (string, string, error) {
 	}
 	for _, seg := range strings.Split(cleanRel, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return "", "", errors.New("segmento invalido")
+			return "", "", errors.New("segmento inválido")
 		}
 		trimmed := strings.TrimRight(seg, " .")
 		base := strings.ToUpper(strings.TrimRight(strings.TrimSuffix(trimmed, filepath.Ext(trimmed)), " ."))
@@ -884,4 +972,30 @@ func safeLocalSyncPath(rootDir, rel string) (string, string, error) {
 		return "", "", errors.New("escape fuera de la carpeta local")
 	}
 	return full, cleanRel, nil
+}
+
+func cleanupStaleUpdaterDirs(appDir, tempDir string) {
+	legacy := filepath.Join(appDir, "JecoNAS-Sync-Setup-update.exe")
+	for i := 0; i < 3; i++ {
+		err := os.Remove(legacy)
+		if err == nil || os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if tempDir == "" {
+		return
+	}
+	matches, _ := filepath.Glob(filepath.Join(tempDir, "jeconas-upd-*"))
+	for _, d := range matches {
+		if fi, err := os.Lstat(d); err != nil || !fi.IsDir() {
+			continue
+		}
+		for i := 0; i < 3; i++ {
+			if err := os.RemoveAll(d); err == nil || os.IsNotExist(err) {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
 }

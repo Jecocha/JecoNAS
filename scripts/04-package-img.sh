@@ -72,7 +72,8 @@ ROOT_TLZ_MD5=$(md5sum "$PAYLOAD/root.tlz" | awk '{print $1}')
 
 # Compilar asistente web/finder ligero para initrd (discos nuevos o rescate en :80 + UDP 57750)
 echo "[initrd] Compilando jeconas-initrd-web (ARMv7)..."
-${CROSS}gcc -Os -s -static -ffunction-sections -fdata-sections -Wl,--gc-sections     -o "$INITRD_DIR/usr/sbin/jeconas-initrd-web" "$TOP/initrd/jeconas-initrd-web.c"
+${CROSS}gcc -Os -s -static -Wall -Wextra -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -o "$INITRD_DIR/usr/sbin/jeconas-initrd-web" "$TOP/initrd/jeconas-initrd-web.c"
 chmod 755 "$INITRD_DIR/usr/sbin/jeconas-initrd-web"
 
 cat > "$INITRD_DIR/sbin/jeconas-disk-init" <<'DISKEOF'
@@ -84,7 +85,12 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 DISKS=""
 for d in "$@"; do
     case "$d" in
-        sd[a-z]) [ -b "/dev/$d" ] || { echo "ERROR: no existe /dev/$d"; exit 1; }; DISKS="$DISKS $d" ;;
+        sd[a-z])
+            [ -b "/dev/$d" ] || { echo "ERROR: no existe /dev/$d"; exit 1; }
+            [ "$(cat "/sys/block/$d/removable" 2>/dev/null || echo 1)" = "0" ] || { echo "ERROR: /dev/$d es extraible o ilegible"; exit 1; }
+            case " $DISKS " in *" $d "*) continue ;; esac
+            DISKS="$DISKS $d"
+            ;;
         *) echo "ERROR: nombre de disco invalido: $d"; exit 1 ;;
     esac
 done
@@ -105,7 +111,7 @@ if [ -f /tmp/jeconas-lcd-loop.pid ]; then
 fi
 
 DONE=0
-trap '[ "$DONE" -eq 1 ] || lcd_msg "Error init disco" "Revisa la web"' EXIT
+trap 'rm -f /tmp/.jn_installing; [ "$DONE" -eq 1 ] || lcd_msg "Error init disco" "Revisa la web"' EXIT
 
 echo "[disk-init] Inicializando $N disco(s):$DISKS"
 lcd_msg "Inicializando..." "$N unidad(es)"
@@ -138,7 +144,6 @@ for d in $DISKS; do
     sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null
     sgdisk -n 3:0:0 -t 3:fd00 -c 3:data "/dev/$d" >/dev/null
     blockdev --rereadpt "/dev/$d" >/dev/null 2>&1 || true
-    partprobe "/dev/$d" >/dev/null 2>&1 || true
     mdev -s >/dev/null 2>&1 || true
     w=0
     while [ "$w" -lt 10 ] && [ ! -b "/dev/${d}1" ]; do
@@ -192,6 +197,8 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts 2>/dev/null || true
+mount -t devpts devpts /dev/pts 2>/dev/null || true
 
 LOG="/tmp/jeconas-initrd.log"
 
@@ -219,7 +226,9 @@ rescue_shell() {
     ifconfig eth0 up 2>/dev/null || true
     ifconfig eth1 up 2>/dev/null || true
     udhcpc -i eth0 -n -q -t 6 -T 2 >/dev/null 2>&1 || udhcpc -i eth1 -n -q -t 6 -T 2 >/dev/null 2>&1 || true
-    /usr/sbin/telnetd -l /bin/sh 2>/dev/null || true
+    mkdir -p /dev/pts 2>/dev/null || true
+    mount -t devpts devpts /dev/pts 2>/dev/null || true
+    /usr/sbin/telnetd -l /bin/sh 2>>"$LOG" || true
     if [ -x /usr/sbin/jeconas-initrd-web ]; then
         /usr/sbin/jeconas-initrd-web --version "__JN_VERSION__" --state "$wstate" >>"$LOG" 2>&1 &
     fi
@@ -238,6 +247,59 @@ rescue_shell() {
     ) &
     echo $! > /tmp/jeconas-lcd-loop.pid
     exec /bin/sh
+}
+
+copy_root_to_ubifs() {
+    src_root="$1"
+    src_csums="$2"
+    dst_dir="$3"
+    [ -f "$src_csums" ] || { log_msg "ERROR UBIFS: falta csums.md5 ($src_csums)"; return 1; }
+    exp_md5=$(awk '{f=$2; sub(/^\*/,"",f)} f ~ /(^|\/)root\.tlz$/{print $1; exit}' "$src_csums" 2>/dev/null || true)
+    [ -n "$exp_md5" ] || { log_msg "ERROR UBIFS: no se encontro entrada root.tlz en $src_csums"; return 1; }
+    rm -f "$dst_dir/root.tlz.new" "$dst_dir/csums.md5.new"
+    root_bytes=$(stat -c %s "$src_root" 2>/dev/null || wc -c < "$src_root")
+    case "$root_bytes" in [0-9]*) ;; *) root_bytes=0 ;; esac
+    [ "$root_bytes" -gt 0 ] || return 1
+    root_kb=$(( (root_bytes + 1023) / 1024 ))
+    avail_kb=$(df -Pk "$dst_dir" 2>/dev/null | awk 'NR>1 && NF>=4{a=$(NF-2)} END{print a+0}')
+    case "$avail_kb" in [0-9]*) ;; *) avail_kb=0 ;; esac
+    copied=0
+    if [ "$avail_kb" -gt $((root_kb + 4096)) ]; then
+        log_msg "UBIFS: copia atomica root.tlz (${root_kb} KiB, libre ${avail_kb} KiB)"
+        if cp -f "$src_root" "$dst_dir/root.tlz.new" >>"$LOG" 2>&1; then
+            sync
+            if mv -f "$dst_dir/root.tlz.new" "$dst_dir/root.tlz" >>"$LOG" 2>&1; then
+                copied=1
+            else
+                rm -f "$dst_dir/root.tlz.new"
+                return 1
+            fi
+        else
+            log_msg "UBIFS: fallo copia atomica root.tlz.new; reintentando liberando root.tlz previo"
+            rm -f "$dst_dir/root.tlz.new"
+        fi
+    fi
+    if [ "$copied" -eq 0 ]; then
+        log_msg "UBIFS: libre ${avail_kb} KiB (requiere ${root_kb}+4096 KiB para copia doble); liberando root.tlz previo"
+        rm -f "$dst_dir/root.tlz" "$dst_dir/csums.md5"
+        sync
+        if ! cp -f "$src_root" "$dst_dir/root.tlz" >>"$LOG" 2>&1; then
+            rm -f "$dst_dir/root.tlz"
+            sync
+            return 1
+        fi
+    fi
+    sync
+    got_md5=$(md5sum "$dst_dir/root.tlz" | awk '{print $1}')
+    if [ "$got_md5" != "$exp_md5" ]; then
+        log_msg "ERROR UBIFS MD5 post-copia: esperado=$exp_md5 actual=$got_md5"
+        rm -f "$dst_dir/root.tlz"
+        sync
+        return 1
+    fi
+    cp -f "$src_csums" "$dst_dir/csums.md5" 2>/dev/null || true
+    sync
+    return 0
 }
 
 KREL_SHORT=$(uname -r 2>/dev/null | sed 's/-.*//' | cut -c1-10)
@@ -279,37 +341,66 @@ case "$MENU_RC" in
             [ -n "$USB_IMG" ] && break
         done
         if [ -z "$USB_IMG" ]; then
-            rescue_shell "Sin USB JecoNAS" "Inserta USB FAT32" "nodisks"
+            rescue_shell "Sin USB JecoNAS" "Inserta USB FAT32" "fwerror"
         fi
-        lcd_msg "USB Recovery..." "Extrayendo img"
-        mkdir -p /tmp/usbflash
-        dd if="$USB_IMG" bs=16384 skip=1 2>/dev/null | tar -xf - -C /tmp/usbflash 2>>"$LOG" || rescue_shell "ERR USB tar" "Imagen invalida"
-        if [ -f /tmp/usbflash/csums.md5 ]; then
-            lcd_msg "USB Recovery..." "Check csums.md5"
-            (cd /tmp/usbflash && md5sum -c csums.md5 >>"$LOG" 2>&1) || rescue_shell "ERR MD5 USB" "Checksum invalido"
-        fi
-        if [ -f /tmp/usbflash/kernel ]; then
-            lcd_msg "USB Recovery..." "Flasheando mtd2"
-            flash_erase -q /dev/mtd2 0 0 >>"$LOG" 2>&1 || rescue_shell "ERR mtd2" "Fallo NAND mtd2"
-            nandwrite -pq /dev/mtd2 /tmp/usbflash/kernel >>"$LOG" 2>&1 || rescue_shell "ERR mtd2" "Fallo NAND mtd2"
-        fi
-        if [ -f /tmp/usbflash/initrd.gz ]; then
-            lcd_msg "USB Recovery..." "Flasheando mtd3"
-            flash_erase -q /dev/mtd3 0 0 >>"$LOG" 2>&1 || rescue_shell "ERR mtd3" "Fallo NAND mtd3"
-            nandwrite -pq /dev/mtd3 /tmp/usbflash/initrd.gz >>"$LOG" 2>&1 || rescue_shell "ERR mtd3" "Fallo NAND mtd3"
-        fi
-        if [ -f /tmp/usbflash/root.tlz ]; then
-            lcd_msg "USB Recovery..." "Copiando rootfs"
-            U_MTD=$(awk -F: '/ubifs/{gsub(/^mtd/,"",$1); print $1; exit}' /proc/mtd)
-            [ -n "$U_MTD" ] && ubiattach -m "$U_MTD" >>"$LOG" 2>&1 || true
-            mkdir -p /media/usbboot
-            mount -t ubifs ubi0:rootfs /media/usbboot >>"$LOG" 2>&1 || true
-            cp -f /tmp/usbflash/root.tlz /media/usbboot/root.tlz >>"$LOG" 2>&1 || true
-            [ -f /tmp/usbflash/csums.md5 ] && cp -f /tmp/usbflash/csums.md5 /media/usbboot/csums.md5 2>/dev/null || true
-            sync
+        U_MTD=""
+        usb_opt14_fail() {
             umount /media/usbboot 2>/dev/null || true
             [ -n "$U_MTD" ] && ubidetach -m "$U_MTD" 2>/dev/null || true
+            umount /mnt/usb 2>/dev/null || true
+            rm -rf /tmp/usbflash
+            rescue_shell "$1" "$2" "fwerror"
+        }
+        lcd_msg "USB Recovery..." "Verificando img"
+        USB_HDR=$(dd if="$USB_IMG" bs=16384 count=1 2>/dev/null | tr -d '\0' | grep -a 'info::' | head -n 1 || true)
+        USB_MD5=$(echo "$USB_HDR" | sed -e 's/.*md5sum=//' -e 's/,.*//')
+        USB_ARCH=$(echo "$USB_HDR" | sed -e 's/.*arch=//' -e 's/,.*//')
+        [ "$USB_ARCH" = "arm" ] || usb_opt14_fail "ERR USB arch" "No es ARM"
+        ACT_USB_MD5=$(dd if="$USB_IMG" bs=16384 skip=1 2>/dev/null | md5sum | awk '{print $1}')
+        if [ -z "$USB_MD5" ] || [ "$ACT_USB_MD5" != "$USB_MD5" ]; then
+            usb_opt14_fail "ERR USB MD5" "Imagen corrupta"
         fi
+        lcd_msg "USB Recovery..." "Extrayendo img"
+        rm -rf /tmp/usbflash
+        mkdir -p /tmp/usbflash
+        if ! dd if="$USB_IMG" bs=16384 skip=1 2>/dev/null | tar -xf - -C /tmp/usbflash 2>>"$LOG"; then
+            usb_opt14_fail "ERR USB tar" "Imagen invalida"
+        fi
+        if [ ! -f /tmp/usbflash/csums.md5 ]; then
+            usb_opt14_fail "ERR USB csums" "Falta csums.md5"
+        fi
+        lcd_msg "USB Recovery..." "Check csums.md5"
+        if ! (cd /tmp/usbflash && md5sum -c csums.md5 >>"$LOG" 2>&1); then
+            usb_opt14_fail "ERR MD5 USB" "Checksum invalido"
+        fi
+        if [ ! -s /tmp/usbflash/kernel ] || [ ! -s /tmp/usbflash/initrd.gz ] || [ ! -s /tmp/usbflash/root.tlz ]; then
+            usb_opt14_fail "ERR USB incompl." "Faltan binarios"
+        fi
+        lcd_msg "USB Recovery..." "Copiando rootfs"
+        U_MTD=$(awk -F: '/"ubifs"/{gsub(/^mtd/,"",$1); print $1; exit}' /proc/mtd)
+        [ -n "$U_MTD" ] || U_MTD=$(awk -F: '/ubifs/{gsub(/^mtd/,"",$1); print $1; exit}' /proc/mtd)
+        if [ -n "$U_MTD" ]; then
+            ubiattach -m "$U_MTD" >>"$LOG" 2>&1 || true
+            uw=0
+            while [ "$uw" -lt 12 ] && [ ! -c /dev/ubi0_0 ]; do
+                usleep 500000 2>/dev/null || sleep 1
+                uw=$((uw + 1))
+            done
+        fi
+        [ -c /dev/ubi0_0 ] || usb_opt14_fail "ERR USB ubi0_0" "Fallo UBI NAND"
+        mkdir -p /media/usbboot
+        mount -t ubifs /dev/ubi0_0 /media/usbboot >>"$LOG" 2>&1 || usb_opt14_fail "ERR USB mount" "Fallo mount UBI"
+        copy_root_to_ubifs /tmp/usbflash/root.tlz /tmp/usbflash/csums.md5 /media/usbboot || usb_opt14_fail "ERR USB copy" "Fallo copiar SO"
+        umount /media/usbboot 2>/dev/null || true
+        [ -n "$U_MTD" ] && ubidetach -m "$U_MTD" 2>/dev/null || true
+        U_MTD=""
+        lcd_msg "USB Recovery..." "Flasheando mtd2"
+        flash_erase -q /dev/mtd2 0 0 >>"$LOG" 2>&1 || usb_opt14_fail "ERR mtd2" "Usa USB Backup"
+        nandwrite -pq /dev/mtd2 /tmp/usbflash/kernel >>"$LOG" 2>&1 || usb_opt14_fail "ERR mtd2" "Usa USB Backup"
+        lcd_msg "USB Recovery..." "Flasheando mtd3"
+        flash_erase -q /dev/mtd3 0 0 >>"$LOG" 2>&1 || usb_opt14_fail "ERR mtd3" "Usa USB Backup"
+        nandwrite -pq /dev/mtd3 /tmp/usbflash/initrd.gz >>"$LOG" 2>&1 || usb_opt14_fail "ERR mtd3" "Usa USB Backup"
+        rm -rf /tmp/usbflash
         umount /mnt/usb 2>/dev/null || true
         lcd_msg "USB Recovery..." "Listo! Reinicio"
         sync
@@ -323,7 +414,9 @@ wait_for_sata_disks() {
         mdev -s >/dev/null 2>&1 || true
         has_sd=0
         for b in /sys/block/sd[a-z]; do
-            [ -d "$b" ] && has_sd=1 && break
+            [ -d "$b" ] || continue
+            [ "$(cat "$b/removable" 2>/dev/null || echo 1)" = "0" ] || continue
+            has_sd=1 && break
         done
         [ "$has_sd" -eq 1 ] && [ "$w_i" -ge 10 ] && break
         usleep 500000 2>/dev/null || sleep 1
@@ -344,7 +437,9 @@ do_factory_reset() {
     wait_for_sata_disks
     FR_DISKS=""
     for b in /sys/block/sd[a-z]; do
-        [ -d "$b" ] && FR_DISKS="$FR_DISKS ${b##*/}"
+        [ -d "$b" ] || continue
+        [ "$(cat "$b/removable" 2>/dev/null || echo 1)" = "0" ] || continue
+        FR_DISKS="$FR_DISKS ${b##*/}"
     done
     if [ -z "$FR_DISKS" ]; then
         rescue_shell "Sin discos SATA" "Inserta un disco" "nodisks"
@@ -422,15 +517,18 @@ rm -f /tmp/md0_parts.tsv
 wait_for_sata_disks
 
 : > /tmp/md0_parts.tsv
-for p in /dev/sd[a-z]1; do
+for b in /sys/block/sd[a-z]; do
+    [ -d "$b" ] || continue
+    [ "$(cat "$b/removable" 2>/dev/null || echo 1)" = "0" ] || continue
+    p="/dev/${b##*/}1"
     [ -b "$p" ] || continue
     ex=$(mdadm --examine "$p" 2>/dev/null || true)
     if echo "$ex" | grep -Eq 'Name *: *([^ :]+:)?0( |$)'; then
         auuid=$(echo "$ex" | awk '/Array UUID/{print $NF; exit}')
         ev=$(echo "$ex" | awk '/Events/{print $NF; exit}' | tr -dc '0-9')
         [ -n "$ev" ] || ev=0
-        utime_raw=$(echo "$ex" | sed -n 's/.*Update Time *: *//p' | head -n 1)
-        ut_ep=$(date -d "$utime_raw" +%s 2>/dev/null || echo 0)
+        utime_raw=$(echo "$ex" | sed -n 's/.*Update Time *: *//p' | head -n 1 | tr -s ' ')
+        ut_ep=$(date -u -D "%a %b %d %H:%M:%S %Y" -d "$utime_raw" +%s 2>/dev/null || echo 0)
         [ -n "$auuid" ] && echo "$auuid|$ut_ep|$ev|$p" >> /tmp/md0_parts.tsv
     fi
 done
@@ -442,6 +540,7 @@ if [ ! -s /tmp/md0_parts.tsv ]; then
     ALL_BLANK=1
     for b in /sys/block/sd[a-z]; do
         [ -d "$b" ] || continue
+        [ "$(cat "$b/removable" 2>/dev/null || echo 1)" = "0" ] || continue
         dn="${b##*/}"
         ALL_DISKS="$ALL_DISKS $dn"
         DCNT=$((DCNT + 1))
@@ -466,7 +565,15 @@ if [ ! -s /tmp/md0_parts.tsv ]; then
             sgdisk -n 1:2048:+4096M -t 1:fd00 -c 1:root "/dev/$d" >/dev/null 2>&1 || true
             sgdisk -n 2:0:+512M -t 2:fd00 -c 2:swap "/dev/$d" >/dev/null 2>&1 || true
             sgdisk -n 3:0:0 -t 3:fd00 -c 3:data "/dev/$d" >/dev/null 2>&1 || true
-            partprobe "/dev/$d" >/dev/null 2>&1 || true
+            blockdev --rereadpt "/dev/$d" >/dev/null 2>&1 || true
+            mdev -s >/dev/null 2>&1 || true
+            pw=0
+            while [ "$pw" -lt 10 ] && [ ! -b "/dev/${d}1" ]; do
+                usleep 500000 2>/dev/null || sleep 1
+                mdev -s >/dev/null 2>&1 || true
+                pw=$((pw + 1))
+            done
+            [ -b "/dev/${d}1" ] || rescue_shell "ERR part $d" "Fallo tabla GPT" "foreigndisks"
             BP1="$BP1 /dev/${d}1"
             BP2="$BP2 /dev/${d}2"
         done
@@ -544,12 +651,18 @@ if [ -n "${OLD_PARTS:-}" ]; then
             log_msg "Omitiendo $op (tamaño $PSZ < $COMP_BYTES)"
             continue
         fi
+        PRE_DEG=$(cat /sys/block/md0/md/degraded 2>/dev/null || echo 1)
         mdadm --zero-superblock "$op" >>"$LOG" 2>&1 || true
         if mdadm --add /dev/md0 "$op" >>"$LOG" 2>&1; then
-            CUR_RD=$(cat /sys/block/md0/md/raid_disks 2>/dev/null || echo 1)
-            NEW_RD=$((CUR_RD + 1))
-            mdadm --grow /dev/md0 --raid-devices="$NEW_RD" >>"$LOG" 2>&1 || true
-            log_msg "Añadido $op a /dev/md0 (raid-devices=$NEW_RD)"
+            POST_DEG=$(cat /sys/block/md0/md/degraded 2>/dev/null || echo 1)
+            if [ "$PRE_DEG" = "0" ] && [ "$POST_DEG" = "0" ]; then
+                CUR_RD=$(cat /sys/block/md0/md/raid_disks 2>/dev/null || echo 1)
+                NEW_RD=$((CUR_RD + 1))
+                mdadm --grow /dev/md0 --raid-devices="$NEW_RD" >>"$LOG" 2>&1 || true
+                log_msg "Añadido $op a /dev/md0 (raid-devices=$NEW_RD)"
+            else
+                log_msg "Añadido $op a /dev/md0 como reemplazo de disco degradado (sin grow)"
+            fi
         fi
     done
 fi
@@ -574,13 +687,9 @@ if [ -e /sysroot/etc/.flash_update ]; then
         INIT_TIME=$(sed -e 's/.*time=//' -e 's/,.*//' /etc/os_version 2>/dev/null || echo 0)
         SKIP_STALE=0
         if [ "$FW_DESCR" = "JecoNAS" ]; then
-            case "$FW_TIME" in
-                [0-9]*)
-                    case "$INIT_TIME" in
-                        [0-9]*) [ "$FW_TIME" -le "$INIT_TIME" ] && SKIP_STALE=1 ;;
-                    esac
-                    ;;
-            esac
+            if echo "$FW_TIME" | grep -Eq '^[0-9]+$' && echo "$INIT_TIME" | grep -Eq '^[0-9]+$'; then
+                [ "$FW_TIME" -le "$INIT_TIME" ] && SKIP_STALE=1
+            fi
         fi
         if [ "$SKIP_STALE" -eq 1 ]; then
             log_msg "Omitiendo .flash_update antiguo (img time=$FW_TIME <= initrd time=$INIT_TIME); limpiando flag"
@@ -589,12 +698,18 @@ if [ -e /sysroot/etc/.flash_update ]; then
         else
             lcd_msg "Flasheando FW..." "Verificando MD5"
             log_msg "Flasheo directo NAND desde $FW_IMG ($FW_HDR)"
-            [ "$FW_ARCH" = "arm" ] || rescue_shell "ERR FW arch" "No es ARM"
-            ACT_FW_MD5=$(dd if="$FW_IMG" bs=16384 skip=1 2>/dev/null | md5sum | awk '{print $1}')
-            if [ -z "$FW_MD5" ] || [ "$ACT_FW_MD5" != "$FW_MD5" ]; then
+            if [ "$FW_ARCH" != "arm" ]; then
+                rm -rf /tmp/flash
                 rm -f /sysroot/etc/.flash_update 2>/dev/null || true
                 sync
-                rescue_shell "ERR MD5 FW.img" "Imagen corrupta"
+                rescue_shell "ERR FW arch" "No es ARM" "fwerror"
+            fi
+            ACT_FW_MD5=$(dd if="$FW_IMG" bs=16384 skip=1 2>/dev/null | md5sum | awk '{print $1}')
+            if [ -z "$FW_MD5" ] || [ "$ACT_FW_MD5" != "$FW_MD5" ]; then
+                rm -rf /tmp/flash
+                rm -f /sysroot/etc/.flash_update 2>/dev/null || true
+                sync
+                rescue_shell "ERR MD5 FW.img" "Imagen corrupta" "fwerror"
             fi
 
             lcd_msg "Flasheando FW..." "Extrayendo img"
@@ -604,26 +719,43 @@ if [ -e /sysroot/etc/.flash_update ]; then
                 rm -rf /tmp/flash
                 rm -f /sysroot/etc/.flash_update 2>/dev/null || true
                 sync
-                rescue_shell "ERR tar FW.img" "Fallo payload"
+                rescue_shell "ERR tar FW.img" "Fallo payload" "fwerror"
             fi
-            [ -s /tmp/flash/kernel ] && [ -s /tmp/flash/initrd.gz ] && [ -s /tmp/flash/root.tlz ] || rescue_shell "ERR FW incompl." "Faltan binarios"
-
-            if [ -f /tmp/flash/csums.md5 ]; then
-                lcd_msg "Flasheando FW..." "Check csums.md5"
-                (cd /tmp/flash && md5sum -c csums.md5) >>"$LOG" 2>&1 || rescue_shell "ERR csums.md5" "Payload danado"
+            if [ ! -s /tmp/flash/kernel ] || [ ! -s /tmp/flash/initrd.gz ] || [ ! -s /tmp/flash/root.tlz ]; then
+                rm -rf /tmp/flash
+                rm -f /sysroot/etc/.flash_update 2>/dev/null || true
+                sync
+                rescue_shell "ERR FW incompl." "Faltan binarios" "fwerror"
             fi
 
-            lcd_msg "Flasheando FW..." "Flasheando mtd2"
-            flash_erase -q /dev/mtd2 0 0 >>"$LOG" 2>&1 || rescue_shell "ERR erase mtd2" "Fallo NAND mtd2"
-            nandwrite -pq /dev/mtd2 /tmp/flash/kernel >>"$LOG" 2>&1 || rescue_shell "ERR write mtd2" "Fallo NAND mtd2"
+            if [ ! -f /tmp/flash/csums.md5 ]; then
+                rm -rf /tmp/flash
+                rm -f /sysroot/etc/.flash_update 2>/dev/null || true
+                sync
+                rescue_shell "ERR sin csums" "Falta csums.md5" "fwerror"
+            fi
+            lcd_msg "Flasheando FW..." "Check csums.md5"
+            if ! (cd /tmp/flash && md5sum -c csums.md5) >>"$LOG" 2>&1; then
+                rm -rf /tmp/flash
+                rm -f /sysroot/etc/.flash_update 2>/dev/null || true
+                sync
+                rescue_shell "ERR csums.md5" "Payload danado" "fwerror"
+            fi
 
-            lcd_msg "Flasheando FW..." "Flasheando mtd3"
-            flash_erase -q /dev/mtd3 0 0 >>"$LOG" 2>&1 || rescue_shell "ERR erase mtd3" "Fallo NAND mtd3"
-            nandwrite -pq /dev/mtd3 /tmp/flash/initrd.gz >>"$LOG" 2>&1 || rescue_shell "ERR write mtd3" "Fallo NAND mtd3"
-
-            lcd_msg "Flasheando FW..." "Copiando rootfs"
             UBI_MTD=$(awk -F: '/"ubifs"/{sub(/^mtd/,"",$1); print $1; exit}' /proc/mtd 2>/dev/null || true)
             [ -n "$UBI_MTD" ] || UBI_MTD=4
+            fw_fail() {
+                umount /media/boot 2>/dev/null || true
+                [ -n "$UBI_MTD" ] && ubidetach -m "$UBI_MTD" 2>/dev/null || true
+                rm -rf /tmp/flash
+                rm -f /sysroot/etc/.flash_update 2>/dev/null || true
+                mkdir -p /sysroot/var/log 2>/dev/null || true
+                cat "$LOG" >> /sysroot/var/log/jeconas-initrd.log 2>/dev/null || true
+                sync
+                rescue_shell "$1" "$2" "fwerror"
+            }
+
+            lcd_msg "Flasheando FW..." "Copiando rootfs"
             if [ ! -c /dev/ubi0_0 ]; then
                 ubiattach -m "$UBI_MTD" >>"$LOG" 2>&1 || true
                 u=0
@@ -632,15 +764,21 @@ if [ -e /sysroot/etc/.flash_update ]; then
                     u=$((u + 1))
                 done
             fi
-            [ -c /dev/ubi0_0 ] || rescue_shell "ERR sin ubi0_0" "Fallo UBI NAND"
+            [ -c /dev/ubi0_0 ] || fw_fail "ERR sin ubi0_0" "Fallo UBI NAND"
             mkdir -p /media/boot
-            mount -t ubifs /dev/ubi0_0 /media/boot >>"$LOG" 2>&1 || rescue_shell "ERR mount UBIFS" "Fallo /media/boot"
-            rm -f /media/boot/root.tlz /media/boot/csums.md5
-            cp -f /tmp/flash/root.tlz /media/boot/root.tlz || rescue_shell "ERR cp root.tlz" "Fallo copiar SO"
-            [ -f /tmp/flash/csums.md5 ] && cp -f /tmp/flash/csums.md5 /media/boot/csums.md5 2>/dev/null || true
-            sync
+            mount -t ubifs /dev/ubi0_0 /media/boot >>"$LOG" 2>&1 || fw_fail "ERR mount UBIFS" "Fallo /media/boot"
+            copy_root_to_ubifs /tmp/flash/root.tlz /tmp/flash/csums.md5 /media/boot || fw_fail "ERR cp root.tlz" "Fallo copiar SO"
             umount /media/boot 2>/dev/null || true
             ubidetach -m "$UBI_MTD" 2>/dev/null || true
+            UBI_MTD=""
+
+            lcd_msg "Flasheando FW..." "Flasheando mtd2"
+            flash_erase -q /dev/mtd2 0 0 >>"$LOG" 2>&1 || fw_fail "ERR erase mtd2" "Usa USB Backup"
+            nandwrite -pq /dev/mtd2 /tmp/flash/kernel >>"$LOG" 2>&1 || fw_fail "ERR write mtd2" "Usa USB Backup"
+
+            lcd_msg "Flasheando FW..." "Flasheando mtd3"
+            flash_erase -q /dev/mtd3 0 0 >>"$LOG" 2>&1 || fw_fail "ERR erase mtd3" "Usa USB Backup"
+            nandwrite -pq /dev/mtd3 /tmp/flash/initrd.gz >>"$LOG" 2>&1 || fw_fail "ERR write mtd3" "Usa USB Backup"
 
             rm -rf /tmp/flash
             rm -f /sysroot/etc/.flash_update "$FW_IMG" 2>/dev/null || true
@@ -711,12 +849,12 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
             u=$((u + 1))
         done
     fi
-    [ -c /dev/ubi0_0 ] || rescue_shell "ERR: sin ubi0_0" "Fallo UBI NAND"
+    [ -c /dev/ubi0_0 ] || rescue_shell "ERR: sin ubi0_0" "Fallo UBI NAND" "fwerror"
 
     mkdir -p /media/boot
     lcd_msg "Instalando SO..." "Montando UBIFS.."
-    mount -t ubifs -o ro /dev/ubi0_0 /media/boot >>"$LOG" 2>&1 || rescue_shell "ERR: mount UBIFS" "Fallo /media/boot"
-    [ -f /media/boot/root.tlz ] || rescue_shell "ERR: sin root.tlz" "Falta en NAND"
+    mount -t ubifs -o ro /dev/ubi0_0 /media/boot >>"$LOG" 2>&1 || { ubidetach -m "$UBI_MTD" 2>/dev/null || true; rescue_shell "ERR: mount UBIFS" "Fallo /media/boot" "fwerror"; }
+    [ -f /media/boot/root.tlz ] || { umount /media/boot 2>/dev/null || true; ubidetach -m "$UBI_MTD" 2>/dev/null || true; rescue_shell "ERR: sin root.tlz" "Falta en NAND" "fwerror"; }
 
     EXPECTED_ROOT_MD5="__ROOT_TLZ_MD5__"
     lcd_msg "Instalando SO..." "Verificando MD5"
@@ -725,7 +863,7 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
     if [ "$ACT_MD5" != "$EXPECTED_ROOT_MD5" ]; then
         umount /media/boot 2>/dev/null || true
         ubidetach -m "$UBI_MTD" 2>/dev/null || true
-        rescue_shell "ERR MD5 root.tlz" "Imagen corrupta"
+        rescue_shell "ERR MD5 root.tlz" "Imagen corrupta" "fwerror"
     fi
 
     # Si ya habia JecoNAS instalado y NO es OS Reinstall, respaldar config del usuario (IP, fstab, usuarios, SMB, SSH)
@@ -734,7 +872,7 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
         PRESERVE_CFG=1
         lcd_msg "Instalando SO..." "Guardando config"
         rm -rf /tmp/.jn_keep
-        mkdir -p /tmp/.jn_keep/etc/systemd /tmp/.jn_keep/etc/samba /tmp/.jn_keep/etc/ssh /tmp/.jn_keep/etc/nut /tmp/.jn_keep/etc/mdadm
+        mkdir -p /tmp/.jn_keep/etc/systemd /tmp/.jn_keep/etc/samba /tmp/.jn_keep/etc/ssh /tmp/.jn_keep/etc/mdadm
         for f in machine-id fstab hostname hosts passwd shadow group gshadow localtime timezone exports vsftpd.conf rsyncd.conf; do
             [ -e "/sysroot/etc/$f" ] && cp -a "/sysroot/etc/$f" "/tmp/.jn_keep/etc/$f" 2>/dev/null || true
         done
@@ -743,7 +881,7 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
         [ -f /sysroot/etc/mdadm/mdadm.conf ] && cp -a /sysroot/etc/mdadm/mdadm.conf /tmp/.jn_keep/etc/mdadm/mdadm.conf 2>/dev/null || true
         [ -d /sysroot/etc/systemd/network ] && cp -a /sysroot/etc/systemd/network /tmp/.jn_keep/etc/systemd/ 2>/dev/null || true
         [ -f /sysroot/etc/samba/smb.conf ] && cp -a /sysroot/etc/samba/smb.conf /tmp/.jn_keep/etc/samba/ 2>/dev/null || true
-        [ -d /sysroot/etc/nut ] && cp -af /sysroot/etc/nut/. /tmp/.jn_keep/etc/nut/ 2>/dev/null || true
+        [ -d /sysroot/etc/nut ] && cp -a /sysroot/etc/nut /tmp/.jn_keep/etc/ 2>/dev/null || true
         for k in /sysroot/etc/ssh/ssh_host_*; do
             [ -e "$k" ] && cp -a "$k" /tmp/.jn_keep/etc/ssh/ 2>/dev/null || true
         done
@@ -821,7 +959,7 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
         cat /tmp/unlzma.log /tmp/tar.log >> "$LOG" 2>/dev/null || true
         umount /media/boot 2>/dev/null || true
         ubidetach -m "$UBI_MTD" 2>/dev/null || true
-        rescue_shell "ERR tar=$TAR_RC lz=$LZ_RC" "Fallo extraer SO"
+        rescue_shell "ERR tar=$TAR_RC lz=$LZ_RC" "Fallo extraer SO" "fwerror"
     fi
 
     lcd_msg "Instalando SO..." "Extr. ${TOT_MB}/${TOT_MB}M 100%"
@@ -831,13 +969,20 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
     if [ ! -e /sysroot/sbin/init ] || [ ! -x /sysroot/usr/lib/systemd/systemd ]; then
         umount /media/boot 2>/dev/null || true
         ubidetach -m "$UBI_MTD" 2>/dev/null || true
-        rescue_shell "ERR sin systemd" "Falta /sbin/init"
+        rescue_shell "ERR sin systemd" "Falta /sbin/init" "fwerror"
     fi
+    rm -f /sysroot/etc/dpkg/dpkg.cfg.d/90jeconas-nodoc 2>/dev/null || true
 
     if [ "$PRESERVE_CFG" -eq 1 ] && [ -d /tmp/.jn_keep/etc ]; then
         lcd_msg "Instalando SO..." "Restaurando cfg"
         [ -e /tmp/.jn_keep/etc/machine-id ] && rm -f /sysroot/etc/machine-id
         cp -af /tmp/.jn_keep/etc/. /sysroot/etc/ 2>/dev/null || true
+        if [ -d /sysroot/etc/nut ]; then
+            chmod 0750 /sysroot/etc/nut 2>/dev/null || true
+            chmod 0640 /sysroot/etc/nut/*.conf /sysroot/etc/nut/upsd.users 2>/dev/null || true
+            NUT_GID=$(awk -F: '/^nut:/{print $3; exit}' /sysroot/etc/group 2>/dev/null || true)
+            [ -n "$NUT_GID" ] && chown -R 0:"$NUT_GID" /sysroot/etc/nut 2>/dev/null || true
+        fi
         [ -f /tmp/.jn_keep/etc/fstab ] && cp -f /tmp/.jn_keep/etc/fstab /sysroot/etc/fstab 2>/dev/null || true
         BTRFS_REST=$(awk '!/^[[:space:]]*#/ && $3=="btrfs"{c++} END{print c+0}' /sysroot/etc/fstab 2>/dev/null || echo 0)
         log_msg "Entradas Btrfs restauradas en /sysroot/etc/fstab: $BTRFS_REST"
@@ -895,6 +1040,24 @@ if [ -e /sysroot/.os_update ] || [ -e /sysroot/.os_reinstall ] || [ ! -e /sysroo
             /sysroot/etc/jeconas/bridge.json \
             /sysroot/etc/jeconas/router.json \
             /sysroot/etc/jeconas/router.nft \
+            /sysroot/etc/jeconas/firewall.* \
+            /sysroot/etc/jeconas/wireguard.json \
+            /sysroot/etc/jeconas/wg.json \
+            /sysroot/etc/jeconas/panel-ports.json \
+            /sysroot/etc/jeconas/ports.json \
+            /sysroot/etc/jeconas/rsyncd.secrets \
+            /sysroot/etc/jeconas/rclone.conf \
+            /sysroot/etc/jeconas/cloud-backups.json \
+            /sysroot/etc/jeconas/public-links.json \
+            /sysroot/etc/jeconas/webdav.json \
+            /sysroot/etc/jeconas/button-action.sh \
+            /sysroot/etc/jeconas/ca.key \
+            /sysroot/etc/jeconas/tls.key \
+            /sysroot/etc/jeconas/acme.key \
+            /sysroot/etc/jeconas/acme-account.key \
+            /sysroot/etc/jeconas/staged_update.* \
+            /sysroot/etc/jeconas/dev-debug.log \
+            /sysroot/etc/wireguard/*.conf \
             /sysroot/etc/jeconas/apps-installed.json \
             /sysroot/etc/jeconas/rustdesk.json \
             /sysroot/etc/jeconas/transmission.json \

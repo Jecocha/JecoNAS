@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -32,9 +33,11 @@ type DLNAConfig struct {
 
 var (
 	dlnaMu      sync.Mutex
+	dlnaOpMu    sync.Mutex
 	dlnaSrv     *http.Server
 	dlnaCancel  context.CancelFunc
 	dlnaRunning bool
+	dlnaErr     string
 )
 
 func loadDLNAConfig() DLNAConfig {
@@ -64,8 +67,37 @@ func dlnaUDN() string {
 func getDLNA(r *http.Request) (any, error) {
 	dlnaMu.Lock()
 	runSt := dlnaRunning
+	errSt := dlnaErr
 	dlnaMu.Unlock()
-	return H{"config": loadDLNAConfig(), "running": runSt}, nil
+	return H{"config": loadDLNAConfig(), "running": runSt, "error": errSt}, nil
+}
+
+func validateDLNAPort(port int) error {
+	if port < 1024 || port > 65535 {
+		return bad("puerto DLNA fuera de rango (1024-65535)")
+	}
+	if svc, conflict := reservedNasPorts[port]; conflict && port != 8200 {
+		return bad("el puerto %d está reservado para %s", port, svc)
+	}
+	pCfg := loadPanelPorts()
+	if port == pCfg.HTTPPort || port == pCfg.HTTPSPort {
+		return bad("el puerto %d está en uso por el panel web", port)
+	}
+	wd := loadWebDAVConfig()
+	if wd.Enabled && port == wd.Port {
+		return bad("el puerto %d está en uso por WebDAV", port)
+	}
+	return nil
+}
+
+func dlnaSecHeadersMW(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; media-src 'self'; img-src 'self'")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func postDLNA(r *http.Request) (any, error) {
@@ -77,8 +109,8 @@ func postDLNA(r *http.Request) (any, error) {
 	if req.FriendlyName == "" || len(req.FriendlyName) > 48 || strings.ContainsAny(req.FriendlyName, "<>&\"'\r\n") {
 		return nil, bad("nombre DLNA inválido")
 	}
-	if req.Port < 1024 || req.Port > 65535 {
-		return nil, bad("puerto DLNA fuera de rango (1024-65535)")
+	if err := validateDLNAPort(req.Port); err != nil {
+		return nil, err
 	}
 	var cleanFlds []string
 	seen := map[string]bool{}
@@ -99,10 +131,17 @@ func postDLNA(r *http.Request) (any, error) {
 		return nil, bad("máximo 16 carpetas multimedia DLNA")
 	}
 	req.Folders = cleanFlds
+	dlnaOpMu.Lock()
+	defer dlnaOpMu.Unlock()
+	prev := loadDLNAConfig()
 	if err := saveJSON("dlna.json", req); err != nil {
 		return nil, err
 	}
-	restartDLNAService()
+	if err := restartDLNAService(); err != nil {
+		_ = saveJSON("dlna.json", prev)
+		_ = restartDLNAService()
+		return nil, bad("no se pudo iniciar JecoNAS DLNA en el puerto %d: %v", req.Port, err)
+	}
 	return H{"ok": true, "config": req}, nil
 }
 
@@ -110,10 +149,10 @@ func startDLNAService() {
 	if mock {
 		return
 	}
-	restartDLNAService()
+	_ = restartDLNAService()
 }
 
-func restartDLNAService() {
+func restartDLNAService() error {
 	dlnaMu.Lock()
 	if dlnaCancel != nil {
 		dlnaCancel()
@@ -124,10 +163,11 @@ func restartDLNAService() {
 		dlnaSrv = nil
 	}
 	dlnaRunning = false
+	dlnaErr = ""
 	cfg := loadDLNAConfig()
 	if !cfg.Enabled || mock {
 		dlnaMu.Unlock()
-		return
+		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	dlnaCancel = cancel
@@ -143,21 +183,42 @@ func restartDLNAService() {
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
 		log.Printf("JecoNAS DLNA: error listen :%d: %v", cfg.Port, err)
+		dlnaErr = err.Error()
 		cancel()
 		dlnaCancel = nil
 		dlnaMu.Unlock()
-		return
+		return err
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Handler:           dlnaSecHeadersMW(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
 	dlnaSrv = srv
 	dlnaRunning = true
 	dlnaMu.Unlock()
 
 	go func() {
 		log.Printf("JecoNAS DLNA activo en :%d (%s)", cfg.Port, cfg.FriendlyName)
-		_ = srv.Serve(ln)
+		if sErr := srv.Serve(ln); sErr != nil && sErr != http.ErrServerClosed {
+			log.Printf("JecoNAS DLNA detenido con error: %v", sErr)
+			dlnaMu.Lock()
+			if dlnaSrv == srv {
+				dlnaRunning = false
+				dlnaErr = sErr.Error()
+			}
+			dlnaMu.Unlock()
+			return
+		}
+		dlnaMu.Lock()
+		if dlnaSrv == srv {
+			dlnaRunning = false
+		}
+		dlnaMu.Unlock()
 	}()
 	go dlnaSSDPLoop(ctx, cfg)
+	return nil
 }
 
 func dlnaSSDPLoop(ctx context.Context, cfg DLNAConfig) {
@@ -496,7 +557,7 @@ func dlnaServeMedia(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.Open(full)
+	f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		http.NotFound(w, r)
 		return

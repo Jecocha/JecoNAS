@@ -525,8 +525,9 @@ func postFWOnlineCheck(r *http.Request) (any, error) {
 }
 
 func downloadGitHubSHA256(shaURL, assetName string, allowAnyHost bool) (string, error) {
+	shaURL = strings.TrimSpace(shaURL)
 	if shaURL == "" {
-		return "", nil
+		return "", bad("la release no incluye SHA256SUMS.txt obligatorio para verificar la integridad")
 	}
 	if !allowAnyHost && !isAllowedGitHubDownloadURL(shaURL) {
 		return "", bad("URL de SHA256SUMS.txt no autorizada")
@@ -588,8 +589,8 @@ func postFWOnlineDownload(r *http.Request) (any, error) {
 	if !isAllowedGitHubDownloadURL(rel.assetURL) {
 		return nil, bad("URL de descarga de GitHub no autorizada: %s", rel.assetURL)
 	}
-	if rel.sha256URL != "" && !isAllowedGitHubDownloadURL(rel.sha256URL) {
-		return nil, bad("URL de SHA256SUMS.txt no autorizada")
+	if rel.sha256URL == "" || !isAllowedGitHubDownloadURL(rel.sha256URL) {
+		return nil, bad("SHA256SUMS.txt ausente o URL no autorizada")
 	}
 
 	const taskOp = "/api/firmware/online/download"
@@ -624,6 +625,7 @@ func postFWOnlineDownload(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("GitHub devolvió HTTP %d al descargar %s", resp.StatusCode, rel.AssetName)
 	}
 
+	clearStagedFWLocked()
 	dest, err := os.CreateTemp(dataDir, ".fw-online-*.tmp")
 	if err != nil {
 		return nil, fmt.Errorf("error creando archivo temporal: %w", err)
@@ -674,7 +676,7 @@ func postFWOnlineDownload(r *http.Request) (any, error) {
 
 	setTaskProgress(taskOp, 82, "Verificando firma SHA-256...")
 	gotSHA := hex.EncodeToString(h.Sum(nil))
-	if expSHA != "" && !strings.EqualFold(gotSHA, expSHA) {
+	if expSHA == "" || !strings.EqualFold(gotSHA, expSHA) {
 		os.Remove(tmpPath)
 		return nil, bad("SHA-256 descargado no coincide con SHA256SUMS.txt (%s != %s)", gotSHA, expSHA)
 	}

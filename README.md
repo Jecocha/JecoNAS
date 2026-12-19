@@ -10,8 +10,8 @@
 
 | Plataforma | Versión | Base Linux | Artefacto | Características clave |
 |---|---|---|---|---|
-| **NETGEAR ReadyNAS 104** (`armhf`) | `1.15.3+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780 con **JecoNAS Boot Menu** (6 opciones), LEDs SATA, asistente web en `initrd` para unidades nuevas y botón de copia USB. |
-| **PC / Servidor `x86-64`** (`amd64`) | `1.15.3+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
+| **NETGEAR ReadyNAS 104** (`armhf`) | `1.16.3+armhf` | Debian 13 + Kernel `6.18.65-rn104` | `JecoNAS-<ver>-arm.img` | 512 MB RAM, 128 MB NAND (límites estrictos: `kernel ≤ 4 MiB`, `initrd.gz ≤ 4 MiB`, `root.tlz ≤ 92 MiB`), cabecera `.img` fija `7.0.0` + `jeconas::version`, pantalla LCD frontal HD44780 con **JecoNAS Boot Menu** (7 opciones), LEDs SATA, asistente web en `initrd` para unidades nuevas y botón de copia USB. |
+| **PC / Servidor `x86-64`** (`amd64`) | `1.16.3+amd64` | Debian 13 + Kernel `6.12 LTS` | `JecoNAS-<ver>-amd64.iso` / `.jup` | Instalador híbrido BIOS + UEFI (`.iso`) y paquetes ligeros offline/online de actualización del panel (`.jup`) con validación `manifest.json`, SHA-256 y binario ELF64. |
 
 ---
 
@@ -56,7 +56,7 @@
 - **HTTPS con CA local, Let's Encrypt ACME, Puertos, 2FA y Firewall:** CA raíz local (`jeconas-ca.crt`), renovación automática **Let's Encrypt / ACME v2** (`http-01`/`dns-01`), puertos HTTP/HTTPS personalizables, autenticación en dos pasos **2FA TOTP** con códigos de recuperación, y gestor de **Firewall (`nftables`)** con desbloqueo unificado de IPs.
 - **Asistente Inicial, Sesión Segura y Modo Desarrollo:** asistente guiado de 5 pasos en el primer arranque (RN104 + x86-64), Factory Reset nativo en `initrd`, hashing PBKDF2-SHA256, protección CSRF (`X-JN` + `Sec-Fetch-Site`), cierre por inactividad configurable (**5 min**) y **Modo Desarrollo** (`AVANZADO → Consola y Logs`) con activación directa en 1 clic, descarga de `.log` bajo demanda, aviso antes de detener/reiniciar/apagar y redacción automática de secretos.
 - **Centro de Tareas con bloqueo crítico, Historial de Avisos (`🔔 Avisos`) y Selector Visual (`📂 Examinar`):** overlay difuminado no descartable en operaciones críticas (almacenamiento destructivo, firmware, topología de red, reinicio e instalación de paquetes), barra de progreso por etapas, historial persistente de notificaciones agrupadas (`×N`), explorador de carpetas del NAS en formularios y changelog SemVer integrado.
-- **JecoNAS Boot Menu LCD (RN104) y Monitorización:** menú interactivo en el LCD con 6 opciones al encender con el botón frontal (`Normal`, `Rescate Web`, `Vol Read-Only`, `OS Reinstall`, `Factory Reset` y `USB Recovery`), gráficas en vivo con ejes X/Y, auto-escala `KB/s → MB/s → GB/s` e **IOPS** de lectura/escritura, subpestaña **Procesos (CPU/RAM)** en vivo desde `/proc`, estado compacto de bahías SATA + **puertos externos** (`eSATA`, `USB 2.0`, `USB 3.0`), alertas (Email, Telegram, Discord, `ntfy`), SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal RN104.
+- **JecoNAS Boot Menu LCD (RN104) y Monitorización:** menú interactivo en el LCD con 7 opciones activado exclusivamente con el botón físico **Backup** (`KEY_COPY=133`: `Normal`, `Rescate Web`, `Vol Read-Only`, `OS Reinstall`, `Factory Reset`, `USB Recovery` y `Reset Admin`), gráficas en vivo con ejes X/Y, auto-escala `KB/s → MB/s → GB/s` e **IOPS** de lectura/escritura, subpestaña **Procesos (CPU/RAM)** en vivo desde `/proc`, estado compacto de bahías SATA + **puertos externos** (`eSATA`, `USB 2.0`, `USB 3.0`), alertas (Email, Telegram, Discord, `ntfy`), SAI (`NUT`), reloj RTC (`hwclock`), ventilador, LEDs y LCD frontal RN104.
 
 ---
 
@@ -69,7 +69,7 @@
 ├── config-amd64.env          # Configuración de compilación x86-64
 ├── CHANGELOG.md              # Historial generado desde panel/web/changelog.json
 ├── NOTAS-RN104-SYNC.md       # Notas de sincronización compartida RN104 <-> x86-64
-├── docs/                     # Guías técnicas (incl. Recuperación USB RN104)
+├── docs/                     # Guías técnicas (incl. [FUNCIONES.md](docs/FUNCIONES.md) y Recuperación USB RN104)
 ├── initrd/                   # Asistente web C estático del initrd (RN104)
 ├── kernel/                   # Configuración Linux 6.18 RN104 y parche ATAGS/FDT
 ├── drive-client/             # Cliente de escritorio e instalador Windows (JecoNAS Sync)
@@ -92,7 +92,7 @@ cd panel && go vet ./... && go test -race -v -count=1 ./...
 ### Compilar firmware ReadyNAS RN104 (`armhf`)
 ```bash
 cd panel && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-  go build -trimpath -ldflags "-s -w -X main.Version=1.15.3" -o jeconas-panel-arm .
+  go build -trimpath -ldflags "-s -w -X main.Version=1.16.3 -X main.SyncClientVersion=1.16.3" -o jeconas-panel-arm .
 cd .. && bash scripts/03-rootfs-assemble.sh && bash scripts/04-package-img.sh
 ```
 
@@ -110,4 +110,5 @@ Si la flash NAND necesita restauración o recuperación completa sin tocar tus d
 
 - **Esquema SemVer 2.0:** `MAJOR.MINOR.PATCH+armhf` (RN104) y `MAJOR.MINOR.PATCH+amd64` (PC x86-64). En las imágenes `.img` del RN104 la cabecera interna conserva la versión fija de compatibilidad `7.0.0` (para permitir la migración directa desde ReadyNAS OS 6.10.10 sin error de versión anterior) mientras que `jeconas::version` y el sistema muestran la versión real (`1.x.x`).
 - **Descargas binarias:** los archivos compilados (`.img` de RN104, `.iso` / `.jup` de x86-64, instalador Windows `.exe` y paquetes `.japp`) se publican en la sección **[Releases](../../releases)** de este repositorio junto con su `SHA256SUMS.txt`.
+- **Catálogo completo de funciones:** consulta [docs/FUNCIONES.md](docs/FUNCIONES.md).
 - **Historial completo:** consulta [CHANGELOG.md](CHANGELOG.md).

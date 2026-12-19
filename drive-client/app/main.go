@@ -67,7 +67,7 @@ func localSecMW(next http.Handler) http.Handler {
 			return
 		}
 		if sfs := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); sfs == "cross-site" {
-			writeJSON(w, 403, map[string]string{"error": "peticion cross-site bloqueada"})
+			writeJSON(w, 403, map[string]string{"error": "petición cross-site bloqueada"})
 			return
 		}
 		if orig := r.Header.Get("Origin"); orig != "" && orig != localUIURL {
@@ -92,7 +92,7 @@ func startLocalUI() {
 	checkCSRF := func(w http.ResponseWriter, r *http.Request) bool {
 		got := r.Header.Get("X-JBD")
 		if len(got) != len(uiCSRF) || subtle.ConstantTimeCompare([]byte(got), []byte(uiCSRF)) != 1 {
-			writeJSON(w, 403, map[string]string{"error": "token CSRF invalido"})
+			writeJSON(w, 403, map[string]string{"error": "token CSRF inválido"})
 			return false
 		}
 		return true
@@ -132,7 +132,16 @@ func startLocalUI() {
 		}
 		var req struct{ ServerURL, Token, Fingerprint string }
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "JSON invalido"})
+			writeJSON(w, 400, map[string]string{"error": "JSON inválido"})
+			return
+		}
+		if strings.TrimSpace(req.Fingerprint) == "" {
+			fp, err := probeTLSFingerprint(req.ServerURL)
+			if err != nil {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"ok": true, "fingerprintOnly": true, "fingerprint": fp})
 			return
 		}
 		tok := strings.TrimSpace(req.Token)
@@ -154,12 +163,17 @@ func startLocalUI() {
 		}
 		var req ClientConfig
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "JSON invalido"})
+			writeJSON(w, 400, map[string]string{"error": "JSON inválido"})
 			return
 		}
 		base, err := normalizeServerURL(req.ServerURL)
 		if err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		fp := strings.ToUpper(strings.TrimSpace(req.Fingerprint))
+		if fp == "" {
+			writeJSON(w, 400, map[string]string{"error": "huella TLS SHA-256 obligatoria: pulsa primero 'Probar conexión'"})
 			return
 		}
 		if req.IntervalSec < 5 {
@@ -170,7 +184,7 @@ func startLocalUI() {
 		if strings.TrimSpace(req.Token) != "" {
 			appCfg.Token = strings.TrimSpace(req.Token)
 		}
-		appCfg.Fingerprint = strings.ToUpper(strings.TrimSpace(req.Fingerprint))
+		appCfg.Fingerprint = fp
 		appCfg.IntervalSec = req.IntervalSec
 		err = saveClientConfigLocked()
 		cfgMu.Unlock()
@@ -187,7 +201,7 @@ func startLocalUI() {
 		}
 		var req SyncPair
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "JSON invalido"})
+			writeJSON(w, 400, map[string]string{"error": "JSON inválido"})
 			return
 		}
 		if req.FolderID == "" || strings.TrimSpace(req.LocalPath) == "" {
@@ -297,7 +311,7 @@ func startLocalUI() {
 		}
 		var req struct{ IP string }
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "JSON invalido"})
+			writeJSON(w, 400, map[string]string{"error": "JSON inválido"})
 			return
 		}
 		ip, ok := finderlib.IsValidPrivateIPv4(req.IP)
@@ -305,7 +319,10 @@ func startLocalUI() {
 			writeJSON(w, 400, map[string]string{"error": "IP privada inválida"})
 			return
 		}
-		_ = finderlib.OpenSMB(ip.String())
+		if err := finderlib.OpenSMB(ip.String()); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /api/finder/open-url", func(w http.ResponseWriter, r *http.Request) {
@@ -314,7 +331,7 @@ func startLocalUI() {
 		}
 		var req struct{ URL string }
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "JSON invalido"})
+			writeJSON(w, 400, map[string]string{"error": "JSON inválido"})
 			return
 		}
 		cleanURL, ok := finderlib.ValidatePrivatePanelURL(req.URL)
@@ -349,11 +366,16 @@ func startLocalUI() {
 	_ = srv.Serve(ln)
 }
 
+func cleanupStaleUpdater() {
+	cleanupStaleUpdaterDirs(appDataDir(), os.TempDir())
+}
+
 func main() {
 	if !ensureSingleInstance() {
 		signalExistingInstance()
 		return
 	}
+	go cleanupStaleUpdater()
 	uiCSRF = genCSRF()
 	loadClientConfig()
 	go startLocalUI()

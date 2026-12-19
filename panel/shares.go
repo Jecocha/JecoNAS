@@ -627,7 +627,7 @@ func postFTPRoot(r *http.Request) (any, error) {
 	}
 	cleanRoot, err := validateSharePath(req.LocalRoot)
 	if err != nil {
-		return nil, bad("Directorio raiz FTP invalido (usa un volumen montado, p. ej. /data)")
+		return nil, bad("Directorio raíz FTP inválido (usa un volumen montado, p. ej. /data)")
 	}
 	req.LocalRoot = cleanRoot
 	sharesMu.Lock()

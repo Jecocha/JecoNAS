@@ -428,7 +428,7 @@ table.wb-table tr.selected { background-color: #1e3a5f !important; }
   transition: opacity 0.15s ease;
 }
 .modal-overlay.open { opacity: 1; pointer-events: auto; }
-#modal-devlog { z-index: 1300; background-color: rgba(0, 0, 0, 0.85); }
+#modal-devlog { z-index: 2000; background-color: rgba(0, 0, 0, 0.85); }
 #modal-devlog .modal-box { background-color: var(--bg-panel); opacity: 1; }
 #modal-admin-pass { z-index: 1400; }
 #modal-login { z-index: 1500; }

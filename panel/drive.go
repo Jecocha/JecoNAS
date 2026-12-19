@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -73,9 +74,19 @@ type hashCacheEntry struct {
 	sha   string
 }
 
+type driveDevRuntime struct {
+	LastIP   string `json:"lastIP"`
+	LastSeen string `json:"lastSeen"`
+}
+
+// SyncClientVersion permite desacoplar la versión del cliente Windows JecoNAS Sync
+// respecto a la versión del OS (-ldflags "-X main.SyncClientVersion=...") o mediante sidecar.
+var SyncClientVersion = ""
+
 var (
 	driveMu        sync.Mutex
 	driveEvents    []DriveEvent
+	driveDevStatus = map[string]driveDevRuntime{}
 	driveHashMu    sync.Mutex
 	driveHashCache = map[string]hashCacheEntry{}
 	driveFailMu    sync.Mutex
@@ -105,11 +116,17 @@ func randomDriveToken() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return "jb_" + hex.EncodeToString(b), nil
+	return "jn_" + hex.EncodeToString(b), nil
 }
 
 func serverCertFingerprint() string {
-	pemBytes, err := os.ReadFile(filepath.Join(dataDir, "tls.crt"))
+	certFile := "tls.crt"
+	if loadACMEConfig().Enabled {
+		if _, err := os.Stat(filepath.Join(dataDir, "acme.crt")); err == nil {
+			certFile = "acme.crt"
+		}
+	}
+	pemBytes, err := os.ReadFile(filepath.Join(dataDir, certFile))
 	if err != nil {
 		return ""
 	}
@@ -164,15 +181,28 @@ func getDriveAdmin(r *http.Request) (any, error) {
 	driveMu.Lock()
 	cfg := loadDriveConfigLocked()
 	evs := append([]DriveEvent(nil), driveEvents...)
+	rtSnap := make(map[string]driveDevRuntime, len(driveDevStatus))
+	for k, v := range driveDevStatus {
+		rtSnap[k] = v
+	}
 	driveMu.Unlock()
 
 	pubDevs := make([]H, 0, len(cfg.Devices))
 	for _, d := range cfg.Devices {
+		lastIP, lastSeen := d.LastIP, d.LastSeen
+		if rt, ok := rtSnap[d.ID]; ok {
+			if rt.LastIP != "" {
+				lastIP = rt.LastIP
+			}
+			if rt.LastSeen != "" {
+				lastSeen = rt.LastSeen
+			}
+		}
 		pubDevs = append(pubDevs, H{
 			"id":        d.ID,
 			"name":      d.Name,
-			"lastIP":    d.LastIP,
-			"lastSeen":  d.LastSeen,
+			"lastIP":    lastIP,
+			"lastSeen":  lastSeen,
 			"createdAt": d.CreatedAt,
 		})
 	}
@@ -351,6 +381,7 @@ func postDriveDeviceRevoke(r *http.Request) (any, error) {
 		}
 	}
 	cfg.Devices = out
+	delete(driveDevStatus, req.ID)
 	if err := saveDriveConfigLocked(cfg); err != nil {
 		return nil, err
 	}
@@ -425,12 +456,21 @@ func authenticateDriveClient(w http.ResponseWriter, r *http.Request) (*DriveDevi
 	for i := range cfg.Devices {
 		if subtle.ConstantTimeCompare([]byte(cfg.Devices[i].TokenHash), []byte(wantHash)) == 1 {
 			nowStr := time.Now().Format("2006-01-02 15:04:05")
-			if cfg.Devices[i].LastIP != ip || cfg.Devices[i].LastSeen[:min(16, len(cfg.Devices[i].LastSeen))] != nowStr[:16] {
-				cfg.Devices[i].LastIP = ip
-				cfg.Devices[i].LastSeen = nowStr
-				_ = saveDriveConfigLocked(cfg)
+			// Mantener LastIP/LastSeen en RAM/tmpfs sin reescribir drive.json en NAND cada minuto
+			rt := driveDevStatus[cfg.Devices[i].ID]
+			if rt.LastIP != ip || rt.LastSeen[:min(16, len(rt.LastSeen))] != nowStr[:16] {
+				rt = driveDevRuntime{LastIP: ip, LastSeen: nowStr}
+				driveDevStatus[cfg.Devices[i].ID] = rt
+				if !mock {
+					_ = os.MkdirAll("/run/jeconas", 0o755)
+					if raw, err := json.Marshal(driveDevStatus); err == nil {
+						_ = os.WriteFile("/run/jeconas/drive-status.json", raw, 0o600)
+					}
+				}
 			}
 			d := cfg.Devices[i]
+			d.LastIP = rt.LastIP
+			d.LastSeen = rt.LastSeen
 			matched = &d
 			break
 		}
@@ -519,7 +559,7 @@ func cachedFileSHA256(fullPath string, size, mtime int64) (string, error) {
 	}
 	driveHashMu.Unlock()
 
-	f, err := os.Open(fullPath)
+	f, err := os.OpenFile(fullPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", err
 	}
@@ -539,6 +579,18 @@ func cachedFileSHA256(fullPath string, size, mtime int64) (string, error) {
 	return sum, nil
 }
 
+func effectiveSyncClientVersion() string {
+	if v := strings.TrimSpace(SyncClientVersion); v != "" {
+		return v
+	}
+	if !mock {
+		if v := readFileTrim(driveWinClientVersionPath); v != "" {
+			return v
+		}
+	}
+	return Version
+}
+
 func handleDriveSyncInfo(w http.ResponseWriter, r *http.Request) {
 	dev, cfg, ok := authenticateDriveClient(w, r)
 	if !ok {
@@ -549,7 +601,7 @@ func handleDriveSyncInfo(w http.ResponseWriter, r *http.Request) {
 		"ok":            true,
 		"product":       "JecoNAS Sync",
 		"version":       Version,
-		"clientVersion": Version,
+		"clientVersion": effectiveSyncClientVersion(),
 		"clientSha256":  clientSha,
 		"hostname":      getHostname(),
 		"device":        dev.Name,
@@ -813,7 +865,7 @@ func driveClientIP(r *http.Request) string {
 }
 
 
-// ---------------------------------------------------------------- VERSIONES (.jbd-versions) EXPLORAR Y RESTAURAR
+// ---------------------------------------------------------------- VERSIONES DE ARCHIVO (EXPLORAR Y RESTAURAR)
 
 type DriveVersionItem struct {
 	VerRel  string `json:"verRel"`
@@ -839,7 +891,7 @@ func resolveDriveVersionPath(rootPath, verRel string) (string, string, error) {
 	verRoot := filepath.Join(rootReal, ".jbd-versions")
 	full := filepath.Join(verRoot, filepath.FromSlash(verRel))
 	if !strings.HasPrefix(full, verRoot+string(os.PathSeparator)) {
-		return "", "", errors.New("escape de directorio .jbd-versions")
+		return "", "", errors.New("escape de directorio de versiones")
 	}
 	st, err := os.Lstat(full)
 	if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
@@ -993,8 +1045,9 @@ func postDriveVersionDelete(r *http.Request) (any, error) {
 }
 
 const (
-	driveWinClientPath       = "/usr/share/jeconas/JecoNAS-Sync-Setup.exe"
-	driveWinClientLegacyPath = "/usr/share/jeconas/JecoBackUpDrive-Setup.exe"
+	driveWinClientPath        = "/usr/share/jeconas/JecoNAS-Sync-Setup.exe"
+	driveWinClientVersionPath = "/usr/share/jeconas/JecoNAS-Sync-Setup.version"
+	driveWinClientLegacyPath  = "/usr/share/jeconas/JecoBackUpDrive-Setup.exe"
 )
 
 var (
@@ -1041,6 +1094,7 @@ func driveWinClientInfo() H {
 		driveWinMeta = H{
 			"available": true,
 			"filename":  "JecoNAS-Sync-Setup.exe",
+			"version":   effectiveSyncClientVersion(),
 			"size":      info.Size(),
 			"sha256":    sum,
 		}

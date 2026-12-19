@@ -372,6 +372,7 @@ type pcUpdateManifest struct {
 	PanelSha256    string `json:"panelSha256"`
 	WinDriveSha256    string `json:"winDriveSha256"`
 	WinRustDeskSha256 string `json:"winRustDeskSha256,omitempty"`
+	WinSyncVersion    string `json:"winSyncVersion,omitempty"`
 }
 
 var (
@@ -693,6 +694,7 @@ func handleFWUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer part.Close()
+	clearStagedFWLocked()
 
 	lcdFlashMessage("Firmware .img", "Subiendo...", 10*time.Minute)
 	fwOK := false
@@ -1009,14 +1011,23 @@ func getFWStatus(r *http.Request) (any, error) {
 	return H{"staged": fwStaged, "currentVersion": Version}, nil
 }
 
+func clearStagedFWLocked() {
+	_ = os.Remove(filepath.Join(dataDir, "staged_update.img"))
+	_ = os.Remove(filepath.Join(dataDir, "staged_update.tar.gz"))
+	for _, pat := range []string{".fw-upload-*.tmp", ".pc-up-*.tar.gz", ".fw-online-*.tmp"} {
+		if globs, _ := filepath.Glob(filepath.Join(dataDir, pat)); len(globs) > 0 {
+			for _, g := range globs {
+				_ = os.Remove(g)
+			}
+		}
+	}
+	fwStaged = nil
+}
+
 func postFWDiscard(r *http.Request) (any, error) {
 	fwMu.Lock()
 	defer fwMu.Unlock()
-	if fwStaged != nil {
-		os.Remove(filepath.Join(dataDir, "staged_update.img"))
-		os.Remove(filepath.Join(dataDir, "staged_update.tar.gz"))
-		fwStaged = nil
-	}
+	clearStagedFWLocked()
 	return H{"ok": true}, nil
 }
 
@@ -1062,6 +1073,9 @@ func postFWApply(r *http.Request) (any, error) {
 					return nil, fmt.Errorf("error actualizando JecoNAS-Sync-Setup.exe: %w", err)
 				}
 				_ = os.Remove("/usr/share/jeconas/JecoBackUpDrive-Setup.exe")
+				if reSemVer.MatchString(man.WinSyncVersion) {
+					_ = writeFileAtomic(driveWinClientVersionPath, []byte(man.WinSyncVersion+"\n"), 0o644)
+				}
 				break
 			}
 		}
@@ -1192,7 +1206,12 @@ func postSystemReset(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("error escribiendo %s: %w", flagFile, err)
 	}
 	if req.Mode == "os_reinstall" {
-		for _, jf := range []string{"auth.json", "bridge.json", "router.json", "router.nft", "apps-installed.json", "rustdesk.json", "airdcpp.json", "transmission.json", "pppoe.json", "bond.json"} {
+		for _, jf := range []string{
+			"auth.json", "bridge.json", "router.json", "router.nft",
+			"firewall.json", "firewall.nft", "wireguard.json", "wg.json",
+			"panel-ports.json", "ports.json", "rsyncd.secrets",
+			"apps-installed.json", "rustdesk.json", "airdcpp.json", "transmission.json", "pppoe.json", "bond.json",
+		} {
 			_ = os.Remove(filepath.Join(dataDir, jf))
 		}
 		for _, sf := range []string{
@@ -1224,9 +1243,10 @@ func postSystemReset(r *http.Request) (any, error) {
 			_ = os.Remove(sf)
 		}
 		_ = os.RemoveAll("/etc/systemd/system/airdcppd.service.d")
+		_, _ = run("nft", "delete", "table", "inet", "jeconas_fw")
 		_, _ = run("nft", "delete", "table", "inet", "jeconas_router")
 		_, _ = run("nft", "delete", "table", "inet", "jeconas_pppoe")
-		for _, pat := range []string{"/etc/systemd/network/10-pppoe-vlan.*", "/etc/systemd/system/multi-user.target.wants/wg-quick@*.service"} {
+		for _, pat := range []string{"/etc/systemd/network/10-pppoe-vlan.*", "/etc/systemd/system/multi-user.target.wants/wg-quick@*.service", "/etc/wireguard/*.conf"} {
 			if globs, _ := filepath.Glob(pat); len(globs) > 0 {
 				for _, g := range globs {
 					_ = os.Remove(g)
@@ -1283,7 +1303,11 @@ func handleConfigBackup(w http.ResponseWriter, r *http.Request) {
 		if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return
 		}
-		if strings.HasSuffix(realPath, "staged_update.img") {
+		base := filepath.Base(realPath)
+		if base == "staged_update.img" || base == "staged_update.tar.gz" || base == "firewall.nft.check" ||
+			(strings.HasPrefix(base, ".fw-upload-") && strings.HasSuffix(base, ".tmp")) ||
+			(strings.HasPrefix(base, ".fw-online-") && strings.HasSuffix(base, ".tmp")) ||
+			(strings.HasPrefix(base, ".pc-up-") && strings.HasSuffix(base, ".tar.gz")) {
 			return
 		}
 		f, err := os.Open(realPath)
@@ -1400,6 +1424,17 @@ func handleConfigRestore(w http.ResponseWriter, r *http.Request) {
 	inspected := 0
 	var totalBytes int64
 	authRestored := false
+	dlnaRestored := false
+	webdavRestored := false
+	fwRestored := false
+	tlsRestored := false
+	devmodeRestored := false
+	smbRestored := false
+	nfsRestored := false
+	ftpRestored := false
+	rsyncRestored := false
+	nutRestored := false
+	netRestored := false
 
 	for {
 		inspected++
@@ -1430,7 +1465,7 @@ func handleConfigRestore(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		if !allowed || strings.HasSuffix(clean, "staged_update.img") {
+		if !allowed || strings.HasSuffix(clean, "staged_update.img") || strings.HasSuffix(clean, "staged_update.tar.gz") {
 			continue
 		}
 		var dst, baseRoot string
@@ -1465,13 +1500,38 @@ func handleConfigRestore(w http.ResponseWriter, r *http.Request) {
 			if !mock && strings.HasPrefix(clean, "/etc/nut/") {
 				chownNutFile(dst)
 			}
-			if clean == "/etc/jeconas/auth.json" {
+			switch clean {
+			case "/etc/jeconas/auth.json":
 				authRestored = true
+			case "/etc/jeconas/dlna.json":
+				dlnaRestored = true
+			case "/etc/jeconas/webdav.json":
+				webdavRestored = true
+			case "/etc/jeconas/firewall.json", "/etc/jeconas/panel-ports.json":
+				fwRestored = true
+			case "/etc/jeconas/tls.crt", "/etc/jeconas/tls.key", "/etc/jeconas/acme.crt", "/etc/jeconas/acme.key", "/etc/jeconas/acme.json":
+				tlsRestored = true
+			case "/etc/jeconas/devmode.json":
+				devmodeRestored = true
+			case "/etc/samba/smb.conf":
+				smbRestored = true
+			case "/etc/exports":
+				nfsRestored = true
+			case "/etc/vsftpd.conf":
+				ftpRestored = true
+			case "/etc/rsyncd.conf":
+				rsyncRestored = true
+			}
+			if strings.HasPrefix(clean, "/etc/nut/") {
+				nutRestored = true
+			}
+			if strings.HasPrefix(clean, "/etc/systemd/network/") {
+				netRestored = true
 			}
 			restored++
 		}
 	}
-	// Recargar cachés en memoria (y credenciales si se restauró auth.json)
+	// Recargar cachés en memoria (y credenciales/servicios si fueron restaurados)
 	wgMu.Lock()
 	wgLoaded = false
 	wgMu.Unlock()
@@ -1487,11 +1547,81 @@ func handleConfigRestore(w http.ResponseWriter, r *http.Request) {
 	discMu.Lock()
 	discLoaded = false
 	discMu.Unlock()
+	linksMu.Lock()
+	linksLoaded = false
+	publicLinks = nil
+	clear(linkRangeGrants)
+	linksMu.Unlock()
+	cloudMu.Lock()
+	cloudLoaded = false
+	cloudState = cloudBackupState{}
+	cloudMu.Unlock()
+	fwOnlineMu.Lock()
+	fwCheckLoaded = false
+	fwCheckDataDir = ""
+	fwOnlineLast = nil
+	fwOnlineMu.Unlock()
+	peerStateMu.Lock()
+	shareSyncState = map[string]map[string]DriveManifestEntry{}
+	peerStateMu.Unlock()
+	driveMu.Lock()
+	driveDevStatus = map[string]driveDevRuntime{}
+	driveMu.Unlock()
+	ddnsInit()
+	if devmodeRestored {
+		devLogInit()
+	}
+	invalidateHomeCache()
+
 	if authRestored {
 		authMu.Lock()
 		_ = loadJSON("auth.json", &auth)
 		clear(sessions)
 		authMu.Unlock()
+	}
+	if tlsRestored {
+		tlsCertMu.Lock()
+		activeCert = nil
+		tlsCertMu.Unlock()
+		if !mock {
+			_, _ = loadOrCreateCert()
+		}
+	}
+	if dlnaRestored {
+		dlnaOpMu.Lock()
+		_ = restartDLNAService()
+		dlnaOpMu.Unlock()
+	}
+	if webdavRestored {
+		startOrReloadWebDAV()
+	}
+	if fwRestored {
+		netFwMu.Lock()
+		_ = applyFirewallLocked(loadFirewallConfig())
+		netFwMu.Unlock()
+	}
+	if !mock {
+		go func() {
+			if smbRestored {
+				_, _ = run("systemctl", "try-reload-or-restart", "smbd", "nmbd")
+			}
+			if nfsRestored {
+				_, _ = run("exportfs", "-ra")
+			}
+			if ftpRestored {
+				_, _ = run("systemctl", "try-reload-or-restart", "vsftpd")
+			}
+			if rsyncRestored {
+				_, _ = run("systemctl", "try-reload-or-restart", "rsync")
+			}
+			if nutRestored {
+				_, _ = run("systemctl", "try-reload-or-restart", "nut-server", "nut-monitor")
+			}
+			if netRestored {
+				time.Sleep(1500 * time.Millisecond)
+				_, _ = run("networkctl", "reload")
+			}
+		}()
 	}
 
 	writeJSON(w, 200, H{"ok": true, "restored": restored})
@@ -1570,7 +1700,7 @@ var (
 
 func validateTimezoneReq(tz, ntpServers, dateTime string) (string, string, error) {
 	if tz != "" && !reTZ.MatchString(tz) {
-		return "", "", bad("zona horaria invalida")
+		return "", "", bad("zona horaria inválida")
 	}
 	var cleanNTP []string
 	for _, tok := range strings.Fields(ntpServers) {

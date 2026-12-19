@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 . ./config-amd64.env
 
 echo "=== Compilando panel Go (amd64 v${JN_VERSION}) ==="
-(cd panel && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=${JN_VERSION}" -o jeconas-panel-amd64 .)
+(cd panel && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.Version=${JN_VERSION} -X main.SyncClientVersion=${WIN_SYNC_VERSION}" -o jeconas-panel-amd64 .)
 
 bash scripts/amd64-01-payload.sh
 bash scripts/amd64-02-remaster-iso.sh

@@ -269,12 +269,12 @@ func validateDDNSConfig(req *DDNSConfig, cur DDNSConfig) error {
 	}
 	if req.Hostname != "" {
 		if !reRelayHost.MatchString(req.Hostname) || net.ParseIP(req.Hostname) != nil || len(req.Hostname) > 253 {
-			return bad("dominio DDNS inválido (ej. minass.duckdns.org)")
+			return bad("dominio DDNS inválido (ej. minas.duckdns.org)")
 		}
 	}
 	if req.Enabled {
 		if req.Hostname == "" {
-			return bad("indica el dominio DDNS completo (ej. minass.duckdns.org)")
+			return bad("indica el dominio DDNS completo (ej. minas.duckdns.org)")
 		}
 		switch req.Provider {
 		case "duckdns":

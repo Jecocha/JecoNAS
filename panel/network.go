@@ -88,6 +88,15 @@ func physEthIfaces() []string {
 	return out
 }
 
+func isPhysEthIface(name string) bool {
+	for _, p := range physEthIfaces() {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
 func networkFile(iface string) string { return "/etc/systemd/network/10-" + iface + ".network" }
 
 func parseNetworkFile(iface string) NetConf {
@@ -259,11 +268,11 @@ func maskToPrefix(m string) (int, error) {
 	}
 	ip := net.ParseIP(m).To4()
 	if ip == nil {
-		return 0, bad("mascara invalida: %s", m)
+		return 0, bad("máscara inválida: %s", m)
 	}
 	ones, bits := net.IPMask(ip).Size()
 	if bits == 0 {
-		return 0, bad("mascara no contigua: %s", m)
+		return 0, bad("máscara no contigua: %s", m)
 	}
 	return ones, nil
 }
@@ -272,10 +281,10 @@ func validateIfaceConfig(iface string, conf NetConf) (string, error) {
 	if !reIface.MatchString(iface) || iface == "br0" || iface == "bond0" {
 		return "", bad("interfaz inválida (configura br0/bond0 desde su tarjeta específica)")
 	}
-	if loadBondConf().Enabled && (iface == "eth0" || iface == "eth1") {
+	if loadBondConf().Enabled && isPhysEthIface(iface) {
 		return "", bad("desactiva Bonding (bond0) antes de configurar %s por separado", iface)
 	}
-	if loadBridgeConf().Enabled && (iface == "eth0" || iface == "eth1") {
+	if loadBridgeConf().Enabled && isPhysEthIface(iface) {
 		return "", bad("desactiva el Modo Bridge (br0) antes de configurar %s por separado", iface)
 	}
 	if rc := loadRouterConf(); rc.Enabled && iface == rc.LanIface {
@@ -306,12 +315,12 @@ func validateIfaceConfig(iface string, conf NetConf) (string, error) {
 		}
 		targetIP = ip.String()
 	default:
-		return "", bad("modo invalido")
+		return "", bad("modo inválido")
 	}
 	for _, d := range conf.DNS {
 		d = strings.TrimSpace(d)
 		if d != "" && net.ParseIP(d) == nil {
-			return "", bad("DNS invalido: %s", d)
+			return "", bad("DNS inválido: %s", d)
 		}
 	}
 	return targetIP, nil
@@ -442,7 +451,7 @@ func postBond(r *http.Request) (any, error) {
 	}
 	validModes := map[string]bool{"802.3ad": true, "active-backup": true, "balance-rr": true, "balance-alb": true}
 	if req.Enabled && !validModes[req.Mode] {
-		return nil, bad("modo bonding invalido")
+		return nil, bad("modo bonding inválido")
 	}
 	if req.Enabled && len(physEthIfaces()) < 2 {
 		return nil, bad("Bonding requiere al menos 2 interfaces Ethernet físicas")
@@ -450,7 +459,7 @@ func postBond(r *http.Request) (any, error) {
 	if req.Enabled && !req.DHCP {
 		ip := net.ParseIP(req.Address).To4()
 		if !isValidUnicastHostIPv4(ip) {
-			return nil, bad("IP de bond0 invalida")
+			return nil, bad("IP de bond0 inválida")
 		}
 		req.Address = ip.String()
 		if _, err := maskToPrefix(req.Netmask); err != nil {
@@ -459,7 +468,7 @@ func postBond(r *http.Request) (any, error) {
 		if req.Gateway != "" {
 			gw := net.ParseIP(req.Gateway).To4()
 			if !isValidUnicastHostIPv4(gw) {
-				return nil, bad("gateway de bond0 invalido")
+				return nil, bad("gateway de bond0 inválido")
 			}
 			req.Gateway = gw.String()
 		}
@@ -540,37 +549,41 @@ func postBond(r *http.Request) (any, error) {
 				restoredSlave = true
 			}
 		}
-		for _, ifc := range []string{"bond0", "eth0", "eth1"} {
+		phys := physEthIfaces()
+		allBond := append([]string{"bond0"}, phys...)
+		for _, ifc := range allBond {
 			setIPv6RescueState(ifc, false)
 			_ = os.Remove(sysPath(ipv6RescueDropinPath(ifc)))
 		}
 		if !mock && (wasEnabled || restoredSlave) {
 			_, _ = run("ip", "link", "del", "bond0")
-			for _, slave := range []string{"eth0", "eth1"} {
+			for _, slave := range phys {
 				if !ifaceIPv6SavedEnabled(slave) {
 					_, _ = run("sysctl", "-w", "net.ipv6.conf."+slave+".disable_ipv6=1")
 				}
 			}
 			_, _ = run("networkctl", "reload")
-			_, _ = run("networkctl", "reconfigure", "eth0", "eth1")
+			_, _ = run("networkctl", append([]string{"reconfigure"}, phys...)...)
 			notifyDiscoveryTopologyChanged()
 			go sendWSDDHello()
 		}
 		return H{"ok": true, "bond": req}, nil
 	}
-	for _, ifc := range []string{"bond0", "eth0", "eth1"} {
+	phys := physEthIfaces()
+	allBond := append([]string{"bond0"}, phys...)
+	for _, ifc := range allBond {
 		setIPv6RescueState(ifc, false)
 		_ = os.Remove(sysPath(ipv6RescueDropinPath(ifc)))
 	}
 	if !mock {
 		_, _ = run("networkctl", "reload")
-		_, _ = run("networkctl", "reconfigure", "bond0", "eth0", "eth1")
+		_, _ = run("networkctl", append([]string{"reconfigure"}, allBond...)...)
 		dis := "0"
 		if !boolOrFalse(req.IPv6) {
 			dis = "1"
 		}
 		_, _ = run("sysctl", "-w", "net.ipv6.conf.bond0.disable_ipv6="+dis)
-		for _, slave := range []string{"eth0", "eth1"} {
+		for _, slave := range phys {
 			_, _ = run("sysctl", "-w", "net.ipv6.conf."+slave+".disable_ipv6="+dis)
 		}
 		notifyDiscoveryTopologyChanged()
@@ -587,7 +600,7 @@ func postNetPing(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !rePingTarget.MatchString(req.Target) {
-		return nil, bad("destino de ping invalido")
+		return nil, bad("destino de ping inválido")
 	}
 	if mock {
 		out := fmt.Sprintf("PING %s (%s) 56(84) bytes of data.\n64 bytes from %s: icmp_seq=1 ttl=64 time=0.42 ms\n64 bytes from %s: icmp_seq=2 ttl=64 time=0.39 ms\n64 bytes from %s: icmp_seq=3 ttl=64 time=0.41 ms\n64 bytes from %s: icmp_seq=4 ttl=64 time=0.38 ms\n--- %s ping statistics ---\n4 packets transmitted, 4 received, 0%% packet loss\nrtt min/avg/max = 0.380/0.400/0.420 ms", req.Target, req.Target, req.Target, req.Target, req.Target, req.Target, req.Target)
@@ -702,7 +715,11 @@ func syncStaticRoutesFile(rs []StaticRoute) {
 	for _, rt := range rs {
 		ifc := rt.Iface
 		if ifc == "" {
-			ifc = "eth0"
+			if phys := physEthIfaces(); len(phys) > 0 {
+				ifc = phys[0]
+			} else {
+				ifc = "eth0"
+			}
 		}
 		byIf[ifc] = append(byIf[ifc], rt)
 	}
@@ -878,7 +895,7 @@ func postRoute(r *http.Request) (any, error) {
 func validateHostname(raw string) (string, error) {
 	h := strings.TrimSpace(raw)
 	if !reHost.MatchString(h) {
-		return "", bad("hostname invalido")
+		return "", bad("hostname inválido")
 	}
 	return h, nil
 }
@@ -942,6 +959,13 @@ var (
 )
 
 func defaultFallbackIP(iface string) string {
+	phys := physEthIfaces()
+	if len(phys) >= 1 && iface == phys[0] {
+		return "192.168.168.168/24"
+	}
+	if len(phys) >= 2 && iface == phys[1] {
+		return "192.168.168.169/24"
+	}
 	switch iface {
 	case "eth0":
 		return "192.168.168.168/24"
@@ -1020,8 +1044,9 @@ func dhcpFallbackLoop() {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for range t.C {
+		phys := physEthIfaces()
 		if loadBondConf().Enabled || loadBridgeConf().Enabled {
-			for _, ifname := range []string{"eth0", "eth1"} {
+			for _, ifname := range phys {
 				delete(noDHCP, ifname)
 				clearActiveFallback(ifname)
 			}
@@ -1029,7 +1054,7 @@ func dhcpFallbackLoop() {
 		}
 		routerCfg := loadRouterConf()
 		pppoeCfg := loadPPPoEConfig()
-		for _, ifname := range []string{"eth0", "eth1"} {
+		for _, ifname := range phys {
 			if (routerCfg.Enabled && (ifname == routerCfg.LanIface || ifname == routerCfg.WanIface)) ||
 				(pppoeCfg.Enabled && ifname == pppoeCfg.Iface) {
 				delete(noDHCP, ifname)
@@ -1161,7 +1186,7 @@ func hasAnyRealIPv4() bool {
 	}
 	fbMu.Unlock()
 
-	for _, name := range []string{"eth0", "eth1", "bond0", "br0", "ppp0"} {
+	for _, name := range append(physEthIfaces(), "bond0", "br0", "ppp0") {
 		ifc, err := net.InterfaceByName(name)
 		if err != nil {
 			continue
@@ -1236,21 +1261,24 @@ func enforceDefaultIPv6OffOnBoot() {
 			_, _ = run("sysctl", "-w", "net.ipv6.conf."+ifc+".disable_ipv6=1")
 		}
 	}
+	phys := physEthIfaces()
 	if bondCfg.Enabled {
 		bv := boolOrFalse(bondCfg.IPv6)
 		check("bond0", bv)
-		check("eth0", bv)
-		check("eth1", bv)
+		for _, ifc := range phys {
+			check(ifc, bv)
+		}
 		return
 	}
 	if brCfg.Enabled {
 		brv := boolOrFalse(brCfg.IPv6)
 		check("br0", brv)
-		check("eth0", brv)
-		check("eth1", brv)
+		for _, ifc := range phys {
+			check(ifc, brv)
+		}
 		return
 	}
-	for _, ifc := range []string{"eth0", "eth1"} {
+	for _, ifc := range phys {
 		if routerCfg.Enabled && ifc == routerCfg.LanIface {
 			check(ifc, false)
 			continue
@@ -1277,7 +1305,7 @@ func rescueCandidateIfaces() []string {
 		return nil
 	}
 	var out []string
-	for _, ifname := range []string{"eth0", "eth1"} {
+	for _, ifname := range physEthIfaces() {
 		if routerCfg.Enabled && (ifname == routerCfg.LanIface || ifname == routerCfg.WanIface) {
 			continue
 		}
@@ -1308,7 +1336,7 @@ func ipv6BootRescueLoop() {
 		if hasAnyRealIPv4() {
 			if anyIPv6RescueActive() {
 				netMu.Lock()
-				for _, ifc := range []string{"eth0", "eth1", "bond0", "br0"} {
+				for _, ifc := range append(physEthIfaces(), "bond0", "br0") {
 					if isIPv6RescueActive(ifc) {
 						clearIPv6Rescue(ifc)
 					}

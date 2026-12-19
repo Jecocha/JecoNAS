@@ -125,16 +125,73 @@ old_upd_head = """update_flash() {
     echo "done"
   done"""
 
-new_upd_head = f"""update_flash() {{
+new_upd_head = f"""usb_fail() {{
+  umount /boot_flash 2>/dev/null || true
+  ubidetach -m 4 2>/dev/null || true
+  umount /sysroot 2>/dev/null || true
+  rm -rf /tmp/flash
+  show_error "$1"
+}}
+
+update_flash() {{
   lcd_msg "JecoNAS {ver}" "Verificando MD5"
   MD5SUM=$(dd if=$IMAGE bs=16384 count=1 2>/dev/null | grep -a info:: | sed -e 's/.*md5sum=//' -e 's/,.*//')
   if ! [ "$MD5SUM" = "`dd if=$IMAGE bs=16384 skip=1 2>/dev/null | md5sum | awk '{{ print $1 }}'`" ]; then
-    show_error "flash image checksum does not match!"
+    usb_fail "flash image checksum does not match!"
   fi
   lcd_msg "JecoNAS {ver}" "Extrayendo img"
   [ ! -d /tmp/flash ] && mkdir /tmp/flash
   cd /tmp/flash
-  dd if=$IMAGE bs=16384 skip=1 2>/dev/null | tar x || show_error "OS image extraction failed!"
+  dd if="$IMAGE" bs=16384 skip=1 2>/dev/null | tar x || usb_fail "OS image extraction failed!"
+  if [ -f /tmp/flash/csums.md5 ]; then
+    (cd /tmp/flash && md5sum -c csums.md5) || usb_fail "OS payload checksum failed!"
+  else
+    usb_fail "OS payload missing csums.md5!"
+  fi
+  ROOT=$(ls /tmp/flash/root* | head -n1)
+  [ -s "$ROOT" ] || usb_fail "missing root.tlz in image!"
+  EXP_MD5=$(awk '{{f=$2; sub(/^\\*/,"",f)}} f ~ /(^|\\/)root\\.tlz$/{{print $1; exit}}' /tmp/flash/csums.md5 2>/dev/null || true)
+  [ -n "$EXP_MD5" ] || usb_fail "csums.md5 missing root.tlz entry!"
+  lcd_msg "JecoNAS {ver}" "Copiando rootfs"
+  rm -f /boot_flash/root.tlz.new /boot_flash/csums.md5.new
+  ROOT_BYTES=$(wc -c < "$ROOT")
+  case "$ROOT_BYTES" in [0-9]*) ;; *) ROOT_BYTES=0 ;; esac
+  [ "$ROOT_BYTES" -gt 0 ] || usb_fail "invalid root.tlz size!"
+  ROOT_KB=$(( (ROOT_BYTES + 1023) / 1024 ))
+  AVAIL_KB=$(df -Pk /boot_flash 2>/dev/null | awk 'NR>1 && NF>=4{{a=$(NF-2)}} END{{print a+0}}')
+  case "$AVAIL_KB" in [0-9]*) ;; *) AVAIL_KB=0 ;; esac
+  COPIED=0
+  if [ "$AVAIL_KB" -gt $((ROOT_KB + 4096)) ]; then
+    if cp -f "$ROOT" /boot_flash/root.tlz.new; then
+      sync
+      if mv -f /boot_flash/root.tlz.new /boot_flash/root.tlz; then
+        COPIED=1
+      else
+        rm -f /boot_flash/root.tlz.new
+        usb_fail "could not move root.tlz!"
+      fi
+    else
+      rm -f /boot_flash/root.tlz.new
+    fi
+  fi
+  if [ "$COPIED" -eq 0 ]; then
+    rm -f /boot_flash/root.tlz /boot_flash/csums.md5
+    sync
+    if ! cp -f "$ROOT" /boot_flash/root.tlz; then
+      rm -f /boot_flash/root.tlz
+      sync
+      usb_fail "could not update flash device!"
+    fi
+  fi
+  sync
+  GOT_MD5=$(md5sum /boot_flash/root.tlz | awk '{{print $1}}')
+  if [ "$GOT_MD5" != "$EXP_MD5" ]; then
+    rm -f /boot_flash/root.tlz
+    sync
+    usb_fail "root.tlz post-copy checksum mismatch!"
+  fi
+  cp -f /tmp/flash/csums.md5 /boot_flash/csums.md5 2>/dev/null || true
+  sync
   echo "JecoNAS USB Recovery: protegiendo U-Boot (/dev/mtd0 sin cambios)" """
 
 assert old_upd_head in s, "old_upd_head not found"
@@ -145,8 +202,8 @@ s = s.replace("""     if [ -f /tmp/flash/kernel ]; then
        nandwrite -p /dev/mtd2 ./kernel
      fi""", f"""     if [ -f /tmp/flash/kernel ]; then
        lcd_msg "JecoNAS {ver}" "Flasheando mtd2"
-       flash_erase /dev/mtd2 0 0
-       nandwrite -p /dev/mtd2 ./kernel
+       flash_erase /dev/mtd2 0 0 || usb_fail "could not erase kernel mtd2!"
+       nandwrite -p /dev/mtd2 ./kernel || usb_fail "could not flash kernel mtd2!"
      fi""", 1)
 
 old_mtd3_root = """  for fl in /tmp/flash/initrd*; do
@@ -162,20 +219,19 @@ new_mtd3_root = f"""  for fl in /tmp/flash/initrd*; do
     [ -f $fl ] || break
     FLNAME=$(basename $fl)
     lcd_msg "JecoNAS {ver}" "Flasheando mtd3"
-    flash_erase /dev/mtd3 0 0
-    nandwrite -p /dev/mtd3 ./$FLNAME
+    flash_erase /dev/mtd3 0 0 || usb_fail "could not erase initrd mtd3!"
+    nandwrite -p /dev/mtd3 ./$FLNAME || usb_fail "could not flash initrd mtd3!"
   done
-  ROOT=`ls /tmp/flash/root* | head -n1`
-  lcd_msg "JecoNAS {ver}" "Copiando rootfs"
-  [ -s "$ROOT" ] && cp $ROOT /boot_flash || show_error "could not update flash device!"
-  [ -f /tmp/flash/csums.md5 ] && cp /tmp/flash/csums.md5 /boot_flash/csums.md5 2>/dev/null || true"""
+  rm -rf /tmp/flash"""
 s = s.replace(old_mtd3_root, new_mtd3_root, 1)
 
 old_rm = """  if mount -t ubifs ${BOOT_FLASH} /boot_flash; then
      rm -f /boot_flash/root.tlz
   fi"""
-new_rm = """  if mount -t ubifs ${BOOT_FLASH} /boot_flash; then
-     rm -f /boot_flash/root.tlz /boot_flash/csums.md5
+new_rm = """  if ! mount -t ubifs ${BOOT_FLASH} /boot_flash; then
+     ubidetach -m 4 2>/dev/null || true
+     umount /sysroot 2>/dev/null || true
+     show_error "could not mount boot_flash!"
   fi"""
 assert old_rm in s, "old_rm not found"
 s = s.replace(old_rm, new_rm, 1)

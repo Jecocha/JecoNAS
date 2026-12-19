@@ -351,7 +351,7 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/apps/transmission", api(getTransmission))
 	m.HandleFunc("POST /api/apps/transmission", api(postTransmission))
 	m.HandleFunc("POST /api/apps/transmission/action", api(postTransmissionAction))
-	// JECOBACKUP DRIVE
+	// JECONAS SYNC (DRIVE / MIRROR) & DLNA
 	m.HandleFunc("GET /api/apps/drive", api(getDriveAdmin))
 	m.HandleFunc("POST /api/apps/drive/toggle", api(postDriveToggle))
 	m.HandleFunc("POST /api/apps/drive/folder/save", api(postDriveFolderSave))

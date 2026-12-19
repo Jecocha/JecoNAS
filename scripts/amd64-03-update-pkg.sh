@@ -30,7 +30,8 @@ cat > "$STAGE/manifest.json" <<EOF
   "time": ${NOW_TS},
   "panelSha256": "${PANEL_SHA}",
   "winDriveSha256": "${WIN_DRV_SHA}",
-  "winRustDeskSha256": "${WIN_RD_SHA}"
+  "winRustDeskSha256": "${WIN_RD_SHA}",
+  "winSyncVersion": "${WIN_SYNC_VERSION:-${JN_VERSION}}"
 }
 EOF
 chmod 0644 "$STAGE/manifest.json"

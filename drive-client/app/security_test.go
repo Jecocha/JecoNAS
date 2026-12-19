@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,5 +95,84 @@ func TestIsNewerVersionSemVer(t *testing.T) {
 	}
 	if isNewerVersion("invalid", "1.15.0") {
 		t.Fatal("invalid remote version must fail closed")
+	}
+}
+
+func TestDownloadFileRejectsCorruptSHA256(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("corrupt-payload-bytes"))
+	}))
+	defer srv.Close()
+
+	badWant := sha256.Sum256([]byte("expected-different-content"))
+	dst := filepath.Join(t.TempDir(), "file.bin")
+	err := downloadFile(srv.Client(), srv.URL, "jn_testtoken", "fld_1", "file.bin", dst, FileMeta{
+		SHA256: hex.EncodeToString(badWant[:]),
+	})
+	if err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("expected SHA-256 mismatch error, got %v", err)
+	}
+	if _, statErr := os.Stat(dst); !os.IsNotExist(statErr) {
+		t.Fatal("corrupt download must not remain at destination path")
+	}
+
+	goodSum := sha256.Sum256([]byte("corrupt-payload-bytes"))
+	if err := downloadFile(srv.Client(), srv.URL, "jn_testtoken", "fld_1", "file.bin", dst, FileMeta{
+		SHA256: hex.EncodeToString(goodSum[:]),
+	}); err != nil {
+		t.Fatalf("valid SHA-256 download failed: %v", err)
+	}
+
+	// Empty SHA-256 must fail closed
+	dst2 := filepath.Join(t.TempDir(), "empty-sha.bin")
+	if err := downloadFile(srv.Client(), srv.URL, "jn_testtoken", "fld_1", "empty-sha.bin", dst2, FileMeta{}); err == nil {
+		t.Fatal("expected downloadFile to reject empty remote SHA-256")
+	}
+}
+
+func TestMakeHTTPClientFailClosedWithoutFingerprint(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("server must not receive request or Bearer token when fingerprint is empty")
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+
+	if _, _, _, err := apiInfo(srv.URL, "jn_secret", ""); err == nil {
+		t.Fatal("apiInfo must fail closed when fingerprint is empty")
+	}
+	hc, _, closeIdle := makeHTTPClient("")
+	defer closeIdle()
+	req, _ := http.NewRequest("GET", srv.URL, nil)
+	req.Header.Set("Authorization", "Bearer jn_secret")
+	if _, err := hc.Do(req); err == nil {
+		t.Fatal("makeHTTPClient with empty fingerprint must refuse TLS handshake")
+	}
+	// TLS-only probe succeeds without sending Authorization header
+	fp, err := probeTLSFingerprint(srv.URL)
+	if err != nil || len(strings.Split(fp, ":")) != 32 {
+		t.Fatalf("probeTLSFingerprint failed: fp=%q err=%v", fp, err)
+	}
+}
+
+func TestCleanupStaleUpdaterDirs(t *testing.T) {
+	appDir := t.TempDir()
+	tempDir := t.TempDir()
+	legacy := filepath.Join(appDir, "JecoNAS-Sync-Setup-update.exe")
+	_ = os.WriteFile(legacy, []byte("old"), 0o600)
+	updDir := filepath.Join(tempDir, "jeconas-upd-12345")
+	_ = os.MkdirAll(updDir, 0o700)
+	_ = os.WriteFile(filepath.Join(updDir, "JecoNAS-Sync-Setup-update.exe"), []byte("new"), 0o600)
+	otherDir := filepath.Join(tempDir, "keep-me")
+	_ = os.MkdirAll(otherDir, 0o700)
+
+	cleanupStaleUpdaterDirs(appDir, tempDir)
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatal("legacy updater exe should be removed")
+	}
+	if _, err := os.Stat(updDir); !os.IsNotExist(err) {
+		t.Fatal("jeconas-upd-* dir should be removed")
+	}
+	if _, err := os.Stat(otherDir); err != nil {
+		t.Fatalf("unrelated temp dir should remain: %v", err)
 	}
 }

@@ -83,7 +83,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func readJSON(r *http.Request, v any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
 	if err := dec.Decode(v); err != nil {
-		return bad("JSON invalido: %v", err)
+		return bad("JSON inválido: %v", err)
 	}
 	return nil
 }
@@ -990,8 +990,8 @@ func postAdminPassword(r *http.Request) (any, error) {
 	return H{"ok": true, "relogin": true}, nil
 }
 
-// applyNewAdminPassword valida, sincroniza SSH/Samba y persiste la nueva contraseña de administrador.
-func applyNewAdminPassword(uname, newPass string) error {
+// validateNewAdminPassword comprueba requisitos mínimos de seguridad para la contraseña de administrador.
+func validateNewAdminPassword(newPass string) error {
 	if strings.ContainsAny(newPass, "\r\n\x00") {
 		return bad("Caracteres inválidos en la contraseña")
 	}
@@ -1000,6 +1000,14 @@ func applyNewAdminPassword(uname, newPass string) error {
 	}
 	if newPass == "password" {
 		return bad("No puedes reutilizar la contraseña por defecto 'password'")
+	}
+	return nil
+}
+
+// applyNewAdminPassword valida, sincroniza SSH/Samba y persiste la nueva contraseña de administrador.
+func applyNewAdminPassword(uname, newPass string) error {
+	if err := validateNewAdminPassword(newPass); err != nil {
+		return err
 	}
 	if !mock {
 		if _, err := runIn(uname+":"+newPass+"\n", "chpasswd"); err != nil {
@@ -1077,6 +1085,9 @@ func postAuthRecoverConfirm(r *http.Request) (any, error) {
 		time.Sleep(500 * time.Millisecond)
 		return nil, apiErr{400, "El código debe tener 6 dígitos"}
 	}
+	if err := validateNewAdminPassword(req.NewPassword); err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	sum := sha256.Sum256([]byte("jeconas-recover:" + code))
 
@@ -1096,6 +1107,10 @@ func postAuthRecoverConfirm(r *http.Request) (any, error) {
 		time.Sleep(700 * time.Millisecond)
 		return nil, apiErr{401, "Código de recuperación incorrecto"}
 	}
+	// Consumir atómicamente bajo recoverMu antes de aplicar el cambio (evita TOCTOU concurrente)
+	recoverMu.codeHash = nil
+	recoverMu.expires = time.Time{}
+	recoverMu.attempts = 0
 	recoverMu.Unlock()
 
 	authMu.Lock()
@@ -1107,11 +1122,6 @@ func postAuthRecoverConfirm(r *http.Request) (any, error) {
 	if err := applyNewAdminPassword(uname, req.NewPassword); err != nil {
 		return nil, err
 	}
-	// Invalidar código solo tras aplicar correctamente la nueva contraseña
-	recoverMu.Lock()
-	recoverMu.codeHash = nil
-	recoverMu.attempts = 0
-	recoverMu.Unlock()
 	logCmd("Contraseña admin restablecida mediante código de recuperación SMTP")
 	return H{"ok": true}, nil
 }

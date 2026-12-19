@@ -497,6 +497,9 @@ func validateBackupJob(j *BackupJob) error {
 		if dstClean == srcClean || strings.HasPrefix(dstClean, srcClean+"/") {
 			return bad("el destino local no puede ser igual ni subcarpeta del origen")
 		}
+		if j.Mode == "sync" && strings.HasPrefix(srcClean, dstClean+"/") {
+			return bad("en modo espejo (sync --delete) el destino local no puede ser carpeta padre del origen")
+		}
 		j.Dest = dstClean
 	case "usb":
 		if j.Dest == "" {
@@ -648,23 +651,48 @@ func runBackupJob(id string) {
 		return
 	}
 
-	if !isOnNonRootMount(job.Src) {
-		updateBackupJobResult(id, "error", "Origen no montado: "+job.Src, nowStr)
+	srcClean, srcHost, err := resolveSafeReadableDataPath(job.Src, true)
+	if err != nil || !isOnNonRootMount(srcClean) || hasSymlinkComponent(fsRoot, srcHost) {
+		updateBackupJobResult(id, "error", "Origen inválido o con enlaces simbólicos: "+job.Src, nowStr)
+		return
+	}
+	srcFi, err := os.Lstat(srcHost)
+	if err != nil || srcFi.Mode()&os.ModeSymlink != 0 || !srcFi.IsDir() {
+		updateBackupJobResult(id, "error", "Origen inaccesible o no es un directorio real: "+job.Src, nowStr)
+		return
+	}
+	srcReal, err := filepath.EvalSymlinks(srcHost)
+	if err != nil {
+		updateBackupJobResult(id, "error", "Origen inválido: "+err.Error(), nowStr)
 		return
 	}
 
 	destTarget := job.Dest
 	if job.DestType == "local" {
-		if !isUnderDataMount(job.Dest, false) || hasSymlinkComponent(fsRoot, sysPath(job.Dest)) {
+		dstClean, dstHost, err := resolveSafeDataPath(job.Dest, false)
+		if err != nil || dstClean == srcClean || strings.HasPrefix(dstClean, srcClean+"/") || (job.Mode == "sync" && strings.HasPrefix(srcClean, dstClean+"/")) || hasSymlinkComponent(fsRoot, dstHost) {
 			updateBackupJobResult(id, "error", "Destino local inválido: "+job.Dest, nowStr)
 			return
 		}
-		if err := os.MkdirAll(job.Dest, 0o775); err != nil {
+		if err := os.MkdirAll(dstHost, 0o775); err != nil {
 			updateBackupJobResult(id, "error", err.Error(), nowStr)
 			return
 		}
-		destTarget = strings.TrimSuffix(job.Dest, "/") + "/"
+		if hasSymlinkComponent(fsRoot, dstHost) {
+			updateBackupJobResult(id, "error", "Destino local contiene enlace simbólico: "+job.Dest, nowStr)
+			return
+		}
+		dstReal, err := filepath.EvalSymlinks(dstHost)
+		if err != nil || dstReal == srcReal || strings.HasPrefix(dstReal, srcReal+string(os.PathSeparator)) || (job.Mode == "sync" && strings.HasPrefix(srcReal, dstReal+string(os.PathSeparator))) {
+			updateBackupJobResult(id, "error", "Destino local inválido tras validación de ruta real: "+job.Dest, nowStr)
+			return
+		}
+		destTarget = strings.TrimSuffix(dstReal, "/") + "/"
 	} else if job.DestType == "usb" {
+		if !reUSBSubdir.MatchString(job.Dest) || job.Dest == "." || job.Dest == ".." {
+			updateBackupJobResult(id, "error", "Subcarpeta USB inválida: "+job.Dest, nowStr)
+			return
+		}
 		usbMountMu.Lock()
 		defer usbMountMu.Unlock()
 		var part, existingMnt string
@@ -703,18 +731,38 @@ func runBackupJob(id string) {
 			}()
 		}
 		usbDst := filepath.Join(usbMnt, job.Dest)
+		if hasSymlinkComponent(usbMnt, usbDst) {
+			updateBackupJobResult(id, "error", "Destino USB contiene enlaces simbólicos no permitidos", nowStr)
+			return
+		}
 		if err := os.MkdirAll(usbDst, 0o775); err != nil {
 			updateBackupJobResult(id, "error", err.Error(), nowStr)
 			return
 		}
-		destTarget = strings.TrimSuffix(usbDst, "/") + "/"
+		if hasSymlinkComponent(usbMnt, usbDst) {
+			updateBackupJobResult(id, "error", "Destino USB inválido tras crear directorio", nowStr)
+			return
+		}
+		usbMntReal, err1 := filepath.EvalSymlinks(usbMnt)
+		usbDstReal, err2 := filepath.EvalSymlinks(usbDst)
+		if err1 != nil || err2 != nil || (usbDstReal != usbMntReal && !strings.HasPrefix(usbDstReal, usbMntReal+string(os.PathSeparator))) {
+			updateBackupJobResult(id, "error", "Destino USB escapa del montaje USB", nowStr)
+			return
+		}
+		destTarget = strings.TrimSuffix(usbDstReal, "/") + "/"
+	} else if job.DestType == "rsync" {
+		if strings.HasPrefix(job.Dest, "-") || strings.Contains(job.Dest, "..") ||
+			strings.ContainsAny(job.Dest, "\r\n\x00;|&$`\"'\\") || !reRsyncDest.MatchString(job.Dest) {
+			updateBackupJobResult(id, "error", "Destino Rsync remoto inválido: "+job.Dest, nowStr)
+			return
+		}
 	}
 
 	args := []string{"-rt", "--no-links", "--no-devices", "--no-specials"}
 	if job.Mode == "sync" {
 		args = append(args, "--delete")
 	}
-	args = append(args, "--", strings.TrimSuffix(job.Src, "/")+"/", destTarget)
+	args = append(args, "--", strings.TrimSuffix(srcReal, "/")+"/", destTarget)
 	if _, err := runCtx(6*time.Hour, "", "rsync", args...); err != nil {
 		updateBackupJobResult(id, "error", err.Error(), nowStr)
 		return

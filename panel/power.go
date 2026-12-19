@@ -245,7 +245,7 @@ func postLED(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !reLEDName.MatchString(req.Name) || req.Name == "." || req.Name == ".." || strings.Contains(req.Name, "..") {
-		return nil, bad("nombre de LED invalido")
+		return nil, bad("nombre de LED inválido")
 	}
 	var found *LEDInfo
 	for _, l := range readLEDs() {
@@ -266,7 +266,7 @@ func postLED(r *http.Request) (any, error) {
 	}
 	validTrig := map[string]bool{"": true, "none": true, "auto": true, "timer": true, "heartbeat": true, "disk-activity": true, "default-on": true}
 	if !validTrig[req.Trigger] {
-		return nil, bad("trigger de LED invalido")
+		return nil, bad("trigger de LED inválido")
 	}
 	if mock {
 		mockSetLED(req.Name, req.Brightness, req.Trigger)

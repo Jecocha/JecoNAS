@@ -20,7 +20,7 @@ var appPayload []byte
 
 const (
 	appName       = "JecoNAS Sync"
-	appVersion    = "1.16.0"
+	appVersion    = "1.16.3"
 	legacyAppName = "JecoBackUp Drive"
 	mbOK          = 0x00000000
 	mbYesNo       = 0x00000004
@@ -105,7 +105,7 @@ func doInstall(silent bool) {
 	if !silent {
 		ans := msgBox(
 			"Instalador de "+appName,
-			fmt.Sprintf("Se instalara %s %s en:\n%s\n\n- Icono en la bandeja del sistema\n- Inicio automatico con Windows\n- Accesos directos en Menu Inicio y Escritorio\n- Desinstalador en Aplicaciones instaladas\n\n¿Deseas continuar?", appName, appVersion, dir),
+			fmt.Sprintf("Se instalará %s %s en:\n%s\n\n- Icono en la bandeja del sistema\n- Inicio automático con Windows\n- Accesos directos en Menú Inicio y Escritorio\n- Desinstalador en Aplicaciones instaladas\n\n¿Deseas continuar?", appName, appVersion, dir),
 			mbYesNo|mbIconInfo,
 		)
 		if ans != idYes {
@@ -116,7 +116,7 @@ func doInstall(silent bool) {
 	runHidden(sys32("taskkill.exe"), "/F", "/IM", "JecoBackUpDrive.exe")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		if !silent {
-			msgBox("Error de instalacion", "No se pudo crear la carpeta:\n"+err.Error(), mbOK|mbIconErr)
+			msgBox("Error de instalación", "No se pudo crear la carpeta:\n"+err.Error(), mbOK|mbIconErr)
 		}
 		return
 	}
@@ -126,7 +126,7 @@ func doInstall(silent bool) {
 	appExe := filepath.Join(dir, "JecoNASSync.exe")
 	if err := os.WriteFile(appExe, appPayload, 0o755); err != nil {
 		if !silent {
-			msgBox("Error de instalacion", "No se pudo escribir JecoNASSync.exe:\n"+err.Error(), mbOK|mbIconErr)
+			msgBox("Error de instalación", "No se pudo escribir JecoNASSync.exe:\n"+err.Error(), mbOK|mbIconErr)
 		}
 		return
 	}
@@ -156,12 +156,12 @@ func doInstall(silent bool) {
 
 	_ = exec.Command(appExe, "--open").Start()
 	if !silent {
-		msgBox(appName+" instalado", appName+" se ha instalado correctamente y ya esta ejecutandose en la bandeja del sistema.\n\nSe abrira la ventana de "+appName+" para vincular tu JecoNAS.", mbOK|mbIconInfo)
+		msgBox(appName+" instalado", appName+" se ha instalado correctamente y ya está ejecutándose en la bandeja del sistema.\n\nSe abrirá la ventana de "+appName+" para vincular tu JecoNAS.", mbOK|mbIconInfo)
 	}
 }
 
 func doUninstall() {
-	ans := msgBox("Desinstalar "+appName, "¿Seguro que deseas desinstalar "+appName+"?\n(Se eliminara el programa y sus credenciales guardadas. Tus archivos sincronizados NO se borraran.)", mbYesNo|mbIconInfo)
+	ans := msgBox("Desinstalar "+appName, "¿Seguro que deseas desinstalar "+appName+"?\n(Se eliminará el programa y sus credenciales guardadas. Tus archivos sincronizados NO se borrarán.)", mbYesNo|mbIconInfo)
 	if ans != idYes {
 		return
 	}

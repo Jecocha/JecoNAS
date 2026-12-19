@@ -80,3 +80,40 @@ func TestExtractEndpointAddrAndReachability(t *testing.T) {
 		t.Fatalf("expected partial failure summary: id=%v rel=%v msg=%s", idOK2, relOK2, msg2)
 	}
 }
+
+func TestIsAllowedDownloadURLValidation(t *testing.T) {
+	good := []string{
+		"https://github.com/rustdesk/rustdesk/releases/download/1.4.0/rustdesk-1.4.0-x86_64.exe",
+		"https://objects.githubusercontent.com/github-production-release-asset-2e65be/x.exe",
+	}
+	for _, u := range good {
+		if !isAllowedDownloadURL(u) {
+			t.Fatalf("expected official URL allowed: %s", u)
+		}
+	}
+	bad := []string{
+		"http://github.com/rustdesk/rustdesk/releases/download/1.4.0/rustdesk.exe",
+		"https://evil.example.com/rustdesk.exe",
+		"https://github.com.evil.com/rustdesk.exe",
+		"https://github.com/other/repo/releases/download/1.0/rustdesk.exe",
+		"https://user:pass@github.com/rustdesk/rustdesk/releases/download/1.4.0/rustdesk.exe",
+	}
+	for _, u := range bad {
+		if isAllowedDownloadURL(u) {
+			t.Fatalf("expected untrusted URL rejected: %s", u)
+		}
+	}
+}
+
+func TestParseSHA256DigestFailClosed(t *testing.T) {
+	goodHex := strings.Repeat("ab", 32)
+	got, err := parseSHA256Digest("SHA256:" + goodHex)
+	if err != nil || got != goodHex {
+		t.Fatalf("expected valid digest parsed, got %q err=%v", got, err)
+	}
+	for _, bad := range []string{"", "md5:" + strings.Repeat("a", 32), "sha256:short", "sha256:" + strings.Repeat("z", 64)} {
+		if _, err := parseSHA256Digest(bad); err == nil {
+			t.Fatalf("expected invalid digest %q rejected", bad)
+		}
+	}
+}

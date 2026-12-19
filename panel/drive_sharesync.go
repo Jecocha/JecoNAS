@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -180,8 +181,32 @@ func isDisallowedPeerIP(ip net.IP) bool {
 	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
 }
 
-func drivePeerHTTPClient(pinnedFP string) (*http.Client, func() string, func()) {
-	want := strings.ToUpper(strings.TrimSpace(pinnedFP))
+func normalizeSHA256Fingerprint(raw string) (string, bool) {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	if s == "" {
+		return "", false
+	}
+	hexOnly := strings.ReplaceAll(s, ":", "")
+	hexOnly = strings.ReplaceAll(hexOnly, "-", "")
+	hexOnly = strings.ReplaceAll(hexOnly, " ", "")
+	if len(hexOnly) != 64 {
+		return "", false
+	}
+	for i := 0; i < len(hexOnly); i++ {
+		c := hexOnly[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) {
+			return "", false
+		}
+	}
+	parts := make([]string, 32)
+	for i := 0; i < 32; i++ {
+		parts[i] = hexOnly[i*2 : i*2+2]
+	}
+	return strings.Join(parts, ":"), true
+}
+
+func drivePeerHTTPClient(pinnedFP string, allowTOFU bool) (*http.Client, func() string, func()) {
+	want, wantOK := normalizeSHA256Fingerprint(pinnedFP)
 	var fpMu sync.Mutex
 	detected := ""
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
@@ -222,7 +247,13 @@ func drivePeerHTTPClient(pinnedFP string) (*http.Client, func() string, func()) 
 				fpMu.Lock()
 				detected = got
 				fpMu.Unlock()
-				if want != "" && got != want {
+				if !wantOK || want == "" {
+					if allowTOFU {
+						return nil
+					}
+					return errors.New("huella TLS SHA-256 obligatoria para JecoNAS Mirror")
+				}
+				if got != want {
 					return fmt.Errorf("huella TLS remota no coincide")
 				}
 				return nil
@@ -259,6 +290,59 @@ func validPeerURL(raw string) (string, error) {
 	return strings.TrimRight(u.Scheme+"://"+u.Host, "/"), nil
 }
 
+func fetchPeerCertFingerprint(baseURL string) (string, error) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return "", err
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	host := u.Hostname()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return "", errors.New("no se pudo resolver el host del NAS remoto")
+	}
+	for _, ia := range ips {
+		if isDisallowedPeerIP(ia.IP) {
+			return "", fmt.Errorf("destino bloqueado por seguridad SSRF (%s)", ia.IP.String())
+		}
+	}
+	tlsCfg := &tls.Config{
+		InsecureSkipVerify: true, // Solo handshake TLS sin enviar credenciales para leer huella SHA-256
+		MinVersion:         tls.VersionTLS12,
+	}
+	if net.ParseIP(host) == nil {
+		tlsCfg.ServerName = host
+	}
+	d := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 10 * time.Second},
+		Config:    tlsCfg,
+	}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ips[0].IP.String(), port))
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	tconn, ok := conn.(*tls.Conn)
+	if !ok {
+		return "", errors.New("conexión TLS inválida")
+	}
+	st := tconn.ConnectionState()
+	if len(st.PeerCertificates) == 0 {
+		return "", errors.New("el NAS remoto no envió certificado TLS")
+	}
+	sum := sha256.Sum256(st.PeerCertificates[0].Raw)
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(parts, ":"), nil
+}
+
 func postDrivePeerTest(r *http.Request) (any, error) {
 	var req struct {
 		RemoteURL   string `json:"remoteURL"`
@@ -272,7 +356,19 @@ func postDrivePeerTest(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	hc, getFP, closeIdle := drivePeerHTTPClient(req.Fingerprint)
+	if strings.TrimSpace(req.Fingerprint) == "" {
+		// Sin huella confirmada: solo handshake TLS sin enviar Bearer token (evita fuga a MITM)
+		fp, err := fetchPeerCertFingerprint(base)
+		if err != nil {
+			return nil, err
+		}
+		return H{"ok": true, "fingerprintOnly": true, "fingerprint": fp}, nil
+	}
+	fp, ok := normalizeSHA256Fingerprint(req.Fingerprint)
+	if !ok {
+		return nil, bad("huella TLS SHA-256 inválida (déjala vacía y pulsa 'Probar' para detectarla)")
+	}
+	hc, getFP, closeIdle := drivePeerHTTPClient(fp, false)
 	defer closeIdle()
 	hreq, err := http.NewRequest("GET", base+"/api/drive/sync/info", nil)
 	if err != nil {
@@ -291,7 +387,7 @@ func postDrivePeerTest(r *http.Request) (any, error) {
 		Folders  []DriveFolder `json:"folders"`
 		Error    string        `json:"error"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out)
 	if resp.StatusCode != 200 || !out.OK {
 		if out.Error != "" {
 			return nil, bad("%s", out.Error)
@@ -316,7 +412,11 @@ func postDrivePeerSave(r *http.Request) (any, error) {
 	}
 	req.RemoteURL = base
 	req.Token = strings.TrimSpace(req.Token)
-	req.Fingerprint = strings.ToUpper(strings.TrimSpace(req.Fingerprint))
+	fp, fpOK := normalizeSHA256Fingerprint(req.Fingerprint)
+	if !fpOK {
+		return nil, bad("huella TLS SHA-256 obligatoria o inválida (pulsa 'Probar' para obtenerla)")
+	}
+	req.Fingerprint = fp
 	if req.Token == "" || req.LocalFolderID == "" || req.RemoteFolderID == "" {
 		return nil, bad("faltan datos obligatorios (token, carpeta local o remota)")
 	}
@@ -443,7 +543,7 @@ func runShareSyncPeerByID(peerID string) {
 		return
 	}
 
-	hc, _, closeIdle := drivePeerHTTPClient(peer.Fingerprint)
+	hc, _, closeIdle := drivePeerHTTPClient(peer.Fingerprint, false)
 	defer closeIdle()
 
 	mreq, err := http.NewRequest("GET", peer.RemoteURL+"/api/drive/sync/manifest?folder="+url.QueryEscape(peer.RemoteFolderID), nil)
@@ -465,7 +565,7 @@ func runShareSyncPeerByID(peerID string) {
 	var remOut struct {
 		Entries []DriveManifestEntry `json:"entries"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&remOut); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&remOut); err != nil {
 		updatePeerStatus(peerID, "Error leyendo manifiesto remoto")
 		return
 	}
@@ -556,7 +656,7 @@ func runShareSyncPeerByID(peerID string) {
 				if hasL && fld.MaxVersions > 0 {
 					archiveDriveVersion(rootReal, fullLocal, cleanRel, fld.MaxVersions)
 				}
-				if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime) == nil {
+				if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime, r.SHA256) == nil {
 					next[cleanRel] = r
 					transferred++
 					recordDriveEvent("Mirror:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
@@ -588,7 +688,7 @@ func runShareSyncPeerByID(peerID string) {
 					if fld.MaxVersions > 0 {
 						archiveDriveVersion(rootReal, fullLocal, cleanRel, fld.MaxVersions)
 					}
-					if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime) == nil {
+					if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime, r.SHA256) == nil {
 						next[cleanRel] = r
 						transferred++
 						recordDriveEvent("Mirror:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
@@ -597,7 +697,7 @@ func runShareSyncPeerByID(peerID string) {
 					ext := filepath.Ext(fullLocal)
 					confPath := fmt.Sprintf("%s.conflict-%s%s", strings.TrimSuffix(fullLocal, ext), time.Now().Format("20060102-150405"), ext)
 					if os.Rename(fullLocal, confPath) == nil {
-						if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime) == nil {
+						if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime, r.SHA256) == nil {
 							next[cleanRel] = r
 							transferred++
 						}
@@ -626,7 +726,7 @@ func runShareSyncPeerByID(peerID string) {
 						next[cleanRel] = r
 					}
 				} else {
-					if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime) == nil {
+					if peerDownload(hc, peer, cleanRel, fullLocal, r.Mtime, r.SHA256) == nil {
 						next[cleanRel] = r
 						transferred++
 						recordDriveEvent("Mirror:"+peer.Name, fld.Name, "download", cleanRel, r.Size)
@@ -634,6 +734,18 @@ func runShareSyncPeerByID(peerID string) {
 				}
 			}
 		}
+	}
+	driveMu.Lock()
+	stillExists := false
+	for _, p := range loadDriveConfigLocked().Peers {
+		if p.ID == peerID {
+			stillExists = true
+			break
+		}
+	}
+	driveMu.Unlock()
+	if !stillExists {
+		return
 	}
 	peerStateMu.Lock()
 	loadShareSyncStateLocked()
@@ -685,7 +797,11 @@ func peerDeleteRemote(hc *http.Client, p *DrivePeer, rel string) error {
 	return nil
 }
 
-func peerDownload(hc *http.Client, p *DrivePeer, rel, fullLocal string, mtime int64) error {
+func peerDownload(hc *http.Client, p *DrivePeer, rel, fullLocal string, mtime int64, wantSHA string) error {
+	want := strings.ToLower(strings.TrimSpace(wantSHA))
+	if len(want) != 64 {
+		return errors.New("el manifiesto remoto no incluye SHA-256 válido")
+	}
 	u := fmt.Sprintf("%s/api/drive/sync/file?folder=%s&rel=%s", p.RemoteURL, url.QueryEscape(p.RemoteFolderID), url.QueryEscape(rel))
 	req, err := http.NewRequest("GET", u, nil)
 	if err != nil {
@@ -715,12 +831,23 @@ func peerDownload(hc *http.Client, p *DrivePeer, rel, fullLocal string, mtime in
 			_ = os.Remove(tmpPath)
 		}
 	}()
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
+	const maxPeerDownloadBytes = int64(4) << 30
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, maxPeerDownloadBytes+1))
+	if err != nil {
 		_ = tmp.Close()
 		return err
 	}
+	if n > maxPeerDownloadBytes {
+		_ = tmp.Close()
+		return errors.New("archivo remoto excede el límite permitido (4 GiB)")
+	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	gotSHA := hex.EncodeToString(h.Sum(nil))
+	if gotSHA != want {
+		return fmt.Errorf("integridad SHA-256 inválida (%s != %s)", gotSHA[:12], want[:12])
 	}
 	if mtime > 0 {
 		t := time.Unix(mtime, 0)

@@ -161,18 +161,18 @@ func wgGenKey() (priv, pub string) {
 
 func wgPub(priv string) (string, error) {
 	if !validKey(priv) {
-		return "", bad("clave privada invalida")
+		return "", bad("clave privada inválida")
 	}
 	b, err := base64.StdEncoding.DecodeString(priv)
 	if err != nil || len(b) != 32 {
-		return "", bad("clave privada invalida")
+		return "", bad("clave privada inválida")
 	}
 	// clamping RFC 7748 (como 'wg pubkey')
 	b[0] &= 248
 	b[31] = (b[31] & 127) | 64
 	k, err := ecdh.X25519().NewPrivateKey(b)
 	if err != nil {
-		return "", bad("clave privada invalida")
+		return "", bad("clave privada inválida")
 	}
 	return base64.StdEncoding.EncodeToString(k.PublicKey().Bytes()), nil
 }
@@ -406,11 +406,11 @@ func cidrs(s string) []string {
 
 func validCIDRList(s string) error {
 	if strings.ContainsAny(s, "\r\n") {
-		return bad("caracteres de salto de linea no permitidos en direcciones")
+		return bad("caracteres de salto de línea no permitidos en direcciones")
 	}
 	for _, c := range cidrs(s) {
 		if _, _, err := net.ParseCIDR(c); err != nil {
-			return bad("direccion invalida: %s (usa formato CIDR, p.ej. 10.10.0.2/32)", c)
+			return bad("dirección inválida: %s (usa formato CIDR, p.ej. 10.10.0.2/32)", c)
 		}
 	}
 	return nil
@@ -527,11 +527,11 @@ func validWGEndpointHost(h string) bool {
 
 func validWGDNSList(s string) error {
 	if strings.ContainsAny(s, "\r\n") {
-		return bad("caracteres de salto de linea no permitidos en DNS")
+		return bad("caracteres de salto de línea no permitidos en DNS")
 	}
 	for _, tok := range cidrs(s) {
 		if net.ParseIP(tok) == nil {
-			return bad("DNS cliente invalido: %s", tok)
+			return bad("DNS cliente inválido: %s", tok)
 		}
 	}
 	return nil
@@ -552,16 +552,16 @@ func postWGIface(r *http.Request) (any, error) {
 	ifc := req.WGIface
 	ifc.Comment = cleanWGLine(ifc.Comment)
 	if !reWGName.MatchString(ifc.Name) {
-		return nil, bad("nombre invalido (empieza por letra, max. 15 caracteres: letras, numeros, _ -)")
+		return nil, bad("nombre inválido (empieza por letra, máx. 15 caracteres: letras, números, _ -)")
 	}
 	if ifc.NatIface != "" && !reIface.MatchString(ifc.NatIface) && ifc.NatIface != "ppp0" {
-		return nil, bad("interfaz NAT invalida")
+		return nil, bad("interfaz NAT inválida")
 	}
 	if ifc.ListenPort < 0 || ifc.ListenPort > 65535 {
-		return nil, bad("puerto invalido")
+		return nil, bad("puerto inválido")
 	}
 	if ifc.MTU != 0 && (ifc.MTU < 1280 || ifc.MTU > 9000) {
-		return nil, bad("MTU invalido (1280-9000)")
+		return nil, bad("MTU inválido (1280-9000)")
 	}
 	if err := validCIDRList(ifc.Address); err != nil {
 		return nil, err
@@ -637,10 +637,10 @@ func postWGPeer(r *http.Request) (any, error) {
 		return nil, bad("interfaz inexistente: %s", p.Interface)
 	}
 	if !validKey(p.PublicKey) {
-		return nil, bad("Public Key invalida (base64 de 32 bytes)")
+		return nil, bad("Public Key inválida (base64 de 32 bytes)")
 	}
 	if !validWGEndpointHost(p.EndpointAddress) || !validWGEndpointHost(p.ClientEndpoint) {
-		return nil, bad("direccion de endpoint invalida")
+		return nil, bad("dirección de endpoint inválida")
 	}
 	if err := validWGDNSList(p.ClientDNS); err != nil {
 		return nil, err
@@ -663,7 +663,7 @@ func postWGPeer(r *http.Request) (any, error) {
 		}
 	}
 	if p.PresharedKey != "" && !validKey(p.PresharedKey) {
-		return nil, bad("Preshared Key invalida")
+		return nil, bad("Preshared Key inválida")
 	}
 	if err := validCIDRList(p.AllowedAddress); err != nil {
 		return nil, err
@@ -791,7 +791,7 @@ func wgIfaceAction(name, action, comment string) error {
 		run("rm", "-f", sysPath("/etc/wireguard/"+name+".conf"))
 		return saveJSON("wireguard.json", wg)
 	}
-	return bad("accion invalida")
+	return bad("acción inválida")
 }
 
 func wgPeerAction(id, action, comment string) error {
@@ -821,7 +821,7 @@ func wgPeerAction(id, action, comment string) error {
 		wgRemovePeer(old)
 		return wgSave(old.Interface)
 	}
-	return bad("accion invalida")
+	return bad("acción inválida")
 }
 
 func postWGGenKey(r *http.Request) (any, error) {

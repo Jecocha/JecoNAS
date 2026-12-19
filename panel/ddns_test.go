@@ -16,7 +16,7 @@ func TestValidateDDNSConfigAndSSRF(t *testing.T) {
 	cfg := DDNSConfig{
 		Enabled:     true,
 		Provider:    "duckdns",
-		Hostname:    "minass.duckdns.org",
+		Hostname:    "minas.duckdns.org",
 		IntervalMin: 15,
 	}
 	if err := validateDDNSConfig(&cfg, cur); err != nil {
@@ -77,15 +77,15 @@ func TestIsAllowedDDNSRequestHost(t *testing.T) {
 		ddnsHostMu.Unlock()
 	}()
 
-	setAllowedDDNSHost("MinasS.DuckDNS.org", true)
-	if !validRequestHost("minass.duckdns.org:443") {
+	setAllowedDDNSHost("Minas.DuckDNS.org", true)
+	if !validRequestHost("minas.duckdns.org:443") {
 		t.Fatalf("host DDNS configurado debería aceptarse en validRequestHost")
 	}
 	if validRequestHost("evil.attacker.com") {
 		t.Fatalf("dominio arbitrario no debería aceptarse")
 	}
-	setAllowedDDNSHost("minass.duckdns.org", false)
-	if validRequestHost("minass.duckdns.org") {
+	setAllowedDDNSHost("minas.duckdns.org", false)
+	if validRequestHost("minas.duckdns.org") {
 		t.Fatalf("host DDNS deshabilitado no debería aceptarse")
 	}
 }

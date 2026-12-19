@@ -1290,7 +1290,7 @@ var (
 func getSmartDetail(r *http.Request) (any, error) {
 	dev := r.URL.Query().Get("dev")
 	if !reDev.MatchString(dev) {
-		return nil, bad("dispositivo invalido")
+		return nil, bad("dispositivo inválido")
 	}
 	out, _ := run("smartctl", "-a", "/dev/"+dev)
 	return H{"dev": dev, "text": out, "json": smart(dev, true)}, nil
@@ -1302,7 +1302,7 @@ func postSmartTest(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !reDev.MatchString(req.Dev) || (req.Type != "short" && req.Type != "long") {
-		return nil, bad("parametros invalidos")
+		return nil, bad("parámetros inválidos")
 	}
 	out, err := run("smartctl", "-t", req.Type, "/dev/"+req.Dev)
 	return H{"output": out}, err
@@ -1317,13 +1317,22 @@ func mountedVolume(p string) bool {
 	return false
 }
 
+func mountedBtrfsVolume(p string) bool {
+	for _, v := range volumes() {
+		if v.Mounted && v.IsBtrfs && v.Mount == p {
+			return true
+		}
+	}
+	return false
+}
+
 func postScrub(r *http.Request) (any, error) {
 	var req struct{ Mount, Action string }
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	if !mountedVolume(req.Mount) {
-		return nil, bad("volumen no montado: %s", req.Mount)
+	if !mountedBtrfsVolume(req.Mount) || req.Mount == "/" {
+		return nil, bad("volumen Btrfs no montado: %s", req.Mount)
 	}
 	if mock {
 		mockSetScrub(req.Mount, req.Action == "start")
@@ -1344,7 +1353,7 @@ func postScrub(r *http.Request) (any, error) {
 		}
 		return H{"ok": true}, nil
 	}
-	return nil, bad("accion invalida")
+	return nil, bad("acción inválida")
 }
 
 var balanceMu sync.Mutex
@@ -1364,8 +1373,8 @@ func postBalance(r *http.Request) (any, error) {
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	if !mountedVolume(req.Mount) {
-		return nil, bad("volumen no montado: %s", req.Mount)
+	if !mountedBtrfsVolume(req.Mount) || req.Mount == "/" {
+		return nil, bad("volumen Btrfs no montado: %s", req.Mount)
 	}
 	balanceMu.Lock()
 	defer balanceMu.Unlock()
@@ -1390,7 +1399,7 @@ func postBalance(r *http.Request) (any, error) {
 		}
 		return H{"ok": true}, nil
 	}
-	return nil, bad("accion invalida")
+	return nil, bad("acción inválida")
 }
 
 var reVolName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,23}$`)
@@ -1405,7 +1414,7 @@ func reservedMount(name string) bool {
 
 func validateMountExistingVolume(devOrUUID, name string) (*Volume, error) {
 	if !reVolName.MatchString(name) || reservedMount(name) {
-		return nil, bad("nombre de punto de montaje invalido")
+		return nil, bad("nombre de punto de montaje inválido")
 	}
 	var vol *Volume
 	for _, v := range volumes() {
@@ -1759,7 +1768,7 @@ func postUmount(r *http.Request) (any, error) {
 
 func validateCreateVolumeReq(name, level string, devices []string, confirm string) error {
 	if !reVolName.MatchString(name) || reservedMount(name) {
-		return bad("nombre de volumen invalido")
+		return bad("nombre de volumen inválido")
 	}
 	if confirm != name {
 		return bad("escribe el nombre del volumen para confirmar")
@@ -1775,13 +1784,13 @@ func validateCreateVolumeReq(name, level string, devices []string, confirm strin
 		}
 		seen[d] = true
 		if !free[d] {
-			return bad("%s no esta libre", d)
+			return bad("%s no está libre", d)
 		}
 	}
 	min := map[string]int{"single": 1, "jbod": 1, "raid0": 2, "raid1": 2, "raid5": 3, "raid6": 4, "raid10": 4}
 	n, ok := min[level]
 	if !ok {
-		return bad("nivel RAID invalido")
+		return bad("nivel RAID inválido")
 	}
 	if len(devices) < n {
 		return bad("%s necesita al menos %d dispositivos", level, n)
@@ -1873,6 +1882,18 @@ func createVolumeInternal(name, level string, devices []string) ([]string, error
 	return steps, nil
 }
 
+func isTrimUnsupportedErr(out string, err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(out + " " + err.Error())
+	return strings.Contains(low, "discard operation is not supported") ||
+		strings.Contains(low, "operation not supported") ||
+		strings.Contains(low, "not a discardable device") ||
+		strings.Contains(low, "enotsup") ||
+		strings.Contains(low, "eopnotsupp")
+}
+
 // postVolumeTrim ejecuta fstrim -v manualmente en un volumen montado que soporte TRIM/discard.
 func postVolumeTrim(r *http.Request) (any, error) {
 	rel, err := acquireStorageOp("TRIM")
@@ -1905,9 +1926,12 @@ func postVolumeTrim(r *http.Request) (any, error) {
 	if mock {
 		out = fmt.Sprintf("%s: 12.4 GiB (13314398617 bytes) trimmed", req.Mount)
 	} else {
-		rawOut, trimErr := runCtx(5*time.Minute, "", "fstrim", "-v", req.Mount)
+		rawOut, trimErr := runCtx(5*time.Minute, "", "fstrim", "-v", "--", req.Mount)
 		out = strings.TrimSpace(rawOut)
 		if trimErr != nil {
+			if isTrimUnsupportedErr(out, trimErr) {
+				return nil, bad("TRIM/discard no soportado en %s (disco mecánico o controlador sin soporte DISCARD)", req.Mount)
+			}
 			return nil, fmt.Errorf("error ejecutando fstrim en %s: %w (%s)", req.Mount, trimErr, out)
 		}
 	}
@@ -1944,10 +1968,7 @@ func postCreateVolume(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if mock {
-		return H{"ok": true, "steps": steps}, nil
-	}
-	return H{"steps": steps}, nil
+	return H{"ok": true, "steps": steps}, nil
 }
 
 var reBtrfsDevPath = regexp.MustCompile(`\bpath\s+(/dev/\S+)`)
@@ -2049,7 +2070,7 @@ func postDeleteVolume(r *http.Request) (any, error) {
 		return nil, bad("volumen no encontrado")
 	}
 	if vol.Mount == "/" {
-		return nil, bad("no se puede eliminar el volumen raiz")
+		return nil, bad("no se puede eliminar el volumen raíz")
 	}
 	expected := strings.TrimPrefix(vol.Mount, "/")
 	if expected == "" {
@@ -2096,7 +2117,7 @@ func postDeleteArray(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !reMdName.MatchString(req.Name) {
-		return nil, bad("nombre de array invalido")
+		return nil, bad("nombre de array inválido")
 	}
 	if isSystemArray(req.Name) {
 		return nil, bad("no se puede eliminar el array del sistema (%s)", req.Name)
@@ -2159,7 +2180,7 @@ func postArrayMember(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !reMdName.MatchString(req.Array) {
-		return nil, bad("array invalido")
+		return nil, bad("array inválido")
 	}
 	switch req.Action {
 	case "check", "repair":
@@ -2176,7 +2197,7 @@ func postArrayMember(r *http.Request) (any, error) {
 		}
 		defer rel()
 		if !reDevOrPart.MatchString(req.Device) {
-			return nil, bad("dispositivo invalido")
+			return nil, bad("dispositivo inválido")
 		}
 		if (req.Action == "fail" || req.Action == "remove") && isSystemArray(req.Array) {
 			return nil, bad("no se permite retirar o marcar fallido miembros del array de sistema %s", req.Array)
@@ -2196,7 +2217,7 @@ func postArrayMember(r *http.Request) (any, error) {
 		_, err = run("mdadm", "/dev/"+req.Array, flag, "/dev/"+devTarget)
 		return H{"ok": err == nil}, err
 	default:
-		return nil, bad("accion invalida")
+		return nil, bad("acción inválida")
 	}
 }
 
@@ -2218,7 +2239,7 @@ func postArrayGrow(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !reMdName.MatchString(req.Array) {
-		return nil, bad("array invalido")
+		return nil, bad("array inválido")
 	}
 	if isSystemArray(req.Array) {
 		return nil, bad("no se permite migrar o redimensionar el array de sistema %s", req.Array)
@@ -2453,7 +2474,7 @@ func postDiskWipe(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !reDevOrPart.MatchString(req.Dev) {
-		return nil, bad("dispositivo invalido")
+		return nil, bad("dispositivo inválido")
 	}
 	if isSystemDisk(req.Dev) {
 		return nil, bad("%s es un dispositivo del sistema y está protegido contra borrado", req.Dev)
@@ -2464,7 +2485,7 @@ func postDiskWipe(r *http.Request) (any, error) {
 	for _, a := range parseMdstat() {
 		for _, m := range a.Devices {
 			if m.Name == req.Dev || (reDev.MatchString(req.Dev) && strings.HasPrefix(m.Name, req.Dev)) {
-				return nil, bad("%s pertenece al array %s; eliminalo o retiralo antes", req.Dev, a.Name)
+				return nil, bad("%s pertenece al array %s; elimínalo o retíralo antes", req.Dev, a.Name)
 			}
 		}
 	}
@@ -2545,7 +2566,7 @@ func postDiskSpindown(r *http.Request) (any, error) {
 		}
 	} else {
 		if !reDev.MatchString(req.Dev) {
-			return nil, bad("dispositivo invalido")
+			return nil, bad("dispositivo inválido")
 		}
 		if rota, known := isRota[req.Dev]; known && !rota {
 			return nil, bad("/dev/%s es un SSD y no utiliza reposo mecánico hdparm", req.Dev)
@@ -2594,7 +2615,7 @@ func listAllSnapshotsFor(vols []Volume) []Snapshot {
 	}
 	var out []Snapshot
 	for _, v := range vols {
-		if !v.Mounted || v.Mount == "/" {
+		if !v.Mounted || !v.IsBtrfs || v.Mount == "/" {
 			continue
 		}
 		snapDir := filepath.Join(v.Mount, ".snapshots")
@@ -2636,19 +2657,19 @@ func postSnapshot(r *http.Request) (any, error) {
 	if err := readJSON(r, &req); err != nil {
 		return nil, err
 	}
-	if !mountedVolume(req.Mount) || req.Mount == "/" || !reSafeMount.MatchString(req.Mount) {
-		return nil, bad("volumen no montado: %s", req.Mount)
+	if !mountedBtrfsVolume(req.Mount) || req.Mount == "/" || !reSafeMount.MatchString(req.Mount) {
+		return nil, bad("volumen Btrfs no montado: %s", req.Mount)
 	}
 	if req.Name == "" && req.Action == "create" {
 		req.Name = "snap-" + time.Now().Format("20060102-150405")
 	}
 	if !reSnapName.MatchString(req.Name) || req.Name == "." || req.Name == ".." {
-		return nil, bad("nombre de snapshot invalido")
+		return nil, bad("nombre de snapshot inválido")
 	}
 	snapDir := filepath.Join(req.Mount, ".snapshots")
 	dest := filepath.Join(snapDir, req.Name)
 	if filepath.Dir(dest) != snapDir {
-		return nil, bad("ruta de snapshot invalida")
+		return nil, bad("ruta de snapshot inválida")
 	}
 	if mock {
 		return H{"ok": true}, mockSnapshotAction(req.Action, req.Mount, req.Name)
@@ -2670,7 +2691,7 @@ func postSnapshot(r *http.Request) (any, error) {
 		_, err := run("btrfs", "subvolume", "delete", dest)
 		return H{"ok": err == nil}, err
 	default:
-		return nil, bad("accion invalida")
+		return nil, bad("acción inválida")
 	}
 }
 
@@ -2708,15 +2729,15 @@ func postSnapshotSchedule(r *http.Request) (any, error) {
 	}
 	cal, ok := calMap[req.Frequency]
 	if !ok {
-		return nil, bad("periodicidad invalida (hourly, daily, weekly, monthly)")
+		return nil, bad("periodicidad inválida (hourly, daily, weekly, monthly)")
 	}
 	if req.Keep < 1 || req.Keep > 365 {
-		return nil, bad("retencion fuera de rango (1-365)")
+		return nil, bad("retención fuera de rango (1-365)")
 	}
 	if req.Mount != "" && (!reSafeMount.MatchString(req.Mount) || strings.Contains(req.Mount, "..") || req.Mount == "/") {
-		return nil, bad("punto de montaje invalido")
+		return nil, bad("punto de montaje inválido")
 	}
-	if req.Enabled && (!mountedVolume(req.Mount) || req.Mount == "/") {
+	if req.Enabled && (!mountedBtrfsVolume(req.Mount) || req.Mount == "/") {
 		return nil, bad("selecciona un volumen Btrfs montado")
 	}
 	if err := saveJSON("snap_schedule.json", req); err != nil {

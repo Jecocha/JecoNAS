@@ -174,10 +174,18 @@ fi
 
 if [ -f "$TOP/build/initrd/init" ]; then
   if command -v busybox >/dev/null 2>&1; then
-    if busybox ash -n "$TOP/build/initrd/init"; then
-      pass "busybox ash -n build/initrd/init"
+    for isrc in "$TOP/build/initrd/init" "$TOP/build/initrd/sbin/jeconas-disk-init" "$TOP/build/initrd-usb-recovery/init"; do
+      [ -f "$isrc" ] || continue
+      if busybox ash -n "$isrc"; then
+        pass "busybox ash -n ${isrc#$TOP/}"
+      else
+        fail "busybox ash -n ${isrc#$TOP/}"
+      fi
+    done
+    if grep -Eq 'removable.*echo 0.*=[[:space:]]*"1"[[:space:]]*\][[:space:]]*&&' "$TOP/build/initrd/init"; then
+      fail "build/initrd/init contiene fallback fail-open removable || echo 0"
     else
-      fail "busybox ash -n build/initrd/init"
+      pass "build/initrd/init usa removable fail-closed en rutas SATA y USB"
     fi
   else
     warn "busybox no disponible para ash -n"
@@ -206,10 +214,12 @@ if [ -d "$ROOTFS" ] && [ -f "$ROOTFS/usr/local/bin/jeconas-panel" ]; then
   else
     fail "Falta sgdisk (paquete gdisk) en RootFS ARM"
   fi
-  if [ -f "$ROOTFS/etc/smartd.conf" ] && grep -Eq 'DEVICESCAN.*-i[[:space:]]+[0-9]{4}' "$ROOTFS/etc/smartd.conf"; then
-    fail "smartd.conf contiene directiva invalida -i 3600 (usar smartd_opts en /etc/default/smartmontools)"
-  else
+  if [ -f "$ROOTFS/etc/smartd.conf" ] && grep -Eq 'DEVICESCAN.*-i[[:space:]]+[0-9]+' "$ROOTFS/etc/smartd.conf"; then
+    fail "smartd.conf contiene directiva invalida -i <N> (usar smartd_opts en /etc/default/smartmontools)"
+  elif [ -f "$ROOTFS/etc/smartd.conf" ]; then
     pass "smartd.conf valido en RootFS ARM"
+  else
+    fail "Falta smartd.conf en RootFS ARM"
   fi
   if python3 - "$TOP" "$ROOTFS" <<'PY' >/tmp/jn_svc.log 2>&1
 import glob, os, re, sys
@@ -272,6 +282,30 @@ PY
     fail "Fallo validando servicios systemd/configs en RootFS:"
     cat /tmp/jn_svc.log || true
   fi
+  if [ -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/90jeconas-nodoc" ] || [ ! -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/01-jeconas-nodoc" ]; then
+    fail "Config dpkg nodoc inválida en RootFS (debe existir 01-jeconas-nodoc y NO 90jeconas-nodoc)"
+  else
+    pass "Config dpkg 01-jeconas-nodoc correcta en RootFS"
+  fi
+  if [ "$JN_HDR_VERSION" = "7.0.0" ]; then
+    pass "JN_HDR_VERSION fijo en 7.0.0"
+  else
+    fail "JN_HDR_VERSION debe permanecer en 7.0.0 (actual: $JN_HDR_VERSION)"
+  fi
+  if arm-linux-gnueabihf-gcc -Os -Wall -Wextra -Werror -static -o /tmp/jn_initrd_chk "$TOP/initrd/jeconas-initrd-web.c" 2>/tmp/jn_c.log; then
+    rm -f /tmp/jn_initrd_chk /tmp/jn_c.log
+    pass "initrd/jeconas-initrd-web.c compila limpio (-Wall -Wextra -Werror)"
+  else
+    fail "initrd/jeconas-initrd-web.c falló compilación:"
+    cat /tmp/jn_c.log || true
+    rm -f /tmp/jn_initrd_chk /tmp/jn_c.log
+  fi
+  bad_own=$(find "$ROOTFS/lib/modules" "$ROOTFS/usr/local/bin" "$ROOTFS/usr/local/sbin" "$ROOTFS/usr/share/jeconas" \( ! -uid 0 -o ! -gid 0 \) 2>/dev/null | head -n 5 || true)
+  if [ -z "$bad_own" ]; then
+    pass "Propiedad root:root verificada en módulos, binarios y assets"
+  else
+    fail "Archivos con UID/GID != 0:0 en RootFS: $bad_own"
+  fi
 else
   warn "RootFS no ensamblado todavía (ejecutar scripts/03-rootfs-assemble.sh)"
 fi
@@ -290,9 +324,11 @@ if [ -d "$PAYLOAD" ]; then
       else
         fail "$label EXCEDE límite NAND: $sz > $max bytes"
       fi
+    else
+      fail "$label ausente en $PAYLOAD ($path)"
     fi
   }
-  check_limit "$PAYLOAD/uImage" "$KERNEL_MAX" "uImage"
+  check_limit "$PAYLOAD/kernel" "$KERNEL_MAX" "kernel"
   check_limit "$PAYLOAD/initrd.gz" "$INITRD_MAX" "initrd.gz"
   check_limit "$PAYLOAD/root.tlz" "$ROOTTLZ_MAX" "root.tlz"
 else
@@ -302,13 +338,15 @@ fi
 FW_DIR="/mnt/y/JecoNAS OS/firmware"
 APP_WIN_DIR="/mnt/y/JecoNAS OS/apps/windows"
 if [ -f "$FW_DIR/SHA256SUMS.txt" ]; then
-  if python3 - "$FW_DIR" "$APP_WIN_DIR" <<'PY' >/tmp/jn_sha.log 2>&1
+  if python3 - "$FW_DIR" "$APP_WIN_DIR" "$JN_VERSION" "$WIN_DRV_SHA" "$WIN_RD_SHA" <<'PY' >/tmp/jn_sha.log 2>&1
 import hashlib, sys
 from pathlib import Path
 
 fw_dir = Path(sys.argv[1])
 app_dir = Path(sys.argv[2])
+ver, want_drv, want_rd = sys.argv[3], sys.argv[4].lower(), sys.argv[5].lower()
 bad = False
+seen = {}
 for raw in (fw_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
     line = raw.strip()
     if not line:
@@ -329,11 +367,30 @@ for raw in (fw_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     got = h.hexdigest().lower()
+    seen[fname] = got
     if got != expected:
         print(f"{fname}: MISMATCH (got {got}, expected {expected})")
         bad = True
     else:
         print(f"{fname}: OK")
+for req in [
+    f"JecoNAS-{ver}-arm.img",
+    f"JecoNAS-{ver}-amd64.jup",
+    f"JecoNAS-{ver}-amd64.iso",
+    f"JecoNAS-{ver}-RN104-USB-Recovery.zip",
+    "JecoNAS-Finder.exe",
+    "JecoNAS-RustDesk-Setup.exe",
+    "JecoNAS-Sync-Setup.exe",
+]:
+    if req not in seen:
+        print(f"REQUIRED_MISSING_IN_SHA256SUMS: {req}")
+        bad = True
+if seen.get("JecoNAS-Sync-Setup.exe") != want_drv:
+    print("WIN_DRV_SHA mismatch vs config.env")
+    bad = True
+if seen.get("JecoNAS-RustDesk-Setup.exe") != want_rd:
+    print("WIN_RD_SHA mismatch vs config.env")
+    bad = True
 sys.exit(1 if bad else 0)
 PY
   then
@@ -350,5 +407,5 @@ echo ""
 echo "================================================================="
 echo " RESULTADO AUDITORÍA: $FAILS fallo(s), $WARNS aviso(s)"
 echo "================================================================="
-rm -f /tmp/jn_test.log /tmp/jn_js.log /tmp/jn_priv.log /tmp/jn_sast.log /tmp/jn_sha.log
+rm -f /tmp/jn_test.log /tmp/jn_js.log /tmp/jn_priv.log /tmp/jn_sast.log /tmp/jn_sha.log /tmp/jn_svc.log
 [ "$FAILS" -eq 0 ]

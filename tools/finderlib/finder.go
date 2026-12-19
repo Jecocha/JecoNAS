@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -356,7 +359,11 @@ func DiscoverAll(timeout time.Duration) []NASDevice {
 func PingHostOnce(ip string) (bool, int) {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = hiddenCommand("ping.exe", "-n", "1", "-w", "900", ip)
+		pingExe := "ping.exe"
+		if sr := strings.TrimSpace(os.Getenv("SystemRoot")); sr != "" {
+			pingExe = filepath.Join(sr, "System32", "ping.exe")
+		}
+		cmd = hiddenCommand(pingExe, "-n", "1", "-w", "900", ip)
 	} else {
 		cmd = hiddenCommand("ping", "-c", "1", "-W", "1", ip)
 	}
@@ -454,7 +461,7 @@ func LatestGitHubVersion() string {
 		return ""
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "JecoNAS-Finder/1.0")
+	req.Header.Set("User-Agent", "JecoNAS-Finder/1.16.3")
 	resp, err := cli.Do(req)
 	var tag string
 	if err == nil {
@@ -465,7 +472,7 @@ func LatestGitHubVersion() string {
 				Draft      bool   `json:"draft"`
 				Prerelease bool   `json:"prerelease"`
 			}
-			if json.NewDecoder(resp.Body).Decode(&rel) == nil && !rel.Draft && !rel.Prerelease {
+			if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&rel) == nil && !rel.Draft && !rel.Prerelease {
 				clean := strings.TrimPrefix(strings.TrimSpace(rel.TagName), "v")
 				if _, ok := parseSemVerTriple(clean); ok {
 					tag = clean

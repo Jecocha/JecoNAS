@@ -145,7 +145,7 @@ func lcdMountedVolumes() []Volume {
 		if len(f) < 3 {
 			continue
 		}
-		mp, fstype := f[1], f[2]
+		mp, fstype := filepath.Clean(unescapeProcMountPath(f[1])), strings.ToLower(f[2])
 		if mp == "/" || mp == "/mnt/usb-backup" || mp == "/mnt/usb-backup-job" || seen[mp] {
 			continue
 		}
@@ -160,29 +160,42 @@ func lcdMountedVolumes() []Volume {
 		sz := st.Blocks * uint64(st.Bsize)
 		av := st.Bavail * uint64(st.Bsize)
 		us := sz - st.Bfree*uint64(st.Bsize)
-		vs = append(vs, Volume{Source: f[0], Dev: filepath.Base(f[0]), Mount: mp, Mounted: true, Size: sz, Used: us, Avail: av})
+		vs = append(vs, Volume{Source: f[0], Dev: filepath.Base(f[0]), Mount: mp, Fstype: fstype, IsBtrfs: fstype == "btrfs", Mounted: true, Size: sz, Used: us, Avail: av})
 	}
 	return vs
 }
 
-func buildTempsFrame() LCDFrame {
-	ts := temps()
+func buildTempsFrameFrom(ts []Temp, fanRPM int) LCDFrame {
 	var cpuC float64
 	var hds []string
 	for _, t := range ts {
-		if strings.Contains(strings.ToLower(t.Name), "armada") || strings.Contains(t.Src, "thermal") {
-			cpuC = t.C
-		} else {
+		if t.C <= 0 || t.C > 130 {
+			continue
+		}
+		nm := strings.ToLower(strings.TrimSpace(t.Name))
+		sr := strings.ToLower(strings.TrimSpace(t.Src))
+		if strings.HasPrefix(nm, "sata") || strings.Contains(nm, "drivetemp") || strings.Contains(sr, "drivetemp") || strings.Contains(nm, "nvme") {
 			hds = append(hds, fmt.Sprintf("%.0f", t.C))
+			continue
+		}
+		if strings.Contains(nm, "armada") || strings.Contains(nm, "thermal") || strings.Contains(nm, "coretemp") ||
+			strings.Contains(nm, "k10temp") || strings.Contains(nm, "cpu") || strings.Contains(nm, "soc") ||
+			strings.Contains(nm, "acpitz") || strings.HasPrefix(sr, "thermal_zone") || strings.Contains(sr, "thermal") {
+			if t.C > cpuC {
+				cpuC = t.C
+			}
 		}
 	}
-	fan := readFan()
-	l1 := fmt.Sprintf("CPU:%.0fC F:%d", cpuC, fan.RPM)
+	l1 := fmt.Sprintf("CPU:%.0fC F:%d", cpuC, fanRPM)
 	l2 := "HD: --"
 	if len(hds) > 0 {
 		l2 = "HD:" + strings.Join(hds, " ") + "C"
 	}
 	return LCDFrame{ID: "temps", Line1: lcdClean(l1), Line2: lcdClean(l2)}
+}
+
+func buildTempsFrame() LCDFrame {
+	return buildTempsFrameFrom(temps(), readFan().RPM)
 }
 
 func buildCarouselFrames(cfg LCDConfig) []LCDFrame {
@@ -550,9 +563,9 @@ func executeButtonAction(action string, cfg ButtonConfig, isTest bool) (string, 
 			mp = "/data"
 		}
 		name := "btn-" + time.Now().Format("20060102-150405")
-		if !mountedVolume(mp) {
-			lcdFlashMessage("Snapshot ERROR", "Sin vol "+mp, 8*time.Second)
-			return "", bad("volumen no montado: %s", mp)
+		if !mountedBtrfsVolume(mp) {
+			lcdFlashMessage("Snapshot ERROR", "Sin Btrfs "+mp, 8*time.Second)
+			return "", bad("volumen Btrfs no montado: %s", mp)
 		}
 		if mock {
 			_ = mockSnapshotAction("create", mp, name)
@@ -774,9 +787,6 @@ func buttonEventLoop() {
 				target = d
 				break
 			}
-		}
-		if target == "" && len(devs) > 0 {
-			target = devs[0]
 		}
 		if target == "" {
 			time.Sleep(10 * time.Second)
@@ -1029,7 +1039,7 @@ func postButtonTest(r *http.Request) (any, error) {
 	}
 	raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err := json.Unmarshal(raw, &req); err != nil {
-		return nil, bad("JSON invalido: %v", err)
+		return nil, bad("JSON inválido: %v", err)
 	}
 	cfg := loadButtonConfig()
 	// Permitir probar los valores actuales del formulario aunque aún no se hayan guardado

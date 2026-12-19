@@ -44,13 +44,15 @@ APT::Install-Recommends "false";
 APT::Install-Suggests "false";
 Acquire::Languages "none";
 EOF
-cat > "$BASE/etc/dpkg/dpkg.cfg.d/90jeconas-nodoc" <<'EOF'
+cat > "$BASE/etc/dpkg/dpkg.cfg.d/01-jeconas-nodoc" <<'EOF'
 path-exclude=/usr/share/doc/*
 path-include=/usr/share/doc/*/copyright
 path-exclude=/usr/share/man/*
 path-exclude=/usr/share/info/*
 path-exclude=/usr/share/lintian/*
 path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/es*
+path-include=/usr/share/locale/en*
 path-include=/usr/share/locale/locale.alias
 path-exclude=/usr/share/groff/*
 path-exclude=/usr/share/linda/*
