@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const clientVersion = "1.16.3"
+const clientVersion = "2.0.1"
 
 var (
 	latestClientVer string

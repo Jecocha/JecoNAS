@@ -12,7 +12,7 @@ let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
-let currentVersion = '1.16.3';
+let currentVersion = '2.0.1';
 let currentHostname = 'jeconas';
 function updatePageTitle(ver, host) {
   if (ver) currentVersion = ver;

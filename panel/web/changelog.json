@@ -8,6 +8,38 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "2.0.1",
+      "type": "patch",
+      "date": "2026-12-20",
+      "title": "Sincronización de Changelog web v2.0.0/v2.0.1 y columna MAC en Finder de JecoNAS Sync",
+      "changes": [
+        "Historial de cambios integrado en el panel web actualizado con las entradas v2.0.0 y v2.0.1 y regenerado CHANGELOG.md mediante scripts/gen-changelog.py.",
+        "Columna MAC añadida en la tabla Buscar NAS (Finder) de JecoNAS Sync para Windows (paridad con JecoNAS Finder).",
+        "Cliente Windows JecoNAS Sync (JecoNAS-Sync-Setup.exe) recompilado y sincronizado en v2.0.1."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
+      "version": "2.0.0",
+      "type": "major",
+      "date": "2026-12-20",
+      "title": "Mainline U-Boot 2027.01-rc3 en RN104 (transición fail-closed mtd0) y pulidos visuales/UX",
+      "changes": [
+        "Bootloader moderno en ReadyNAS RN104 (U-Boot 2027.01-rc3 validado en hardware real desde arranque en frío 0 V por NAND): 5 correcciones upstream Armada 370/RN104 (orion-timer 18.75 MHz, mvtwsi t_BUF, NAND Hynix 0xf1ad, PHY USB 2.0/3.0 y GE0_PUP_EN | GE1_PUP_EN en cpu.c, cpuidle.off=1 en bootargs), mvneta_port_power_up() + inicialización de PHY eth0 (0x01410e90) en EVT_LAST_STAGE_INIT para arranque directo sin pasar por ping, pantalla LCD HD44780 (JecoNAS U-Boot / Booting...), control PWM inicial g762, bootdelay=2, mkimage -a 0x00800000 -e 0x00800000 + realineación BootROM 1.08 (0x014000) y utilidad nativa Windows kwboot_win para recuperación por UART TTL.",
+        "Imagen única de transición (JN_HDR_VERSION=7.0.0 fijo para compatibilidad directa desde ReadyNAS OS 6.10.10 o JecoNAS 1.x): la Fase 7 del initrd actualiza /dev/mtd0 de forma fail-closed e idempotente (comprobación de modelo/geometría, verificación MD5 compatible con BusyBox 1.24.1, backup obligatorio de mtd0 en /var/backups/mtd0-factory-backup.bin, lectura de verificación bit a bit con reintento y rescue_shell ante fallo), preservando intacto /dev/mtd1 (ethaddr/eth1addr/SerialNum/UUID).",
+        "Pulidos visuales y UX: tabla SATA de 12 columnas compactada en <= 1200px; white-space: nowrap y flex-wrap en botones de Red y Energía; min-width y etiquetas sin salto en Política automática y selectores de frecuencia/día en Actualizaciones y Firmware; mejor espaciado de columnas y ancho del selector .japp en Apps; estado inicial Cargando... en Zona Horaria; nota orientativa de JecoNAS Mirror cuando JecoNAS Sync está desactivado."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "1.16.3",
       "type": "patch",
       "date": "2026-12-19",
