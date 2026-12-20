@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **2.0.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Fix escritura mtd0 (DTB read-only) y arranque seguro de Fase 7 en RN104 |
 | **2.0.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Sincronización de Changelog web v2.0.0/v2.0.1 y columna MAC en Finder de JecoNAS Sync |
 | **2.0.0** | `MAJOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Mainline U-Boot 2027.01-rc3 en RN104 (transición fail-closed mtd0) y pulidos visuales/UX |
 | **1.16.3** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-19 | Auditoría integral v1.16.2: seguridad, paridad x86-64, Boot Menu LCD, UX y clientes Windows v1.16.3 |
@@ -47,6 +48,11 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v2.0.2 — Fix escritura mtd0 (DTB read-only) y arranque seguro de Fase 7 en RN104 (2026-12-20)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Eliminada la propiedad read-only de partition@0 (u-boot / mtd0) en el DTB del kernel RN104 (scripts/02-kernel.sh y uImage) para permitir la transición automática desde JecoNAS 1.x / ReadyNAS OS 6.
+- Fase 7 del initrd endurecida: si mtd0 no es escribible pero permanece intacto (mismo MD5), registra aviso y continúa el arranque normal en lugar de entrar en modo rescate (rescue_shell queda reservado solo a fallos tras escritura).
 
 ## v2.0.1 — Sincronización de Changelog web v2.0.0/v2.0.1 y columna MAC en Finder de JecoNAS Sync (2026-12-20)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

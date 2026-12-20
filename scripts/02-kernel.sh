@@ -103,6 +103,8 @@ DTB=arch/arm/boot/dts/marvell/$DTB_NAME
 rm -rf "$BUILD/kmods"; mkdir -p "$BUILD/kmods"
 make -s modules_install INSTALL_MOD_PATH="$BUILD/kmods" INSTALL_MOD_STRIP=1 >/dev/null
 rm -f "$BUILD/kmods/lib/modules/$KREL/build" "$BUILD/kmods/lib/modules/$KREL/source"
+# Permitir transicion fail-closed de U-Boot (mtd0) desde initrd v2.x
+fdtput -d "$DTB" /soc/internal-regs/nand-controller@d0000/nand@0/partitions/partition@0 read-only 2>/dev/null || true
 cp "$DTB" "$KSRC_DIR/$DTB_NAME"
 cp System.map "$KSRC_DIR/System.map-$KREL"
 

@@ -1192,19 +1192,29 @@ if grep -qi "ReadyNAS 104" /proc/device-tree/model 2>/dev/null && grep -Eq '^mtd
                         log_msg "AVISO: intento $_try de flasheo mtd0 fallo"
                     done
                     if [ "$UB_OK" -ne 1 ]; then
+                        UB_AFTER_MD5=$(read_mtd0_md5 "$UB_SZ" || true)
+                        if [ -n "$UB_CUR_MD5" ] && [ "$UB_AFTER_MD5" = "$UB_CUR_MD5" ]; then
+                            log_msg "AVISO U-Boot mtd0: no se pudo escribir (mtd0 intacto, md5=$UB_AFTER_MD5); continuando arranque normal"
+                            mkdir -p /sysroot/var/log
+                            cat "$LOG" >> /sysroot/var/log/jeconas-initrd.log 2>/dev/null || true
+                            sync
+                        else
+                            mkdir -p /sysroot/var/log
+                            cat "$LOG" >> /sysroot/var/log/jeconas-initrd.log 2>/dev/null || true
+                            sync
+                            rescue_shell "ERR mtd0 U-Boot" "Usa kwboot UART" "fwerror"
+                        fi
+                    fi
+                    if [ "$UB_OK" -eq 1 ]; then
+                        log_msg "U-Boot RN104 actualizado y verificado OK; reiniciando"
                         mkdir -p /sysroot/var/log
                         cat "$LOG" >> /sysroot/var/log/jeconas-initrd.log 2>/dev/null || true
                         sync
-                        rescue_shell "ERR mtd0 U-Boot" "Usa kwboot UART" "fwerror"
+                        umount /sysroot 2>/dev/null || true
+                        lcd_msg "U-Boot OK!" "Reiniciando..."
+                        sleep 2
+                        reboot -f
                     fi
-                    log_msg "U-Boot RN104 actualizado y verificado OK; reiniciando"
-                    mkdir -p /sysroot/var/log
-                    cat "$LOG" >> /sysroot/var/log/jeconas-initrd.log 2>/dev/null || true
-                    sync
-                    umount /sysroot 2>/dev/null || true
-                    lcd_msg "U-Boot OK!" "Reiniciando..."
-                    sleep 2
-                    reboot -f
                 fi
             fi
         fi

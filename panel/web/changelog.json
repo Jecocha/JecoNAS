@@ -8,6 +8,21 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "2.0.2",
+      "type": "patch",
+      "date": "2026-12-20",
+      "title": "Fix escritura mtd0 (DTB read-only) y arranque seguro de Fase 7 en RN104",
+      "changes": [
+        "Eliminada la propiedad read-only de partition@0 (u-boot / mtd0) en el DTB del kernel RN104 (scripts/02-kernel.sh y uImage) para permitir la transición automática desde JecoNAS 1.x / ReadyNAS OS 6.",
+        "Fase 7 del initrd endurecida: si mtd0 no es escribible pero permanece intacto (mismo MD5), registra aviso y continúa el arranque normal en lugar de entrar en modo rescate (rescue_shell queda reservado solo a fallos tras escritura)."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "2.0.1",
       "type": "patch",
       "date": "2026-12-20",
