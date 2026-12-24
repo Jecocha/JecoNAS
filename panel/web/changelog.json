@@ -8,6 +8,24 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "2.1.1",
+      "type": "patch",
+      "date": "2026-12-24",
+      "title": "Fixes matriz QA KVM x86-64: protección biosgrub/ESP, partman Modo 3, networkd y md0",
+      "changes": [
+        "Seguridad de almacenamiento: freeDevices() oculta ahora particiones de arranque GPT BIOS boot (biosgrub 1 MiB), EFI System y particiones pequeñas (<8 MiB) en discos de sistema para impedir sobrescribir GRUB desde el panel en BIOS Legacy.",
+        "Almacenamiento: volumes() filtra particiones ESP secundarias desmontadas (PARTTYPE EFI / EFI2) en Modos 2 y 3 UEFI y deduplica entradas /dev/mdX repetidas en el campo devices de volúmenes Btrfs sobre mdadm.",
+        "Instalador x86-64: preseed partman-basicmethods/method_only=false en amd64-disk-wizard.sh para suprimir el aviso manual por disco en Modo 3 (Estilo RN104); etiqueta dinámica 'GRUB BIOS en ambos' vs 'ESP/GRUB en ambos' en Modo 2.",
+        "Sistema x86-64: desactivación/enmascaramiento de systemd-networkd-wait-online.service en scripts/amd64-01-payload.sh para eliminar el fallo por timeout de 120 s cuando la red ya está operativa.",
+        "Salud OS: getOSBootHealth() prioriza ahora arrays degradados y md0 (/) sobre md1 (swap) independientemente del orden en /proc/mdstat."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "2.1.0",
       "type": "minor",
       "date": "2026-12-24",

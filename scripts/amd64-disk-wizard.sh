@@ -273,7 +273,11 @@ while true; do
         SELECTED="$(echo "$RET" | tr -d ',')"
         [ -n "$SELECTED" ] || continue
     elif [ "$MODE" = "raid1" ]; then
-        MODE_LABEL="2 unidades en RAID 1 solo para OS (/dev/md0 + swap 2 GB + ESP/GRUB en ambos)"
+        if [ -d /sys/firmware/efi ]; then
+            MODE_LABEL="2 unidades en RAID 1 solo para OS (/dev/md0 + swap 2 GB + ESP/GRUB en ambos)"
+        else
+            MODE_LABEL="2 unidades en RAID 1 solo para OS (/dev/md0 + swap 2 GB + GRUB BIOS en ambos)"
+        fi
         build_choices ""
         db_subst jeconas/pick_raid1_a CHOICES_C "$CHOICES_C"
         db_subst jeconas/pick_raid1_a CHOICES_TXT "$CHOICES_TXT"
@@ -563,4 +567,7 @@ dset partman/choose_partition finish
 dset partman/confirm true
 dset partman/confirm_nooverwrite true
 dset partman-basicfilesystems/no_swap false
+if [ "$MODE" = "rn104" ]; then
+    dset partman-basicmethods/method_only false
+fi
 dset mdadm/boot_degraded true

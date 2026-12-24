@@ -96,6 +96,8 @@ FallbackDNS=1.1.1.1 8.8.8.8
 RESEOF
 
 systemctl enable systemd-networkd.service systemd-networkd.socket systemd-resolved.service
+systemctl disable systemd-networkd-wait-online.service >/dev/null 2>&1 || true
+systemctl mask systemd-networkd-wait-online.service >/dev/null 2>&1 || true
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 echo "=== [JecoNAS \${JN_VERSION}] Instalando servicios systemd JecoNAS ==="

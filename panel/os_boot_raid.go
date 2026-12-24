@@ -31,6 +31,37 @@ type OSBootHealth struct {
 	NeedsAction bool   `json:"needsAction"`
 }
 
+func selectOSBootArray(arrays []MdArray) (*MdArray, bool) {
+	var first, md0, degradedArr *MdArray
+	anyDegraded := false
+	for i := range arrays {
+		a := &arrays[i]
+		if !isSystemArray(a.Name) {
+			continue
+		}
+		if first == nil {
+			first = a
+		}
+		if a.Name == "md0" {
+			md0 = a
+		}
+		if strings.Contains(a.Status, "_") {
+			anyDegraded = true
+			if degradedArr == nil || a.Name == "md0" {
+				degradedArr = a
+			}
+		}
+	}
+	switch {
+	case degradedArr != nil:
+		return degradedArr, true
+	case md0 != nil:
+		return md0, anyDegraded
+	default:
+		return first, anyDegraded
+	}
+}
+
 func getOSBootHealth() OSBootHealth {
 	h := OSBootHealth{
 		Arch: runtime.GOARCH,
@@ -38,17 +69,12 @@ func getOSBootHealth() OSBootHealth {
 	if mock {
 		return h
 	}
-	for _, a := range parseMdstat() {
-		if isSystemArray(a.Name) {
-			h.MDDevice = a.Name
-			h.MDLevel = a.Level
-			h.MDState = a.State
-			h.MDStatus = a.Status
-			if strings.Contains(a.Status, "_") {
-				h.MDDegraded = true
-			}
-			break
-		}
+	if primary, degraded := selectOSBootArray(parseMdstat()); primary != nil {
+		h.MDDevice = primary.Name
+		h.MDLevel = primary.Level
+		h.MDState = primary.State
+		h.MDStatus = primary.Status
+		h.MDDegraded = degraded
 	}
 	if runtime.GOARCH == "amd64" {
 		if _, err := os.Stat("/sys/firmware/efi"); err == nil {

@@ -58,12 +58,23 @@ type lsblkDev struct {
 	Fstype     string      `json:"fstype"`
 	Label      string      `json:"label"`
 	UUID       string      `json:"uuid"`
+	Parttype   string      `json:"parttype"`
 	Mountpoint string      `json:"mountpoint"`
 	Children   []lsblkDev  `json:"children"`
 }
 
+func isSystemBootParttype(pt string) bool {
+	switch strings.ToLower(strings.TrimSpace(pt)) {
+	case "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", // GPT EFI System Partition
+		"21686148-6449-6e6f-744e-656564454649", // GPT BIOS boot partition (biosgrub)
+		"0xef", "ef":                           // MBR EFI System Partition
+		return true
+	}
+	return false
+}
+
 func lsblk() []lsblkDev {
-	out, err := run("lsblk", "-J", "-b", "-o", "NAME,KNAME,SIZE,MODEL,SERIAL,TYPE,TRAN,HCTL,ROTA,DISC-GRAN,DISC-MAX,FSTYPE,LABEL,UUID,MOUNTPOINT", "-e", "1,7,31,179")
+	out, err := run("lsblk", "-J", "-b", "-o", "NAME,KNAME,SIZE,MODEL,SERIAL,TYPE,TRAN,HCTL,ROTA,DISC-GRAN,DISC-MAX,FSTYPE,LABEL,UUID,PARTTYPE,MOUNTPOINT", "-e", "1,7,31,179")
 	if err != nil {
 		return nil
 	}
@@ -643,16 +654,26 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 					walk(d.Children, tran, trimOK)
 					continue
 				}
-				// Omitir particiones EFI pequeñas no montadas
-				if fst == "vfat" && strings.EqualFold(d.Label, "EFI") && d.Mountpoint == "" {
+				// Omitir particiones EFI / BIOS boot no montadas (incluidas ESP secundarias en espejo)
+				if isSystemBootParttype(d.Parttype) || (fst == "vfat" && (strings.EqualFold(d.Label, "EFI") || strings.EqualFold(d.Label, "EFI2")) && d.Mountpoint == "") {
 					walk(d.Children, tran, trimOK)
 					continue
 				}
 				if fst == "btrfs" && d.UUID != "" {
 					devPath := "/dev/" + d.Name
 					if idx, ok := idxByUUID[d.UUID]; ok {
-						// En JBOD Btrfs multi-disco, lsblk solo informa mountpoint en uno de los miembros
-						vs[idx].Devices = append(vs[idx].Devices, devPath)
+						// En JBOD Btrfs multi-disco, lsblk solo informa mountpoint en uno de los miembros;
+						// en arrays mdadm el mismo /dev/mdX aparece bajo cada partición esclava.
+						dup := false
+						for _, existing := range vs[idx].Devices {
+							if existing == devPath {
+								dup = true
+								break
+							}
+						}
+						if !dup {
+							vs[idx].Devices = append(vs[idx].Devices, devPath)
+						}
 						if trimOK {
 							vs[idx].TrimSupported = true
 						}
@@ -1000,20 +1021,27 @@ func freeDevicesFrom(allDevs []lsblkDev) []H {
 			inMd[d.Name] = true
 		}
 	}
-	var walk func(ds []lsblkDev)
-	walk = func(ds []lsblkDev) {
+	var walk func(ds []lsblkDev, parentIsSystem bool)
+	walk = func(ds []lsblkDev, parentIsSystem bool) {
 		for _, d := range ds {
+			isSys := parentIsSystem || (d.Type == "disk" && deviceHasSystemMount(d))
 			if (d.Type == "disk" || d.Type == "part") && isBlockDiskName(d.Name) && len(d.Children) == 0 && d.Fstype == "" && d.Mountpoint == "" && !inMd[d.Name] {
-				if d.Type == "disk" && deviceHasSystemMount(d) {
+				if d.Type == "disk" && isSys {
+					continue
+				}
+				if d.Type == "part" && isSystemBootParttype(d.Parttype) {
 					continue
 				}
 				sz, _ := d.Size.Int64()
+				if d.Type == "part" && isSys && sz < 8<<20 {
+					continue
+				}
 				out = append(out, H{"name": d.Name, "size": sz, "type": d.Type, "model": strings.TrimSpace(d.Model)})
 			}
-			walk(d.Children)
+			walk(d.Children, isSys)
 		}
 	}
-	walk(allDevs)
+	walk(allDevs, false)
 	out = append(out, unallocatedSystemDisksFrom(allDevs)...)
 	return out
 }
@@ -2477,7 +2505,8 @@ func postDiskWipe(r *http.Request) (any, error) {
 	if !reDevOrPart.MatchString(req.Dev) {
 		return nil, bad("dispositivo inválido")
 	}
-	if isSystemDisk(req.Dev) {
+	baseDev := baseBlockName(req.Dev)
+	if isSystemDisk(req.Dev) || isSystemDisk(baseDev) {
 		return nil, bad("%s es un dispositivo del sistema y está protegido contra borrado", req.Dev)
 	}
 	if req.Confirm != req.Dev {
@@ -2504,6 +2533,9 @@ func postDiskWipe(r *http.Request) (any, error) {
 	if !mock {
 		var checkBusy func(d lsblkDev) error
 		checkBusy = func(d lsblkDev) error {
+			if d.Type == "part" && isSystemBootParttype(d.Parttype) {
+				return bad("%s es una partición de arranque protegida contra borrado", d.Name)
+			}
 			if d.Mountpoint != "" {
 				return bad("%s está montado en %s; desmóntalo antes de limpiar", d.Name, d.Mountpoint)
 			}
@@ -2519,12 +2551,21 @@ func postDiskWipe(r *http.Request) (any, error) {
 			}
 			return nil
 		}
-		for _, d := range lsblk() {
-			if d.Name == req.Dev {
-				if err := checkBusy(d); err != nil {
-					return nil, err
+		var findAndCheck func(ds []lsblkDev) error
+		findAndCheck = func(ds []lsblkDev) error {
+			for _, d := range ds {
+				if d.Name == req.Dev {
+					if err := checkBusy(d); err != nil {
+						return err
+					}
+				} else if err := findAndCheck(d.Children); err != nil {
+					return err
 				}
 			}
+			return nil
+		}
+		if err := findAndCheck(lsblk()); err != nil {
+			return nil, err
 		}
 	}
 	if mock {

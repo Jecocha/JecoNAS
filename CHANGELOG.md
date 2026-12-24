@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **2.1.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-24 | Fixes matriz QA KVM x86-64: protección biosgrub/ESP, partman Modo 3, networkd y md0 |
 | **2.1.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-24 | Nuevo asistente TUI de discos x86-64, Docker/Compose (x86-64), WoL, backup automático y PWA |
 | **2.0.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Fix escritura mtd0 (DTB read-only) y arranque seguro de Fase 7 en RN104 |
 | **2.0.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Sincronización de Changelog web v2.0.0/v2.0.1 y columna MAC en Finder de JecoNAS Sync |
@@ -49,6 +50,14 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v2.1.1 — Fixes matriz QA KVM x86-64: protección biosgrub/ESP, partman Modo 3, networkd y md0 (2026-12-24)
+- **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Seguridad de almacenamiento: freeDevices() oculta ahora particiones de arranque GPT BIOS boot (biosgrub 1 MiB), EFI System y particiones pequeñas (<8 MiB) en discos de sistema para impedir sobrescribir GRUB desde el panel en BIOS Legacy.
+- Almacenamiento: volumes() filtra particiones ESP secundarias desmontadas (PARTTYPE EFI / EFI2) en Modos 2 y 3 UEFI y deduplica entradas /dev/mdX repetidas en el campo devices de volúmenes Btrfs sobre mdadm.
+- Instalador x86-64: preseed partman-basicmethods/method_only=false en amd64-disk-wizard.sh para suprimir el aviso manual por disco en Modo 3 (Estilo RN104); etiqueta dinámica 'GRUB BIOS en ambos' vs 'ESP/GRUB en ambos' en Modo 2.
+- Sistema x86-64: desactivación/enmascaramiento de systemd-networkd-wait-online.service en scripts/amd64-01-payload.sh para eliminar el fallo por timeout de 120 s cuando la red ya está operativa.
+- Salud OS: getOSBootHealth() prioriza ahora arrays degradados y md0 (/) sobre md1 (swap) independientemente del orden en /proc/mdstat.
 
 ## v2.1.0 — Nuevo asistente TUI de discos x86-64, Docker/Compose (x86-64), WoL, backup automático y PWA (2026-12-24)
 - **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
