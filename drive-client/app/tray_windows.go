@@ -38,8 +38,11 @@ const (
 	menuOpenUI      = 1001
 	menuSyncNow     = 1002
 	menuTogglePause = 1003
-	menuFindNAS     = 1005
 	menuQuit        = 1004
+	menuFindNAS     = 1005
+	menuOpenPanel   = 1006
+	menuOpenSMB     = 1007
+	menuWakeNAS     = 1008
 )
 
 var (
@@ -200,6 +203,15 @@ func showTrayMenu(hwnd syscall.Handle) {
 	}
 	addItem(menuOpenUI, "Abrir JecoNAS Sync")
 	addItem(menuFindNAS, "Buscar NAS en la red")
+	host, mac := configuredNASHostAndMAC()
+	if host != "" {
+		addItem(menuOpenPanel, "Abrir Panel Web ("+host+")")
+		addItem(menuOpenSMB, "Abrir carpeta SMB (\\\\"+host+")")
+	}
+	if mac != "" {
+		addItem(menuWakeNAS, "Despertar NAS (WoL)")
+	}
+	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	addItem(menuSyncNow, "Sincronizar ahora")
 	if isPaused() {
 		addItem(menuTogglePause, "Reanudar sincronización")
@@ -238,13 +250,37 @@ func trayWndProc(hwnd syscall.Handle, umsg uint32, wParam, lParam uintptr) uintp
 			openBrowser(localUIURL)
 		case menuFindNAS:
 			openBrowser(localUIURL + "#finder")
+		case menuOpenPanel:
+			cfgMu.Lock()
+			srvURL := appCfg.ServerURL
+			cfgMu.Unlock()
+			if clean, err := normalizeServerURL(srvURL); err == nil {
+				_ = finderlib.OpenDefaultBrowser(clean)
+			}
+		case menuOpenSMB:
+			host, _ := configuredNASHostAndMAC()
+			if host != "" {
+				_ = finderlib.OpenSMB(host)
+			}
+		case menuWakeNAS:
+			_, mac := configuredNASHostAndMAC()
+			if mac != "" {
+				if err := finderlib.SendWakeOnLAN(mac); err == nil {
+					addLog("-", "INFO", mac, "Paquete Wake-on-LAN enviado desde la bandeja")
+				} else {
+					addLog("-", "ERROR", mac, "Error WoL: "+err.Error())
+				}
+			}
 		case menuSyncNow:
 			triggerSyncNow()
 		case menuTogglePause:
 			togglePause()
 		case menuQuit:
+			finderlib.CloseWindowByTitle(syncWindowTitle)
 			procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&trayNID)))
+			procDestroyWindow.Call(uintptr(hwnd))
 			procPostQuitMessage.Call(0)
+			go shutdownLocalUIAndExit()
 		}
 		return 0
 	case wmDestroy:

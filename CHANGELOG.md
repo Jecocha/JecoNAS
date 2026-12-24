@@ -12,6 +12,7 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 
 | Versión | Tipo SemVer | Plataformas | Fecha | Título |
 | :--- | :--- | :--- | :--- | :--- |
+| **2.1.0** | `MINOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-24 | Nuevo asistente TUI de discos x86-64, Docker/Compose (x86-64), WoL, backup automático y PWA |
 | **2.0.2** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Fix escritura mtd0 (DTB read-only) y arranque seguro de Fase 7 en RN104 |
 | **2.0.1** | `PATCH` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Sincronización de Changelog web v2.0.0/v2.0.1 y columna MAC en Finder de JecoNAS Sync |
 | **2.0.0** | `MAJOR` | RN104 (armhf), PC x86-64 (amd64) | 2026-12-20 | Mainline U-Boot 2027.01-rc3 en RN104 (transición fail-closed mtd0) y pulidos visuales/UX |
@@ -48,6 +49,15 @@ Política de versionado oficial: **MAJOR.MINOR.PATCH (SemVer 2.0)**
 | **1.0.2** | `PATCH` | RN104 (armhf) | 2026-11-26 | Flasheador NAND web propio en initrd con progreso en pantalla LCD |
 | **1.0.1** | `PATCH` | RN104 (armhf) | 2026-11-26 | Compatibilidad SMB Windows 11, WS-Discovery/mDNS y sincronización RTC con PC |
 | **1.0.0** | `MAJOR` | RN104 (armhf) | 2026-11-26 | Lanzamiento inicial JecoNAS (Debian 13 Trixie + Kernel 6.18 LTS) |
+
+## v2.1.0 — Nuevo asistente TUI de discos x86-64, Docker/Compose (x86-64), WoL, backup automático y PWA (2026-12-24)
+- **Tipo:** MINOR (x.Y.0 — Nuevas funciones) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)
+- Instalador x86-64: nuevo asistente TUI nativo debconf con detección universal (SATA/NVMe/SAS/IDE/USB/VirtIO), bloqueo fail-closed del medio de instalación (/cdrom, JECONAS_*), 3 modos (1 unidad OS, 2 unidades RAID 1 con ESP dual sincronizada, y estilo RN104 con espacio libre para datos), swap fija 2 GB + zram, preseed iperf3/start_daemon=false y confirmación explícita BORRAR vs INTACTOS.
+- Consola tty1 dinámica en x86-64 (jeconas-update-issue + hook if-up.d) mostrando modelo, IPs, URL HTTPS, volúmenes, RAID y estado de sincronización ESP dual; paridad de seguridad SSH deshabilitado por defecto hasta activarlo en el panel.
+- Gestor Docker / Docker Compose integrado (EXCLUSIVO x86-64, HTTP 501 y oculto en RN104 armhf): instalación 1-clic con data-root en volumen de datos, control de contenedores y logs, stacks Compose con 5 plantillas seguras (Jellyfin, Home Assistant, Pi-hole, Vaultwarden, Immich) e imágenes/prune.
+- Almacenamiento y mantenimiento: vigilancia de RAID 1 OS y ESP dual con botón de sincronización y alertas, sensores térmicos NVMe/coretemp/k10temp claros, asistente guiado paso a paso para reemplazo de disco RAID degradado y SMART programado respetando reposo (smartctl -n standby).
+- Panel web y clientes Windows v2.1.0: hostname visible en pestaña antes del login, PWA ligera (manifest.json + iconos), backup automático programado de configuración a volumen de datos con retención, canal Webhook JSON con firma HMAC-SHA256 anti-SSRF, presets rápidos 7/15/30d en papelera Samba, cierre limpio de ventana desde bandeja en JecoNAS Sync, refresco instantáneo de GitHub Releases (?force=1), Wake-on-LAN con NAS offline guardados, reconexión automática por MAC ante cambios DHCP y accesos rápidos en bandeja.
+- Auditoría: scripts/audit-release.sh ampliado con validación MBR 55 AA, El Torito BIOS+UEFI, preseed iperf3 y sintaxis/guardia fail-closed del asistente TUI de discos.
 
 ## v2.0.2 — Fix escritura mtd0 (DTB read-only) y arranque seguro de Fase 7 en RN104 (2026-12-20)
 - **Tipo:** PATCH (x.y.Z — Correcciones / Seguridad) · **Plataformas:** RN104 (armhf), PC x86-64 (amd64)

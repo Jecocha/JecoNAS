@@ -1292,11 +1292,12 @@ func handleConfigBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	_ = writeConfigBackupTarGz(w)
+}
 
+func writeConfigBackupTarGz(w io.Writer) error {
 	gz := gzip.NewWriter(w)
-	defer gz.Close()
 	tw := tar.NewWriter(gz)
-	defer tw.Close()
 
 	addFile := func(realPath, tarName string) {
 		info, err := os.Lstat(realPath)
@@ -1355,6 +1356,11 @@ func handleConfigBackup(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 	}
+	if err := tw.Close(); err != nil {
+		_ = gz.Close()
+		return err
+	}
+	return gz.Close()
 }
 
 func safeRestoreMode(clean string) os.FileMode {

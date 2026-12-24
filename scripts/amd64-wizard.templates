@@ -1,0 +1,88 @@
+Template: jeconas/no_disks
+Type: error
+Description: No se encontraron discos validos para instalar JecoNAS OS
+ No se detecto ningun disco disponible de al menos 16 GB excluyendo el medio
+ de instalacion protegido.
+ .
+ ${INFO}
+
+Template: jeconas/mode
+Type: select
+Choices-C: raid1, single, rn104
+Choices: 2 unidades en RAID 1 solo para OS (Recomendado), 1 unidad dedicada al OS, Estilo RN104 (RAID 1 OS en varios discos + resto libre)
+Default: raid1
+Description: Modo de particionado de JecoNAS OS ${VER}:
+ Elige como instalar JecoNAS OS. El medio de instalacion esta bloqueado y
+ protegido automaticamente. Swap fija de 2 GB + zram.
+ .
+ Discos detectados:
+ ${DISKS_TABLE}
+ .
+ ${PROTECTED_INFO}
+
+Template: jeconas/mode_single_only
+Type: select
+Choices-C: single
+Choices: 1 unidad dedicada al OS
+Default: single
+Description: Modo de particionado de JecoNAS OS ${VER}:
+ Solo hay 1 disco valido (>= 16 GB) disponible para instalar JecoNAS OS.
+ El medio de instalacion esta bloqueado y protegido automaticamente.
+ .
+ ${DISKS_TABLE}
+ .
+ ${PROTECTED_INFO}
+
+Template: jeconas/pick_single
+Type: select
+Choices-C: ${CHOICES_C}
+Choices: ${CHOICES_TXT}
+Description: Selecciona el disco dedicado al sistema operativo:
+ Solo se borra el disco seleccionado. El resto de unidades quedaran
+ INTACTAS para configurarlas despues desde el panel web.
+
+Template: jeconas/pick_raid1_a
+Type: select
+Choices-C: ${CHOICES_C}
+Choices: ${CHOICES_TXT}
+Description: RAID 1 OS — Selecciona el PRIMER disco de sistema:
+ Ambos discos tendran el sistema en espejo (/dev/md0), swap (/dev/md1) y
+ particion EFI/GRUB redundante. El resto de unidades quedaran INTACTAS.
+
+Template: jeconas/pick_raid1_b
+Type: select
+Choices-C: ${CHOICES_C}
+Choices: ${CHOICES_TXT}
+Description: RAID 1 OS — Selecciona el SEGUNDO disco de sistema:
+ Se emparejara en espejo RAID 1 con /dev/${FIRST_DISK}.
+
+Template: jeconas/pick_rn104
+Type: multiselect
+Choices-C: ${CHOICES_C}
+Choices: ${CHOICES_TXT}
+Description: Estilo RN104 — Selecciona 2 o mas discos para el RAID 1 del OS:
+ Se creara una particion OS (${OS_GB} GB en RAID 1), swap (2 GB en RAID 1)
+ y el espacio restante quedara libre para crear volumenes de datos desde
+ el panel web.
+
+Template: jeconas/need_two
+Type: error
+Description: Seleccion insuficiente
+ Este modo requiere seleccionar al menos 2 discos diferentes de 16 GB o mas.
+
+Template: jeconas/confirm
+Type: boolean
+Default: false
+Description: Confirmar particionado y BORRADO de discos seleccionados:
+ Modo: ${MODE_LABEL}
+ .
+ DISCOS QUE SE BORRARAN:
+ ${ERASE_LIST}
+ .
+ DISCOS INTACTOS (NO se tocaran):
+ ${KEEP_LIST}
+ .
+ ${WARNINGS}
+ ${PROTECTED_INFO}
+ .
+ ¿Deseas continuar y aplicar este esquema?

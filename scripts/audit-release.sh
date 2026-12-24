@@ -125,8 +125,8 @@ else
   fail "Integridad DOM / HTML en panel/web/"
 fi
 
-# Privacidad: cero rastros personales en archivos trackeados
-if git -C "$TOP" grep -nI -E 'COSAS_JESUS|PELICULAS_Y_SERIES|NAS_18TB|Movil-Phenom|jeronas|192\.168\.2\.' -- . ':!build' ':!build-amd64' ':!*.exe' ':!*.ico' ':!*.syso' ':!scripts/audit-release.sh' >/tmp/jn_priv.log 2>/dev/null; then
+# Privacidad: cero rastros personales en archivos trackeados y nuevos (untracked)
+if git -C "$TOP" grep --untracked -nI -E 'COSAS_JESUS|PELICULAS_Y_SERIES|NAS_18TB|Movil-Phenom|jeronas|192\.168\.2\.' -- . ':!build' ':!build-amd64' ':!*.exe' ':!*.ico' ':!*.syso' ':!scripts/audit-release.sh' >/tmp/jn_priv.log 2>/dev/null; then
   fail "Se encontraron posibles datos personales en archivos trackeados:"
   cat /tmp/jn_priv.log
 else
@@ -335,8 +335,51 @@ else
   warn "build/payload aún no generado"
 fi
 
+# Validación ISO x86-64 (El Torito BIOS+UEFI, MBR 55 AA) y preseed/TUI wizard
+if [ -f "$TOP/scripts/amd64-disk-wizard.sh" ]; then
+  if sh -n "$TOP/scripts/amd64-disk-wizard.sh" && grep -q '/cdrom' "$TOP/scripts/amd64-disk-wizard.sh" && grep -q 'JECONAS_' "$TOP/scripts/amd64-disk-wizard.sh"; then
+    pass "amd64-disk-wizard.sh sintaxis sh -n y guardia fail-closed (/cdrom, JECONAS_) OK"
+  else
+    fail "amd64-disk-wizard.sh inválido o sin guardia fail-closed del medio de instalación"
+  fi
+fi
+if grep -q 'iperf3 iperf3/start_daemon boolean false' "$TOP/scripts/amd64-01-payload.sh"; then
+  pass "preseed-common.cfg preconfigura iperf3/start_daemon boolean false"
+else
+  fail "falta preseed iperf3/start_daemon boolean false en scripts/amd64-01-payload.sh"
+fi
+
 FW_DIR="/mnt/j/Google Antigravity/JecoNAS OS/firmware"
 APP_WIN_DIR="/mnt/j/Google Antigravity/JecoNAS OS/apps/windows"
+ISO_FILE="$FW_DIR/JecoNAS-${JN_VERSION}-amd64.iso"
+if [ -f "$ISO_FILE" ]; then
+  if python3 - "$ISO_FILE" <<'PY' >/tmp/jn_iso.log 2>&1
+import sys
+with open(sys.argv[1], "rb") as f:
+    mbr = f.read(512)
+if len(mbr) < 512 or mbr[510:512] != b"\x55\xaa":
+    print("MBR signature 55 AA missing")
+    sys.exit(1)
+print("MBR 55 AA OK")
+PY
+  then
+    pass "ISO $JN_VERSION firma MBR 55 AA válida"
+  else
+    fail "ISO $JN_VERSION sin firma MBR 55 AA válida"
+    cat /tmp/jn_iso.log || true
+  fi
+  if command -v xorriso >/dev/null 2>&1; then
+    et_out=$(xorriso -indev "$ISO_FILE" -report_el_torito plain 2>&1 || true)
+    if echo "$et_out" | grep -qi 'BIOS' && echo "$et_out" | grep -qi 'UEFI'; then
+      pass "ISO $JN_VERSION El Torito BIOS Legacy + UEFI presentes"
+    else
+      fail "ISO $JN_VERSION faltan entradas El Torito BIOS+UEFI"
+      echo "$et_out" | head -n 20 || true
+    fi
+  fi
+  rm -f /tmp/jn_iso.log
+fi
+
 if [ -f "$FW_DIR/SHA256SUMS.txt" ]; then
   if python3 - "$FW_DIR" "$APP_WIN_DIR" "$JN_VERSION" "$WIN_DRV_SHA" "$WIN_RD_SHA" <<'PY' >/tmp/jn_sha.log 2>&1
 import hashlib, sys

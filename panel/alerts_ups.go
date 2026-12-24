@@ -5,7 +5,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +49,9 @@ type AlertConfig struct {
 	DiscordWebhook string `json:"discordWebhook"`
 	NtfyEnabled    bool   `json:"ntfyEnabled"`
 	NtfyURL        string `json:"ntfyUrl"`
+	WebhookEnabled bool   `json:"webhookEnabled"`
+	WebhookURL     string `json:"webhookUrl"`
+	WebhookSecret  string `json:"webhookSecret"`
 	LastAlertTime  string `json:"lastAlertTime,omitempty"`
 	LastAlertMsg   string `json:"lastAlertMsg,omitempty"`
 }
@@ -119,10 +125,12 @@ func getAlerts(r *http.Request) (any, error) {
 	hasPass := c.Password != ""
 	hasTg := c.TgBotToken != ""
 	hasDisc := c.DiscordWebhook != ""
+	hasWhSec := c.WebhookSecret != ""
 	c.Password = ""
 	c.TgBotToken = ""
 	c.DiscordWebhook = ""
-	return H{"config": c, "hasPassword": hasPass, "hasTgToken": hasTg, "hasDiscordWebhook": hasDisc}, nil
+	c.WebhookSecret = ""
+	return H{"config": c, "hasPassword": hasPass, "hasTgToken": hasTg, "hasDiscordWebhook": hasDisc, "hasWebhookSecret": hasWhSec}, nil
 }
 
 func validateAndPrepareAlertConfigLocked(req AlertConfig) (AlertConfig, error) {
@@ -168,11 +176,18 @@ func validateAndPrepareAlertConfigLocked(req AlertConfig) (AlertConfig, error) {
 	req.TgChatID = strings.TrimSpace(req.TgChatID)
 	req.DiscordWebhook = strings.TrimSpace(req.DiscordWebhook)
 	req.NtfyURL = strings.TrimSpace(req.NtfyURL)
+	req.WebhookURL = strings.TrimSpace(req.WebhookURL)
+	req.WebhookSecret = strings.TrimSpace(req.WebhookSecret)
 	if req.TgBotToken == "" {
 		req.TgBotToken = cur.TgBotToken
 	}
 	if req.DiscordWebhook == "" {
 		req.DiscordWebhook = cur.DiscordWebhook
+	}
+	if req.WebhookSecret == "" {
+		if req.WebhookURL == cur.WebhookURL {
+			req.WebhookSecret = cur.WebhookSecret
+		}
 	}
 	if req.TgEnabled && (req.TgBotToken == "" || req.TgChatID == "") {
 		return req, bad("para Telegram indica Bot Token y Chat ID")
@@ -187,8 +202,13 @@ func validateAndPrepareAlertConfigLocked(req AlertConfig) (AlertConfig, error) {
 			return req, err
 		}
 	}
-	if req.Enabled && (req.Host == "" || req.To == "") && !req.TgEnabled && !req.DiscordEnabled && !req.NtfyEnabled {
-		return req, bad("configura al menos un canal (SMTP, Telegram, Discord o ntfy)")
+	if req.WebhookEnabled {
+		if err := validateWebhookURL(req.WebhookURL, false); err != nil {
+			return req, err
+		}
+	}
+	if req.Enabled && (req.Host == "" || req.To == "") && !req.TgEnabled && !req.DiscordEnabled && !req.NtfyEnabled && !req.WebhookEnabled {
+		return req, bad("configura al menos un canal (SMTP, Telegram, Discord, ntfy o Webhook)")
 	}
 	return req, nil
 }
@@ -259,8 +279,9 @@ func sendSMTP(c AlertConfig, subject, body string) error {
 		from = "jeconas@" + getHostname()
 	}
 	addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
+	hn := strings.NewReplacer("\r", "", "\n", "").Replace(getHostname())
 	msg := fmt.Sprintf("From: JecoNAS <%s>\r\nTo: %s\r\nSubject: [JecoNAS %s] %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n",
-		from, c.To, getHostname(), subject, time.Now().Format(time.RFC1123Z), body)
+		from, c.To, hn, subject, time.Now().Format(time.RFC1123Z), body)
 
 	var client *smtp.Client
 	var err error
@@ -342,37 +363,38 @@ func postAlertsTest(r *http.Request) (any, error) {
 	var req AlertConfig
 	raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if len(strings.TrimSpace(string(raw))) > 2 {
-		if err := json.Unmarshal(raw, &req); err == nil {
-			targetChanged := (req.Host != "" && strings.TrimSpace(req.Host) != saved.Host) ||
-				(req.Port > 0 && req.Port != saved.Port) ||
-				(req.Security != "" && req.Security != saved.Security) ||
-				(req.User != "" && strings.TrimSpace(req.User) != saved.User)
-			if req.Host != "" {
-				c.Host = strings.TrimSpace(req.Host)
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, bad("JSON inválido")
+		}
+		targetChanged := (req.Host != "" && strings.TrimSpace(req.Host) != saved.Host) ||
+			(req.Port > 0 && req.Port != saved.Port) ||
+			(req.Security != "" && req.Security != saved.Security) ||
+			(req.User != "" && strings.TrimSpace(req.User) != saved.User)
+		if req.Host != "" {
+			c.Host = strings.TrimSpace(req.Host)
+		}
+		if req.Port > 0 {
+			c.Port = req.Port
+		}
+		if req.Security != "" {
+			c.Security = req.Security
+		}
+		if req.User != "" {
+			c.User = strings.TrimSpace(req.User)
+		}
+		if req.Password != "" {
+			c.Password = req.Password
+		} else if targetChanged {
+			c.Password = ""
+			if saved.Password != "" && c.User != "" {
+				return nil, bad("Has cambiado el servidor/puerto/usuario SMTP; introduce de nuevo la contraseña para probar")
 			}
-			if req.Port > 0 {
-				c.Port = req.Port
-			}
-			if req.Security != "" {
-				c.Security = req.Security
-			}
-			if req.User != "" {
-				c.User = strings.TrimSpace(req.User)
-			}
-			if req.Password != "" {
-				c.Password = req.Password
-			} else if targetChanged {
-				c.Password = ""
-				if saved.Password != "" && c.User != "" {
-					return nil, bad("Has cambiado el servidor/puerto/usuario SMTP; introduce de nuevo la contraseña para probar")
-				}
-			}
-			if req.From != "" {
-				c.From = strings.TrimSpace(req.From)
-			}
-			if req.To != "" {
-				c.To = strings.TrimSpace(req.To)
-			}
+		}
+		if req.From != "" {
+			c.From = strings.TrimSpace(req.From)
+		}
+		if req.To != "" {
+			c.To = strings.TrimSpace(req.To)
 		}
 	}
 
@@ -423,11 +445,27 @@ func postAlertsTest(r *http.Request) (any, error) {
 			sent = append(sent, "ntfy")
 		}
 	}
+	if c.WebhookEnabled || req.WebhookURL != "" {
+		wc := c
+		if req.WebhookURL != "" {
+			wc.WebhookURL = strings.TrimSpace(req.WebhookURL)
+		}
+		if req.WebhookSecret != "" {
+			wc.WebhookSecret = strings.TrimSpace(req.WebhookSecret)
+		} else if req.WebhookURL != "" && strings.TrimSpace(req.WebhookURL) != saved.WebhookURL {
+			wc.WebhookSecret = ""
+		}
+		if err := sendCustomWebhook(wc, "test", "Prueba JecoNAS", body); err != nil {
+			errs = append(errs, "Webhook: "+err.Error())
+		} else {
+			sent = append(sent, "Webhook")
+		}
+	}
 	if len(sent) == 0 {
 		if len(errs) > 0 {
 			return nil, bad("%s", strings.Join(errs, " | "))
 		}
-		return nil, bad("configura al menos un canal (SMTP, Telegram, Discord o ntfy) antes de probar")
+		return nil, bad("configura al menos un canal (SMTP, Telegram, Discord, ntfy o Webhook) antes de probar")
 	}
 	msg := "Prueba enviada por: " + strings.Join(sent, ", ")
 	if len(errs) > 0 {
@@ -447,24 +485,53 @@ func notifyAlert(key, subject, body string) {
 		alertMu.Unlock()
 		return
 	}
-	alertCooldown[key] = time.Now()
 	alertMu.Unlock()
 
 	sentAny := false
-	if c.Host != "" && c.To != "" && sendSMTP(c, subject, body) == nil {
-		sentAny = true
+	var errs []string
+	if c.Host != "" && c.To != "" {
+		if err := sendSMTP(c, subject, body); err == nil {
+			sentAny = true
+		} else {
+			errs = append(errs, "SMTP: "+redactSecrets(err.Error()))
+		}
 	}
-	if c.TgEnabled && sendTelegram(c, subject, body) == nil {
-		sentAny = true
+	if c.TgEnabled {
+		if err := sendTelegram(c, subject, body); err == nil {
+			sentAny = true
+		} else {
+			errs = append(errs, "Telegram: "+redactSecrets(err.Error()))
+		}
 	}
-	if c.DiscordEnabled && sendDiscord(c, subject, body) == nil {
-		sentAny = true
+	if c.DiscordEnabled {
+		if err := sendDiscord(c, subject, body); err == nil {
+			sentAny = true
+		} else {
+			errs = append(errs, "Discord: "+redactSecrets(err.Error()))
+		}
 	}
-	if c.NtfyEnabled && sendNtfy(c, subject, body) == nil {
-		sentAny = true
+	if c.NtfyEnabled {
+		if err := sendNtfy(c, subject, body); err == nil {
+			sentAny = true
+		} else {
+			errs = append(errs, "ntfy: "+redactSecrets(err.Error()))
+		}
+	}
+	if c.WebhookEnabled {
+		if err := sendCustomWebhook(c, key, subject, body); err == nil {
+			sentAny = true
+		} else {
+			errs = append(errs, "Webhook: "+redactSecrets(err.Error()))
+		}
 	}
 	if sentAny {
+		alertMu.Lock()
+		alertCooldown[key] = time.Now()
+		alertMu.Unlock()
 		recordAlertLastStatus(subject)
+	} else if len(errs) > 0 {
+		logCmd("Alerta '" + key + "' fallida: " + strings.Join(errs, "; "))
+		devLogAdd("ALERT", "WARN", "SEND", key+" falló", strings.Join(errs, "; "))
 	}
 }
 
@@ -481,12 +548,16 @@ func alertMonitorLoop() {
 
 		// 1. Comprobar RAID y SMART cada 5 minutos (cada 10 ticks de 30s) si SMTP está activo
 		if c.Enabled && tick%10 == 0 {
-			if c.OnRaid {
+			if onRaid := c.OnRaid; onRaid {
 				for _, a := range parseMdstat() {
 					if strings.Contains(a.Status, "_") {
 						notifyAlert("raid-"+a.Name, "ALERTA RAID DEGRADADO: /dev/"+a.Name,
 							fmt.Sprintf("El array /dev/%s (%s) está degradado: %s\n", a.Name, a.Level, a.Status))
 					}
+				}
+				if bh := getOSBootHealth(); bh.ESPDual && !bh.ESPSynced {
+					notifyAlert("esp-desync", "ALERTA ESP SECUNDARIA DESINCRONIZADA",
+						"La partición EFI (ESP) de respaldo en x86-64 no está sincronizada: "+bh.ESPDetail+"\n")
 				}
 			}
 			if c.OnSmart {
@@ -825,7 +896,8 @@ func applyUPSConfigLocked(req UPSConfig) error {
 	upsMu.Lock()
 	defer upsMu.Unlock()
 	cur := loadUPSConfig()
-	if req.Password == "" {
+	targetChanged := (req.Mode != cur.Mode) || (req.Host != cur.Host) || (req.NetPort != 0 && req.NetPort != cur.NetPort) || (req.User != "" && req.User != cur.User)
+	if req.Password == "" && !targetChanged {
 		req.Password = cur.Password
 	}
 	validModes := map[string]bool{"disabled": true, "usb": true, "netclient": true}
@@ -977,7 +1049,15 @@ func safeAlertHTTPClient() (*http.Client, func()) {
 					return nil, fmt.Errorf("destino bloqueado por seguridad SSRF (%s)", ia.IP.String())
 				}
 			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+			var lastErr error
+			for _, ia := range ips {
+				conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ia.IP.String(), port))
+				if derr == nil {
+					return conn, nil
+				}
+				lastErr = derr
+			}
+			return nil, lastErr
 		},
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 	}
@@ -1068,6 +1148,50 @@ func sendNtfy(c AlertConfig, subject, body string) error {
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("ntfy HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func signWebhookPayload(payload []byte, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(payload)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func sendCustomWebhook(c AlertConfig, key, subject, body string) error {
+	if err := validateWebhookURL(c.WebhookURL, false); err != nil {
+		return err
+	}
+	if mock {
+		return nil
+	}
+	payload, _ := json.Marshal(H{
+		"event":     "alert",
+		"key":       key,
+		"hostname":  getHostname(),
+		"version":   Version,
+		"title":     subject,
+		"body":      body,
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	})
+	req, err := http.NewRequest("POST", c.WebhookURL, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "JecoNAS-OS/"+Version)
+	if c.WebhookSecret != "" {
+		req.Header.Set("X-JecoNAS-Signature", signWebhookPayload(payload, c.WebhookSecret))
+	}
+	hc, closeIdle := safeAlertHTTPClient()
+	defer closeIdle()
+	resp, err := hc.Do(req)
+	if err != nil {
+		return errors.New(redactSecrets(err.Error()))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("Webhook HTTP %d", resp.StatusCode)
 	}
 	return nil
 }

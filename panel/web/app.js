@@ -12,7 +12,7 @@ let activeAppsSubtab = 'pkg';
 let activePowerSubtab = 'power';
 let currentPlatform = 'rn104';
 let currentArch = 'arm';
-let currentVersion = '2.0.2';
+let currentVersion = '2.1.0';
 let currentHostname = 'jeconas';
 function updatePageTitle(ver, host) {
   if (ver) currentVersion = ver;
@@ -563,7 +563,7 @@ function switchAdvSubtab(sub) {
   if (sub === 'updates') { loadUpdates(); loadFWStatus(); loadChangelog(); }
   else if (sub === 'console') initLogs();
   else if (sub === 'sec') { loadPanelPorts(); loadACME(); load2FA(); }
-  else if (sub === 'sys') { loadTimezone(); loadAlerts(); syncSessionTimeoutUI(); if (typeof refreshDevModeUI === 'function') refreshDevModeUI(); }
+  else if (sub === 'sys') { loadTimezone(); loadAlerts(); loadConfigBackupSchedule(); syncSessionTimeoutUI(); if (typeof refreshDevModeUI === 'function') refreshDevModeUI(); }
   else loadServices();
 }
 
@@ -770,6 +770,9 @@ async function refreshLoginFirstBootNotice() {
       return;
     }
     const info = await r.json();
+    if (info && info.hostname) {
+      updatePageTitle(currentVersion, info.hostname);
+    }
     if (info && info.firstBoot) {
       const du = info.defaultUser || 'admin';
       const dp = info.defaultPass || 'password';
@@ -1043,13 +1046,29 @@ async function loadHome() {
 
     const mdWarn = document.getElementById('home-md-warn');
     const mdWarnTxt = document.getElementById('home-md-warn-txt');
+    const espBtn = document.getElementById('home-esp-sync-btn');
     const degSys = Array.isArray(h.degradedSysArrays) ? h.degradedSysArrays : [];
+    const bh = h.osBootHealth || {};
     if (mdWarn && mdWarnTxt) {
       if (degSys.length > 0) {
         mdWarnTxt.innerText = '⚠ RAID del sistema degradado (' + degSys.map(a => '/dev/' + a.name + ' [' + (a.status || a.state || 'degraded') + ']').join(', ') + '). Añade o sustituye la unidad desde Unidades y Volúmenes.';
+        if (espBtn) espBtn.style.display = 'none';
+        mdWarn.style.display = 'flex';
+      } else if (bh.espDual && !bh.espSynced) {
+        mdWarnTxt.innerText = '⚠ ESP secundaria desincronizada: ' + (bh.espDetail || 'Sincroniza el arranque EFI de respaldo.');
+        if (espBtn) espBtn.style.display = '';
         mdWarn.style.display = 'flex';
       } else {
+        if (espBtn) espBtn.style.display = 'none';
         mdWarn.style.display = 'none';
+      }
+    }
+    if (typeof h.dockerSupported === 'boolean') {
+      const dTab = document.getElementById('apps-subtab-docker');
+      if (dTab) dTab.style.display = h.dockerSupported ? '' : 'none';
+      if (h.dockerSupported && pendingAppsSubtab === 'docker') {
+        pendingAppsSubtab = '';
+        switchAppsSubtab('docker');
       }
     }
 
@@ -1939,6 +1958,7 @@ async function loadStorage() {
         <td>${esc(a.progress || a.status || 'OK Sincronizado')}</td>
         <td>
           <div class="btn-group">
+            ${(a.status || '').includes('_') || (a.devices || []).some(d => d.faulty) ? `<button class="wb-btn primary" data-act="arr-replace-wiz" data-arr="${an}">Asistente reemplazo</button>` : ''}
             <button class="wb-btn" data-act="arr-members" data-arr="${an}">Miembros</button>
             <button class="wb-btn" data-act="arr-check" data-arr="${an}">Check</button>
             ${!isSys && (a.level === 'raid1' || a.level === 'raid5') ? `<button class="wb-btn" data-act="arr-migrate" data-arr="${an}">Migrar / Crecer</button>` : ''}
@@ -1980,6 +2000,26 @@ async function loadStorage() {
       } else {
         sysDetails.style.display = 'none';
         sysTbody.innerHTML = '';
+      }
+    }
+
+    // Estado OS Boot Health (RAID1 / ESP dual x86-64)
+    const osBanner = document.getElementById('os-boot-health-banner');
+    const osTxt = document.getElementById('os-boot-health-txt');
+    const osEspBtn = document.getElementById('stor-esp-sync-btn');
+    if (osBanner && osTxt) {
+      const bh = s.osBootHealth || {};
+      if (bh.mdDegraded) {
+        osTxt.innerText = '⚠ RAID del sistema (/dev/' + (bh.mdDevice || 'md0') + ') degradado [' + (bh.mdStatus || bh.mdState || '') + ']. Usa "Asistente reemplazo" para restaurar la redundancia.';
+        if (osEspBtn) osEspBtn.style.display = 'none';
+        osBanner.style.display = 'flex';
+      } else if (bh.espDual && !bh.espSynced) {
+        osTxt.innerText = '⚠ ESP secundaria desincronizada: ' + (bh.espDetail || 'Sincroniza el cargador EFI en el segundo disco.');
+        if (osEspBtn) osEspBtn.style.display = '';
+        osBanner.style.display = 'flex';
+      } else {
+        if (osEspBtn) osEspBtn.style.display = 'none';
+        osBanner.style.display = 'none';
       }
     }
 
@@ -3908,7 +3948,7 @@ let airTLSPort = 0;
 let pendingAppsSubtab = '';
 
 function switchAppsSubtab(sub) {
-  if (!['pkg', 'rustdesk', 'airdcpp', 'transmission', 'drive', 'dlna'].includes(sub)) sub = 'pkg';
+  if (!['pkg', 'rustdesk', 'airdcpp', 'transmission', 'drive', 'dlna', 'docker'].includes(sub)) sub = 'pkg';
   const targetBtn = document.getElementById('apps-subtab-' + sub);
   if (targetBtn && targetBtn.style.display === 'none') {
     pendingAppsSubtab = sub;
@@ -3917,11 +3957,12 @@ function switchAppsSubtab(sub) {
     pendingAppsSubtab = '';
   }
   activeAppsSubtab = sub;
-  ['pkg', 'rustdesk', 'airdcpp', 'transmission', 'drive', 'dlna'].forEach(s => {
+  ['pkg', 'rustdesk', 'airdcpp', 'transmission', 'drive', 'dlna', 'docker'].forEach(s => {
     document.getElementById('apps-subtab-' + s)?.classList.toggle('active', sub === s);
     const p = document.getElementById('apps-panel-' + s);
     if (p) p.style.display = sub === s ? 'block' : 'none';
   });
+  if (sub === 'docker') loadDocker();
 }
 
 async function loadApps() {
@@ -5249,12 +5290,16 @@ async function loadAlerts() {
     const dWh = document.getElementById('disc-webhook'); if (dWh) { dWh.value = ''; dWh.placeholder = r.hasDiscordWebhook ? '•••••••• (guardado)' : 'https://discord.com/api/webhooks/...'; }
     const nEn = document.getElementById('ntfy-enabled'); if (nEn) nEn.checked = !!c.ntfyEnabled;
     const nUrl = document.getElementById('ntfy-url'); if (nUrl) nUrl.value = c.ntfyUrl || '';
+    const wEn = document.getElementById('wh-enabled'); if (wEn) wEn.checked = !!c.webhookEnabled;
+    const wUrl = document.getElementById('wh-url'); if (wUrl) wUrl.value = c.webhookUrl || '';
+    const wSec = document.getElementById('wh-secret'); if (wSec) { wSec.value = ''; wSec.placeholder = r.hasWebhookSecret ? '•••••••• (guardado)' : '(sin cambios si vacío)'; }
     const tag = document.getElementById('smtp-status-tag');
     const chans = [];
     if (c.host && c.to) chans.push('SMTP');
     if (c.tgEnabled) chans.push('Telegram');
     if (c.discordEnabled) chans.push('Discord');
     if (c.ntfyEnabled) chans.push('ntfy');
+    if (c.webhookEnabled) chans.push('Webhook');
     tag.className = 'status-tag ' + (c.enabled ? 'status-green' : '');
     tag.innerText = c.enabled ? ('ACTIVO (' + (chans.join(' + ') || 'Sin canal') + ')') : 'DESACTIVADO';
     document.getElementById('smtp-last-info').innerText = c.lastAlertTime ? `Último: ${c.lastAlertTime} (${c.lastAlertMsg})` : '';
@@ -5267,10 +5312,12 @@ function toggleAlertInputs() {
   const t = !!document.getElementById('tg-enabled')?.checked;
   const d = !!document.getElementById('disc-enabled')?.checked;
   const n = !!document.getElementById('ntfy-enabled')?.checked;
+  const w = !!document.getElementById('wh-enabled')?.checked;
   const sw = document.getElementById('smtp-cfg-wrap'); if (sw) sw.style.display = s ? 'block' : 'none';
   const tw = document.getElementById('tg-cfg-wrap'); if (tw) tw.style.display = t ? 'flex' : 'none';
   const dw = document.getElementById('disc-cfg-wrap'); if (dw) dw.style.display = d ? 'flex' : 'none';
   const nw = document.getElementById('ntfy-cfg-wrap'); if (nw) nw.style.display = n ? 'flex' : 'none';
+  const ww = document.getElementById('wh-cfg-wrap'); if (ww) ww.style.display = w ? 'flex' : 'none';
 }
 
 async function saveAlerts(e) {
@@ -5295,10 +5342,13 @@ async function saveAlerts(e) {
     discordWebhook: document.getElementById('disc-webhook')?.value.trim() || '',
     ntfyEnabled: !!document.getElementById('ntfy-enabled')?.checked,
     ntfyUrl: document.getElementById('ntfy-url')?.value.trim() || '',
+    webhookEnabled: !!document.getElementById('wh-enabled')?.checked,
+    webhookUrl: document.getElementById('wh-url')?.value.trim() || '',
+    webhookSecret: document.getElementById('wh-secret')?.value.trim() || '',
   };
   try {
     await req('/api/alerts', { method: 'POST', body: JSON.stringify(payload) });
-    toast('Configuración de alertas SMTP guardada', 'ok');
+    toast('Configuración de alertas guardada', 'ok');
     loadAlerts();
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -5319,6 +5369,9 @@ async function sendTestAlert() {
     discordWebhook: document.getElementById('disc-webhook')?.value.trim() || '',
     ntfyEnabled: !!document.getElementById('ntfy-enabled')?.checked,
     ntfyUrl: document.getElementById('ntfy-url')?.value.trim() || '',
+    webhookEnabled: !!document.getElementById('wh-enabled')?.checked,
+    webhookUrl: document.getElementById('wh-url')?.value.trim() || '',
+    webhookSecret: document.getElementById('wh-secret')?.value.trim() || '',
   };
   try {
     const r = await req('/api/alerts/test', { method: 'POST', body: JSON.stringify(payload) });
@@ -5888,6 +5941,7 @@ function initDelegatedActions() {
         case 'smart-long': smartTest(actEl.dataset.dev, 'long'); break;
         case 'wipe': wipeDisk(actEl.dataset.dev); break;
         case 'arr-members': openArrayMembers(actEl.dataset.arr); break;
+        case 'arr-replace-wiz': openRaidReplaceWizard(actEl.dataset.arr); break;
         case 'arr-check': arrayAction(actEl.dataset.arr, '', 'check'); break;
         case 'arr-repair': arrayAction(actEl.dataset.arr, '', 'repair'); break;
         case 'arr-del': deleteArray(actEl.dataset.arr); break;
@@ -7013,6 +7067,7 @@ async function loadMaintenance() {
     const sd = document.getElementById('maint-smart-day'); if (sd) sd.value = String(c.smartDay ?? 0);
     const sh = document.getElementById('maint-smart-hour'); if (sh) sh.value = c.smartHour || '03:00';
     const sm = document.getElementById('maint-smart-mode'); if (sm) sm.value = c.smartMode || 'short';
+    const ss = document.getElementById('maint-smart-standby'); if (ss) ss.checked = c.smartSkipStandby !== false;
     const sl = document.getElementById('maint-smart-last');
     if (sl) sl.innerText = c.lastSmartRun ? ('Último SMART: ' + c.lastSmartRun + ' — ' + (c.lastSmartSummary || '')) : 'Último SMART: Nunca';
 
@@ -7035,6 +7090,7 @@ async function saveMaintenance(e) {
       smartDay: parseInt(document.getElementById('maint-smart-day')?.value || '0', 10),
       smartHour: document.getElementById('maint-smart-hour')?.value || '03:00',
       smartMode: document.getElementById('maint-smart-mode')?.value || 'short',
+      smartSkipStandby: !!document.getElementById('maint-smart-standby')?.checked,
       scrubEnabled: !!document.getElementById('maint-scrub-en')?.checked,
       scrubDayOfMonth: parseInt(document.getElementById('maint-scrub-day')?.value || '1', 10),
       scrubHour: document.getElementById('maint-scrub-hour')?.value || '04:00',
@@ -9377,5 +9433,334 @@ async function prunePublicLinks() {
     const r = await req('/api/files/links/prune', { method: 'POST', body: '{}' });
     toast(`Limpieza completada (${r.removed || 0} enlaces eliminados)`, 'ok');
     loadPublicLinks();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+
+// ================================================================ v2.1.0 FEATURES
+
+function setRecyclePresetDays(d) {
+  const el = document.getElementById('rec-pol-days');
+  if (el) el.value = String(d);
+}
+
+async function syncDualESPNow() {
+  try {
+    const r = await req('/api/storage/esp/sync', { method: 'POST', body: '{}' });
+    toast(r.output || 'ESP secundaria sincronizada correctamente', 'ok');
+    if (typeof loadHome === 'function') loadHome();
+    if (typeof loadStorage === 'function') loadStorage();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function openRaidReplaceWizard(arrName) {
+  const title = document.getElementById('raid-rep-title');
+  const body = document.getElementById('raid-rep-body');
+  if (title) title.innerText = 'Asistente guiado de reemplazo — /dev/' + arrName;
+  if (body) body.innerHTML = '<div style="color:var(--text-dim);">Analizando array y discos disponibles...</div>';
+  openModal('modal-raid-replace');
+  try {
+    const plan = await req('/api/storage/raid/replace/plan?array=' + encodeURIComponent(arrName));
+    const arr = plan.array || {};
+    const members = arr.devices || [];
+    const cands = plan.candidates || [];
+    const memRows = members.map(m => {
+      const tag = m.faulty ? '<span class="status-tag status-red">FALLIDO</span>' : (m.spare ? '<span class="status-tag status-yellow">SPARE</span>' : '<span class="status-tag status-green">ACTIVO</span>');
+      const acts = plan.isSystem ? '<span style="color:var(--text-dim);font-size:11px;">Protegido (SO)</span>' :
+        (m.faulty ? `<button type="button" class="wb-btn danger" onclick="raidReplaceStepExec('${esc(arrName)}','remove','${esc(m.name)}')">2. Retirar</button>` :
+        `<button type="button" class="wb-btn" onclick="raidReplaceStepExec('${esc(arrName)}','mark-faulty','${esc(m.name)}')">1. Marcar fallido</button>`);
+      return `<tr><td><code>/dev/${esc(m.name)}</code></td><td>${esc(m.role)}</td><td>${tag}</td><td>${acts}</td></tr>`;
+    }).join('') || '<tr><td colspan="4" style="color:var(--text-dim);">Sin miembros reportados</td></tr>';
+    const candOpts = cands.map(d => `<option value="${esc(d.name)}">/dev/${esc(d.name)} — ${esc(d.model || '-')} (${formatBytes(d.size || 0)}${d.rota ? ', HDD' : ', SSD'})</option>`).join('');
+    body.innerHTML = `
+      <div style="font-size:12px; color:var(--text-dim); margin-bottom:10px;">${esc(plan.hint || '')}</div>
+      <div style="margin-bottom:8px;"><b>Estado:</b> <code>/dev/${esc(arrName)}</code> (${esc((arr.level || '').toUpperCase())}) — ${plan.degraded ? '<span class="status-tag status-red">DEGRADADO ' + esc(arr.status || '') + '</span>' : '<span class="status-tag status-green">' + esc(arr.status || 'OK') + '</span>'}</div>
+      <table class="wb-table" style="margin-bottom:12px;">
+        <thead><tr><th>Miembro</th><th>Rol</th><th>Estado</th><th>Acción</th></tr></thead>
+        <tbody>${memRows}</tbody>
+      </table>
+      <div style="border-top:1px solid var(--border); padding-top:10px;">
+        <div style="font-size:12px; font-weight:700; margin-bottom:6px;">3. Añadir disco sano de reemplazo</div>
+        ${cands.length ? `<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <select id="raid-rep-cand" class="form-control" style="flex:1; min-width:220px;">${candOpts}</select>
+          <button type="button" class="wb-btn primary" onclick="raidReplaceAddSelected('${esc(arrName)}')">Añadir e iniciar reconstrucción</button>
+        </div>` : '<div style="font-size:11px; color:var(--warning);">No hay discos libres sanos de tamaño suficiente detectados. Inserta una unidad nueva y vuelve a abrir este asistente.</div>'}
+      </div>`;
+  } catch (err) {
+    if (body) body.innerHTML = `<div style="color:var(--danger);">Error: ${esc(err.message)}</div>`;
+  }
+}
+
+async function raidReplaceAddSelected(arrName) {
+  const dev = document.getElementById('raid-rep-cand')?.value || '';
+  if (!dev) return;
+  await raidReplaceStepExec(arrName, 'add-replacement', dev);
+}
+
+async function raidReplaceStepExec(arrName, step, dev) {
+  const labelMap = {
+    'mark-faulty': 'marcar como fallido /dev/' + dev,
+    'remove': 'retirar /dev/' + dev,
+    'add-replacement': 'añadir /dev/' + dev + ' para reconstruir',
+  };
+  const ok = await uiConfirm('Confirmar paso RAID', `¿Seguro que deseas ${labelMap[step] || step} en /dev/${arrName}?`, 'Confirmar', step !== 'add-replacement');
+  if (!ok) return;
+  try {
+    const r = await req('/api/storage/raid/replace/step', { method: 'POST', body: JSON.stringify({ array: arrName, step, device: dev, confirm: arrName }) });
+    toast(r.message || 'Paso completado', 'ok');
+    openRaidReplaceWizard(arrName);
+    if (typeof loadStorage === 'function') loadStorage();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// ---- Backup automático programado de configuración ----
+async function loadConfigBackupSchedule() {
+  try {
+    const r = await req('/api/system/config-backup/schedule');
+    const c = r.config || {};
+    const vols = r.volumes || [];
+    const en = document.getElementById('cfgbkp-enabled'); if (en) en.checked = !!c.enabled;
+    const fq = document.getElementById('cfgbkp-freq'); if (fq) fq.value = c.freq || 'weekly';
+    const wd = document.getElementById('cfgbkp-weekday'); if (wd) wd.value = String(c.weekday ?? 0);
+    const hr = document.getElementById('cfgbkp-hour'); if (hr) hr.value = String(c.hour ?? 3);
+    const rt = document.getElementById('cfgbkp-retention'); if (rt) rt.value = String(c.retention ?? 7);
+    const sel = document.getElementById('cfgbkp-vol');
+    if (sel) {
+      sel.innerHTML = vols.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('') || '<option value="">(Sin volúmenes)</option>';
+      if (c.destMount && vols.includes(c.destMount)) sel.value = c.destMount;
+    }
+    const tag = document.getElementById('cfgbkp-status-tag');
+    if (tag) {
+      tag.className = 'status-tag ' + (c.enabled ? 'status-green' : '');
+      tag.innerText = c.enabled ? 'ACTIVO' : 'DESACTIVADO';
+    }
+    const last = document.getElementById('cfgbkp-last');
+    if (last) last.innerText = c.lastRun ? `Último: ${c.lastRun} (${c.lastStatus || '-'}) ${c.lastFile || ''}` : 'Sin ejecuciones todavía.';
+    const tb = document.querySelector('#table-cfgbkp-files tbody');
+    const files = r.files || [];
+    if (tb) {
+      tb.innerHTML = files.length ? files.map(f => `<tr><td><code>${esc(f.name)}</code></td><td>${formatBytes(f.size || 0)}</td><td>${esc(f.modTime || '')}</td><td><div class="btn-group"><a class="wb-btn" href="/api/system/config-backup/download?file=${encodeURIComponent(f.name)}">Descargar</a><button type="button" class="wb-btn danger" onclick="deleteConfigBackupFile('${esc(f.name)}')">Eliminar</button></div></td></tr>`).join('') :
+        '<tr><td colspan="4" style="color:var(--text-dim);">Sin copias guardadas</td></tr>';
+    }
+  } catch (e) { notifyLoaderError(e); }
+}
+
+async function saveConfigBackupSchedule(e) {
+  e.preventDefault();
+  try {
+    await req('/api/system/config-backup/schedule', { method: 'POST', body: JSON.stringify({
+      enabled: !!document.getElementById('cfgbkp-enabled')?.checked,
+      freq: document.getElementById('cfgbkp-freq')?.value || 'weekly',
+      weekday: parseInt(document.getElementById('cfgbkp-weekday')?.value || '0', 10),
+      hour: parseInt(document.getElementById('cfgbkp-hour')?.value || '3', 10),
+      destMount: document.getElementById('cfgbkp-vol')?.value || '',
+      subdir: '.jeconas-config-backups',
+      retention: parseInt(document.getElementById('cfgbkp-retention')?.value || '7', 10),
+    })});
+    toast('Programación de backup de configuración guardada', 'ok');
+    loadConfigBackupSchedule();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function runConfigBackupNowUI() {
+  try {
+    const r = await req('/api/system/config-backup/run', { method: 'POST', body: '{}' });
+    toast('Backup guardado: ' + (r.file || ''), 'ok');
+    loadConfigBackupSchedule();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function deleteConfigBackupFile(name) {
+  const ok = await uiConfirm('Eliminar copia', '¿Eliminar la copia ' + name + '?', 'Eliminar', true);
+  if (!ok) return;
+  try {
+    await req('/api/system/config-backup/delete', { method: 'POST', body: JSON.stringify({ file: name }) });
+    toast('Copia eliminada', 'ok');
+    loadConfigBackupSchedule();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+// ---- Docker / Docker Compose (EXCLUSIVO x86-64) ----
+let dockerTemplatesCache = [];
+let dockerStacksCache = [];
+
+function showDockerOutput(txt) {
+  const el = document.getElementById('docker-output');
+  if (!el) return;
+  if (!txt) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  el.innerText = txt;
+}
+
+async function loadDocker() {
+  try {
+    const r = await req('/api/docker/status');
+    const tab = document.getElementById('apps-subtab-docker');
+    if (!r.supported) {
+      if (tab) tab.style.display = 'none';
+      return;
+    }
+    if (tab) tab.style.display = '';
+    const tag = document.getElementById('docker-status-tag');
+    const instBox = document.getElementById('docker-install-box');
+    const metaBar = document.getElementById('docker-meta-bar');
+    const runWrap = document.getElementById('docker-runtime-wrap');
+    dockerTemplatesCache = r.templates || [];
+    dockerStacksCache = r.stacks || [];
+
+    if (!r.installed) {
+      if (tag) { tag.className = 'status-tag status-yellow'; tag.innerText = 'NO INSTALADO'; }
+      if (instBox) instBox.style.display = 'block';
+      if (metaBar) metaBar.style.display = 'none';
+      if (runWrap) runWrap.style.display = 'none';
+      const sel = document.getElementById('docker-install-vol');
+      if (sel) sel.innerHTML = (r.volumes || []).map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('') || '<option value="">(Sin volúmenes de datos)</option>';
+      return;
+    }
+    if (instBox) instBox.style.display = 'none';
+    if (metaBar) metaBar.style.display = 'flex';
+    if (runWrap) runWrap.style.display = 'block';
+    if (tag) {
+      tag.className = 'status-tag ' + (r.running ? 'status-green' : 'status-yellow');
+      tag.innerText = r.running ? 'ACTIVO' : 'DETENIDO';
+    }
+    setSubtabDot('dot-app-docker', r.running ? 'on' : '');
+    const mt = document.getElementById('docker-meta-txt');
+    if (mt) mt.innerText = `${r.version || 'Docker'} · data-root: ${r.dataRoot || '-'} · Compose: ${r.compose ? 'OK' : 'no'}`;
+
+    const tplSel = document.getElementById('docker-tpl-select');
+    if (tplSel) {
+      tplSel.innerHTML = '<option value="">Plantilla 1-clic...</option>' + dockerTemplatesCache.map(t => `<option value="${esc(t.id)}">${esc(t.name)} (:${esc(t.ports)})</option>`).join('');
+    }
+    const ctb = document.querySelector('#table-docker-containers tbody');
+    const cs = r.containers || [];
+    if (ctb) {
+      ctb.innerHTML = cs.length ? cs.map(c => {
+        const badge = c.state === 'running' ? '<span class="status-tag status-green">running</span>' : `<span class="status-tag">${esc(c.state || c.status)}</span>`;
+        return `<tr><td><b>${esc(c.name)}</b><br><code style="font-size:10px;">${esc((c.id || '').slice(0, 12))}</code></td><td>${esc(c.image)}</td><td>${badge}</td><td style="font-size:11px;">${esc(c.ports || '-')}</td><td><div class="btn-group">
+          <button type="button" class="wb-btn" onclick="dockerContainerAction('${esc(c.id)}','start')">▶</button>
+          <button type="button" class="wb-btn" onclick="dockerContainerAction('${esc(c.id)}','stop')">⏹</button>
+          <button type="button" class="wb-btn" onclick="dockerContainerAction('${esc(c.id)}','restart')">↻</button>
+          <button type="button" class="wb-btn" onclick="dockerContainerLogs('${esc(c.id)}')">Logs</button>
+          <button type="button" class="wb-btn danger" onclick="dockerContainerAction('${esc(c.id)}','remove')">🗑</button>
+        </div></td></tr>`;
+      }).join('') : '<tr><td colspan="5" style="color:var(--text-dim);">Sin contenedores</td></tr>';
+    }
+    const stb = document.querySelector('#table-docker-stacks tbody');
+    if (stb) {
+      stb.innerHTML = dockerStacksCache.length ? dockerStacksCache.map(s => `<tr><td><code>${esc(s.name)}</code></td><td><div class="btn-group">
+        <button type="button" class="wb-btn" onclick="editDockerStack('${esc(s.name)}')">Editar</button>
+        <button type="button" class="wb-btn" onclick="dockerStackAction('${esc(s.name)}','up')">Up</button>
+        <button type="button" class="wb-btn" onclick="dockerStackAction('${esc(s.name)}','down')">Down</button>
+        <button type="button" class="wb-btn danger" onclick="dockerStackAction('${esc(s.name)}','delete')">Eliminar</button>
+      </div></td></tr>`).join('') : '<tr><td colspan="2" style="color:var(--text-dim);">Sin stacks guardados</td></tr>';
+    }
+    const itb = document.querySelector('#table-docker-images tbody');
+    const imgs = r.images || [];
+    if (itb) {
+      itb.innerHTML = imgs.length ? imgs.map(i => `<tr><td>${esc(i.repository)}</td><td><code>${esc(i.tag)}</code></td><td>${esc(i.size)}</td></tr>`).join('') :
+        '<tr><td colspan="3" style="color:var(--text-dim);">Sin imágenes</td></tr>';
+    }
+  } catch (err) {
+    if (err && String(err.message || '').includes('x86-64')) {
+      const tab = document.getElementById('apps-subtab-docker');
+      if (tab) tab.style.display = 'none';
+      return;
+    }
+    notifyLoaderError(err);
+  }
+}
+
+async function installDocker() {
+  const vol = document.getElementById('docker-install-vol')?.value || '';
+  if (!vol) { toast('Selecciona un volumen de datos para Docker', 'err'); return; }
+  const ok = await uiConfirm('Instalar Docker', `Se instalará docker.io + docker-compose en segundo plano usando ${vol}/.docker como data-root. ¿Continuar?`, 'Instalar');
+  if (!ok) return;
+  try {
+    const r = await req('/api/docker/install', { method: 'POST', body: JSON.stringify({ dataVolume: vol }) });
+    toast(r.message || 'Instalación iniciada', 'ok');
+    setTimeout(loadDocker, 5000);
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function dockerServiceAction(action) {
+  try {
+    await req('/api/docker/service', { method: 'POST', body: JSON.stringify({ action }) });
+    toast('Docker: ' + action + ' OK', 'ok');
+    loadDocker();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function dockerContainerAction(id, action) {
+  if (action === 'remove') {
+    const ok = await uiConfirm('Eliminar contenedor', '¿Eliminar forzosamente el contenedor ' + id.slice(0, 12) + '?', 'Eliminar', true);
+    if (!ok) return;
+  }
+  try {
+    await req('/api/docker/container', { method: 'POST', body: JSON.stringify({ id, action }) });
+    toast('Contenedor: ' + action + ' OK', 'ok');
+    loadDocker();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function dockerContainerLogs(id) {
+  try {
+    const r = await req('/api/docker/container/logs?id=' + encodeURIComponent(id) + '&tail=120');
+    showDockerOutput(r.logs || '(sin salida)');
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+function applyDockerTemplate(id) {
+  if (!id) return;
+  const t = dockerTemplatesCache.find(x => x.id === id);
+  if (!t) return;
+  const nEl = document.getElementById('docker-stack-name'); if (nEl) nEl.value = t.id;
+  const yEl = document.getElementById('docker-stack-yaml'); if (yEl) yEl.value = t.yaml || '';
+}
+
+function editDockerStack(name) {
+  const s = dockerStacksCache.find(x => x.name === name);
+  if (!s) return;
+  const nEl = document.getElementById('docker-stack-name'); if (nEl) nEl.value = s.name;
+  const yEl = document.getElementById('docker-stack-yaml'); if (yEl) yEl.value = s.content || '';
+}
+
+async function saveDockerStack() {
+  const name = document.getElementById('docker-stack-name')?.value.trim() || '';
+  const content = document.getElementById('docker-stack-yaml')?.value || '';
+  try {
+    await req('/api/docker/stack/save', { method: 'POST', body: JSON.stringify({ name, content }) });
+    toast('Stack ' + name + ' guardado', 'ok');
+    loadDocker();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function dockerStackActionCurrent(action) {
+  const name = document.getElementById('docker-stack-name')?.value.trim() || '';
+  if (!name) { toast('Indica el nombre del stack', 'err'); return; }
+  await dockerStackAction(name, action);
+}
+
+async function dockerStackAction(name, action) {
+  if (action === 'delete') {
+    const ok = await uiConfirm('Eliminar stack', '¿Detener y eliminar el stack ' + name + '?', 'Eliminar', true);
+    if (!ok) return;
+  }
+  try {
+    const r = await req('/api/docker/stack/action', { method: 'POST', body: JSON.stringify({ name, action }) });
+    showDockerOutput(r.output || 'OK');
+    toast('Stack ' + name + ': ' + action + ' OK', 'ok');
+    loadDocker();
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function dockerPrune() {
+  const ok = await uiConfirm('Limpiar Docker', '¿Eliminar contenedores detenidos e imágenes huérfanas (sin tocar volúmenes de datos)?', 'Limpiar');
+  if (!ok) return;
+  try {
+    const r = await req('/api/docker/prune', { method: 'POST', body: '{}' });
+    showDockerOutput(r.output || 'OK');
+    toast('Limpieza completada', 'ok');
+    loadDocker();
   } catch (err) { toast(err.message, 'err'); }
 }

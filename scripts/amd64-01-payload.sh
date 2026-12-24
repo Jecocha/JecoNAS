@@ -23,6 +23,14 @@ echo "${WIN_RD_SHA}  ${WIN_RD_EXE}" | sha256sum -c -
 cp -f "$WIN_RD_EXE" "$PAYLOAD_AMD64/JecoNAS-RustDesk-Setup.exe"
 chmod 644 "$PAYLOAD_AMD64/JecoNAS-RustDesk-Setup.exe"
 
+echo "[amd64-payload] Copiando asistente TUI de discos y templates debconf..."
+cp -f "$TOP/scripts/amd64-disk-wizard.sh" "$PAYLOAD_AMD64/amd64-disk-wizard.sh"
+chmod 755 "$PAYLOAD_AMD64/amd64-disk-wizard.sh"
+cp -f "$TOP/scripts/amd64-wizard.templates" "$PAYLOAD_AMD64/amd64-wizard.templates"
+chmod 644 "$PAYLOAD_AMD64/amd64-wizard.templates"
+printf '%s\n' "${JN_VERSION}" > "$PAYLOAD_AMD64/VERSION"
+chmod 644 "$PAYLOAD_AMD64/VERSION"
+
 echo "[amd64-payload] Generando install-jeconas-target.sh..."
 cat > "$PAYLOAD_AMD64/install-jeconas-target.sh" <<TARGET_EOF
 #!/bin/bash
@@ -52,7 +60,7 @@ Components: main contrib non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 
 Types: deb
-URIs: http://security.debian.org/debian-security
+URIs: https://security.debian.org/debian-security
 Suites: trixie-security
 Components: main contrib non-free-firmware
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
@@ -244,30 +252,207 @@ cat > /usr/local/sbin/jeconas-update-issue <<'ISSEOF'
 #!/bin/sh
 i=0
 IPS=""
-while [ "\$i" -lt 10 ]; do
-    IPS=\$(ip -4 -o addr show scope global 2>/dev/null | awk '{print \$4}' | cut -d/ -f1 | tr '\n' ' ')
+while [ "\$i" -lt 3 ]; do
+    IPS=\$(ip -4 -o addr show scope global 2>/dev/null | awk '{print \$2 ": " \$4}' | cut -d/ -f1 | tr '\n' ' ')
     [ -n "\$IPS" ] && break
     sleep 1
     i=\$((i + 1))
 done
-[ -z "\$IPS" ] && IPS="<sin IP - revisa cable Ethernet>"
-PRIMARY_IP=\$(echo "\$IPS" | awk '{print \$1}')
-cat > /etc/issue <<ISSUE
-
-  JecoNAS ${JN_VERSION}+amd64 (Debian 13 trixie)
-  Panel Web : https://\$PRIMARY_IP
-  IPs       : \$IPS
-  SSH       : usuario 'admin' (usa 'sudo -i' para root)
-
-ISSUE
+PRIMARY_IP=\$(ip -4 -o addr show scope global 2>/dev/null | awk '{print \$4}' | cut -d/ -f1 | head -n 1)
+[ -z "\$PRIMARY_IP" ] && PRIMARY_IP="<sin IP - revisa cable Ethernet>"
+[ -z "\$IPS" ] && IPS="Sin IP asignada"
+HW_MODEL=\$(cat /sys/class/dmi/id/product_name 2>/dev/null | tr -d '\r\n' || true)
+[ -z "\$HW_MODEL" ] && HW_MODEL="PC x86-64"
+HN=\$(hostname 2>/dev/null || echo "jeconas")
+RAID_INFO=\$(awk '/^md[0-9]+ /{st=\$0; getline; match(\$0, /\[[0-9]+\/[0-9]+\] \[[U_]+\]/); hp=substr(\$0, RSTART, RLENGTH); print st " " hp}' /proc/mdstat 2>/dev/null | head -n 3 | sed '2,\$s/^/               /')
+[ -z "\$RAID_INFO" ] && RAID_INFO="Sin arrays mdadm activos"
+ESP_INFO=""
+if [ -f /etc/jeconas/esp-mirror.conf ] && [ -x /usr/local/sbin/jeconas-sync-esp ]; then
+    if /usr/local/sbin/jeconas-sync-esp --check >/dev/null 2>&1; then
+        ESP_INFO="ESP dual  : Sincronizada"
+    else
+        ESP_INFO="ESP dual  : AVISO — desincronizada (ejecuta jeconas-sync-esp)"
+    fi
+fi
+VOL_INFO=\$(df -h -x tmpfs -x devtmpfs -x efivarfs -x squashfs 2>/dev/null | awk 'NR>1 && (\$6=="/" || \$6 ~ /^\/data|^\/mnt\//){printf "%s (%s/%s)  ", \$6, \$3, \$2}')
+[ -z "\$VOL_INFO" ] && VOL_INFO="/ (ok)"
+{
+    printf '\n'
+    printf '  ============================================================\n'
+    printf '   JecoNAS OS %s+amd64 — %s (%s)\n' "${JN_VERSION}" "\$HN" "\$HW_MODEL"
+    printf '  ============================================================\n'
+    printf '   Panel Web : https://%s\n' "\$PRIMARY_IP"
+    printf '   Red (IP)  : %s\n' "\$IPS"
+    printf '   Volumenes : %s\n' "\$VOL_INFO"
+    printf '   RAID      : %s\n' "\$RAID_INFO"
+    [ -n "\$ESP_INFO" ] && printf '   %s\n' "\$ESP_INFO"
+    printf "   SSH       : desactivado hasta habilitar en Panel ('admin')\n"
+    printf '  ============================================================\n\n'
+} > /etc/issue
+if command -v agetty >/dev/null 2>&1; then
+    agetty --reload >/dev/null 2>&1 || true
+fi
 ISSEOF
 chmod 0755 /usr/local/sbin/jeconas-update-issue
+
+mkdir -p /etc/network/if-up.d
+cat > /etc/network/if-up.d/jeconas-issue <<'IFUPEOF'
+#!/bin/sh
+[ -x /usr/local/sbin/jeconas-update-issue ] && /usr/local/sbin/jeconas-update-issue >/dev/null 2>&1 &
+IFUPEOF
+chmod 0755 /etc/network/if-up.d/jeconas-issue
+
+cat > /usr/local/sbin/jeconas-sync-esp <<'ESPEOF'
+#!/bin/sh
+set -eu
+CONF="/etc/jeconas/esp-mirror.conf"
+[ -f "\$CONF" ] || { echo "No hay ESP secundaria configurada"; exit 0; }
+[ -d /sys/firmware/efi ] || { echo "Sistema BIOS Legacy (sin UEFI)"; exit 0; }
+mountpoint -q /boot/efi 2>/dev/null || { echo "/boot/efi no montado"; exit 1; }
+mkdir -p /run/lock /run/jeconas
+exec 9>/run/lock/jeconas-sync-esp.lock
+if command -v flock >/dev/null 2>&1; then
+    flock -w 30 9 || { echo "Otro proceso jeconas-sync-esp sigue en ejecucion"; exit 1; }
+fi
+ESP_LIST=\$(grep -vE '^[[:space:]]*(#|\$)' "\$CONF" 2>/dev/null | tr '\n' ' ' || true)
+[ -n "\$ESP_LIST" ] || { echo "No hay ESP secundaria listada"; exit 0; }
+CHECK_ONLY=0
+[ "\${1:-}" = "--check" ] && CHECK_ONLY=1
+
+MP=""
+cleanup() {
+    if [ -n "\$MP" ]; then
+        umount "\$MP" 2>/dev/null || true
+        rmdir "\$MP" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM
+
+esp_manifest_hash() {
+    base="\$1"
+    (
+        for rel in EFI/debian/grubx64.efi EFI/debian/shimx64.efi EFI/debian/grub.cfg EFI/BOOT/BOOTX64.EFI; do
+            if [ -f "\$base/\$rel" ]; then
+                sha256sum "\$base/\$rel" | awk -v r="\$rel" '{print \$1 " " r}'
+            fi
+        done
+    ) | sort | sha256sum | awk '{print \$1}'
+}
+
+resolve_esp_entry() {
+    entry="\$1"
+    case "\$entry" in
+        PARTUUID=*)
+            pu=\$(printf '%s' "\${entry#PARTUUID=}" | tr 'A-Z' 'a-z')
+            [ -n "\$pu" ] || return 1
+            if [ -e "/dev/disk/by-partuuid/\$pu" ]; then
+                readlink -f "/dev/disk/by-partuuid/\$pu"
+                return 0
+            fi
+            found=\$(blkid -o device -t "PARTUUID=\$pu" 2>/dev/null | head -n 1 || true)
+            if [ -n "\$found" ] && [ -b "\$found" ]; then
+                readlink -f "\$found"
+                return 0
+            fi
+            if command -v sgdisk >/dev/null 2>&1; then
+                for b in /sys/block/*; do
+                    bn="\${b##*/}"
+                    case "\$bn" in loop*|ram*|sr*|fd*|md*|dm-*|zram*) continue ;; esac
+                    case "\$bn" in nvme*|mmcblk*) p1="/dev/\${bn}p1" ;; *) p1="/dev/\${bn}1" ;; esac
+                    [ -b "\$p1" ] || continue
+                    gu=\$(sgdisk -i 1 "/dev/\$bn" 2>/dev/null | awk -F': ' '/Partition unique GUID/{print tolower(\$2); exit}' | tr -d ' \r\n' || true)
+                    if [ "\$gu" = "\$pu" ]; then
+                        readlink -f "\$p1"
+                        return 0
+                    fi
+                done
+            fi
+            return 1
+            ;;
+        /dev/*)
+            [ -b "\$entry" ] || return 1
+            readlink -f "\$entry"
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+if [ "\$CHECK_ONLY" -eq 0 ] && [ ! -f /boot/efi/EFI/BOOT/BOOTX64.EFI ]; then
+    mkdir -p /boot/efi/EFI/BOOT
+    if [ -f /boot/efi/EFI/debian/shimx64.efi ]; then
+        cp -f /boot/efi/EFI/debian/shimx64.efi /boot/efi/EFI/BOOT/BOOTX64.EFI || true
+    elif [ -f /boot/efi/EFI/debian/grubx64.efi ]; then
+        cp -f /boot/efi/EFI/debian/grubx64.efi /boot/efi/EFI/BOOT/BOOTX64.EFI || true
+    fi
+fi
+
+RET=0
+SRC_DEV=\$(findmnt -n -o SOURCE /boot/efi 2>/dev/null || true)
+SRC_REAL=\$(readlink -f "\$SRC_DEV" 2>/dev/null || echo "\$SRC_DEV")
+SRC_SUM=\$(esp_manifest_hash /boot/efi)
+if [ -z "\$SRC_SUM" ] || [ ! -f /boot/efi/EFI/debian/grubx64.efi ]; then
+    echo "No se encontro cargador EFI principal en /boot/efi"
+    exit 1
+fi
+for entry in \$ESP_LIST; do
+    dev=\$(resolve_esp_entry "\$entry" || true)
+    if [ -z "\$dev" ] || [ ! -b "\$dev" ]; then
+        echo "ESP secundaria ausente: \$entry"
+        RET=1
+        continue
+    fi
+    if [ -n "\$SRC_REAL" ] && [ "\$dev" = "\$SRC_REAL" ]; then
+        continue
+    fi
+    MP=\$(mktemp -d /run/jeconas-esp-sync.XXXXXX)
+    if [ "\$CHECK_ONLY" -eq 1 ]; then
+        MOPTS="ro,nosuid,nodev,noexec"
+    else
+        MOPTS="nosuid,nodev,noexec"
+    fi
+    if mount -t vfat -o "\$MOPTS" "\$dev" "\$MP" 2>/dev/null; then
+        if [ "\$CHECK_ONLY" -eq 1 ]; then
+            DST_SUM=\$(esp_manifest_hash "\$MP")
+            if [ ! -f "\$MP/EFI/debian/grubx64.efi" ] || [ "\$SRC_SUM" != "\$DST_SUM" ]; then
+                echo "ESP \$entry (\$dev) desincronizada respecto a /boot/efi"
+                RET=1
+            fi
+        else
+            if ! cp -r --no-preserve=ownership,mode /boot/efi/. "\$MP/"; then
+                echo "Error copiando ficheros EFI hacia \$entry (\$dev)"
+                RET=1
+            else
+                sync
+            fi
+        fi
+        umount "\$MP" 2>/dev/null || true
+    else
+        echo "No se pudo montar ESP secundaria: \$entry (\$dev)"
+        RET=1
+    fi
+    rmdir "\$MP" 2>/dev/null || true
+    MP=""
+done
+if [ "\$CHECK_ONLY" -eq 0 ] && [ "\$RET" -eq 0 ]; then
+    date '+%Y-%m-%d %H:%M:%S' > /run/jeconas/esp-last-sync
+    echo "ESP secundaria sincronizada correctamente"
+fi
+exit "\$RET"
+ESPEOF
+chmod 0755 /usr/local/sbin/jeconas-sync-esp
+
+mkdir -p /etc/apt/apt.conf.d
+cat > /etc/apt/apt.conf.d/99jeconas-sync-esp <<'APTSYNCEOF'
+DPkg::Post-Invoke { "if [ -x /usr/local/sbin/jeconas-sync-esp ] && [ -f /etc/jeconas/esp-mirror.conf ]; then /usr/local/sbin/jeconas-sync-esp >/dev/null 2>&1 || true; fi"; };
+APTSYNCEOF
 
 cat > /lib/systemd/system/jeconas-issue.service <<'ISSSVCEOF'
 [Unit]
 Description=Update /etc/issue with JecoNAS IP
-After=systemd-networkd.service network-online.target
-Wants=systemd-networkd.service
+After=local-fs.target network.target
 Before=getty@tty1.service
 
 [Service]
@@ -281,7 +466,7 @@ ISSSVCEOF
 mkdir -p /etc/systemd/system/getty@tty1.service.d
 cat > /etc/systemd/system/getty@tty1.service.d/jeconas-banner.conf <<'BANEOF'
 [Unit]
-After=jeconas-issue.service jeconas-panel.service systemd-user-sessions.service
+After=jeconas-issue.service systemd-user-sessions.service
 
 [Service]
 TTYVTDisallocate=yes
@@ -320,6 +505,9 @@ ExecStartPre=/usr/bin/ssh-keygen -A
 ExecStartPre=/usr/sbin/sshd -t
 SSHKEYEOF
 
+# Paridad de seguridad con RN104: SSH y servicios de comparticion permanecen
+# deshabilitados por defecto tras la instalacion inicial hasta que el usuario
+# complete el asistente y los active desde el panel web.
 for svc in ssh smbd nmbd nfs-server nfs-blkmap rpcbind rpcbind.socket vsftpd rsync nut-server nut-monitor nut.target nut-driver.target nut-driver-enumerator.service nut-driver-enumerator.path apt-daily.timer apt-daily-upgrade.timer; do
     systemctl disable "\$svc" >/dev/null 2>&1 || true
 done
@@ -353,6 +541,7 @@ ALGO=zstd
 PERCENT=50
 PRIORITY=100
 ZRAMEOF
+systemctl enable zramswap.service >/dev/null 2>&1 || true
 
 cat > /etc/rsyncd.conf <<'RSYNCEOF'
 uid = nobody
@@ -431,31 +620,74 @@ if grep -q '^md[0-9]' /proc/mdstat 2>/dev/null; then
     fi
 fi
 
-# Redundancia UEFI en RAID 1: solo copiar a particiones GPT ESP (c12a7328-...) en discos miembro de RAID
+# Redundancia UEFI / BIOS y limpieza de particion placeholder en Modo 3 (rn104)
+if [ -f "\$SCRIPT_DIR/jeconas-disk-choice.env" ]; then
+    . "\$SCRIPT_DIR/jeconas-disk-choice.env"
+fi
+if [ "\${JECONAS_MODE:-}" = "rn104" ] && command -v sgdisk >/dev/null 2>&1; then
+    for d in \${JECONAS_OS_DISKS:-}; do
+        case "\$d" in
+            sd[a-z]|sd[a-z][a-z]|vd[a-z]|hd[a-z]|nvme[0-9]*n[0-9]*|mmcblk[0-9]*) ;;
+            *) echo "AVISO: disco omitido por nombre invalido en Modo 3: \$d"; continue ;;
+        esac
+        case "\$d" in nvme*|mmcblk*) p4="/dev/\${d}p4" ;; *) p4="/dev/\${d}4" ;; esac
+        [ -b "\$p4" ] || continue
+        if ! grep -q "^\$p4 " /proc/mounts /proc/swaps 2>/dev/null && \
+           ! grep -qw "\${p4#/dev/}" /proc/mdstat 2>/dev/null && \
+           [ -z "\$(findmnt -n -S "\$p4" 2>/dev/null || true)" ] && \
+           [ -z "\$(blkid -s TYPE -o value "\$p4" 2>/dev/null || true)" ]; then
+            if ! sgdisk -d 4 "/dev/\$d"; then
+                echo "AVISO: no se pudo eliminar particion placeholder \$p4"
+            fi
+            partprobe "/dev/\$d" >/dev/null 2>&1 || true
+        else
+            echo "AVISO: \$p4 esta en uso o contiene sistema de archivos; se conserva intacta"
+        fi
+    done
+fi
 if [ -d /sys/firmware/efi ] && mountpoint -q /boot/efi 2>/dev/null; then
     ESP1=\$(findmnt -n -o SOURCE /boot/efi 2>/dev/null || true)
+    ESP1_REAL=\$(readlink -f "\$ESP1" 2>/dev/null || echo "\$ESP1")
+    if [ ! -f /boot/efi/EFI/BOOT/BOOTX64.EFI ]; then
+        mkdir -p /boot/efi/EFI/BOOT
+        if [ -f /boot/efi/EFI/debian/shimx64.efi ]; then
+            cp -f /boot/efi/EFI/debian/shimx64.efi /boot/efi/EFI/BOOT/BOOTX64.EFI || true
+        elif [ -f /boot/efi/EFI/debian/grubx64.efi ]; then
+            cp -f /boot/efi/EFI/debian/grubx64.efi /boot/efi/EFI/BOOT/BOOTX64.EFI || true
+        fi
+    fi
     RAID_DISKS=""
     for sl in /sys/block/md*/slaves/*; do
         [ -e "\$sl" ] || continue
-        pk=\$(lsblk -ndo PKNAME "/dev/\${sl##*/}" 2>/dev/null || true)
-        [ -n "\$pk" ] && RAID_DISKS="\$RAID_DISKS \$pk"
+        sl_real=\$(readlink -f "\$sl" 2>/dev/null || true)
+        pk=\$(basename "\$(dirname "\$sl_real")" 2>/dev/null || true)
+        if [ -z "\$pk" ] || [ "\$pk" = "block" ] || [ "\$pk" = "devices" ]; then
+            pk=\$(lsblk -ndo PKNAME "/dev/\${sl##*/}" 2>/dev/null || true)
+        fi
+        case "\$pk" in ""|md*|dm-*|loop*) continue ;; esac
+        RAID_DISKS="\$RAID_DISKS \$pk"
     done
     RAID_DISKS=\$(printf '%s\n' \$RAID_DISKS | sort -u)
-    for ESP_C in \$(blkid -t PARTTYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b -o device 2>/dev/null || true); do
-        [ -n "\$ESP_C" ] && [ -b "\$ESP_C" ] && [ "\$ESP_C" != "\$ESP1" ] || continue
-        epk=\$(lsblk -ndo PKNAME "\$ESP_C" 2>/dev/null || true)
-        in_raid=0
-        for rd in \$RAID_DISKS; do
-            [ "\$epk" = "\$rd" ] && in_raid=1 && break
-        done
-        [ "\$in_raid" -eq 1 ] || continue
-        mkdir -p /tmp/jeconas-esp2
-        if mount "\$ESP_C" /tmp/jeconas-esp2 2>/dev/null; then
-            cp -a /boot/efi/. /tmp/jeconas-esp2/ 2>/dev/null || true
-            umount /tmp/jeconas-esp2 2>/dev/null || true
+    : > /etc/jeconas/esp-mirror.conf
+    for rd in \$RAID_DISKS; do
+        case "\$rd" in nvme*|mmcblk*) p1="/dev/\${rd}p1" ;; *) p1="/dev/\${rd}1" ;; esac
+        [ -b "\$p1" ] || continue
+        p1_real=\$(readlink -f "\$p1" 2>/dev/null || echo "\$p1")
+        [ "\$p1_real" != "\$ESP1_REAL" ] || continue
+        SG_OUT=\$(sgdisk -i 1 "/dev/\$rd" 2>/dev/null || true)
+        printf '%s\n' "\$SG_OUT" | grep -qi 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B' || continue
+        PUUID=\$(printf '%s\n' "\$SG_OUT" | awk -F': ' '/Partition unique GUID/{print tolower(\$2); exit}' | tr -d ' \r\n' || true)
+        [ -n "\$PUUID" ] || continue
+        if ! blkid -s TYPE -o value "\$p1" 2>/dev/null | grep -qi vfat; then
+            mkfs.vfat -F32 -n EFI2 "\$p1" >/dev/null 2>&1 || true
         fi
-        rmdir /tmp/jeconas-esp2 2>/dev/null || true
+        echo "PARTUUID=\$PUUID" >> /etc/jeconas/esp-mirror.conf
     done
+    if [ -s /etc/jeconas/esp-mirror.conf ]; then
+        /usr/local/sbin/jeconas-sync-esp || true
+    else
+        rm -f /etc/jeconas/esp-mirror.conf
+    fi
 fi
 
 echo "=== [JecoNAS \${JN_VERSION}] Configuracion finalizada ==="
@@ -501,7 +733,8 @@ d-i passwd/make-user boolean false
 d-i user-setup/allow-password-weak boolean true
 
 tasksel tasksel/first multiselect
-d-i pkgsel/include string ca-certificates openssh-server sudo systemd-resolved systemd-timesyncd less nano procps psmisc wireguard-tools mdadm btrfs-progs e2fsprogs dosfstools samba nfs-kernel-server vsftpd rsync smartmontools hdparm ethtool iperf3 htop mc tmux ncdu xz-utils nftables util-linux-extra nut-client nut-server ppp gdisk tzdata cpio file lsof zram-tools pciutils dmidecode curl firmware-linux-free firmware-realtek firmware-bnx2 firmware-misc-nonfree
+d-i pkgsel/include string ca-certificates openssh-server sudo systemd-resolved systemd-timesyncd less nano procps psmisc wireguard-tools mdadm btrfs-progs e2fsprogs dosfstools samba nfs-kernel-server vsftpd rsync smartmontools hdparm ethtool iperf3 htop mc tmux ncdu xz-utils nftables util-linux-extra nut-client nut-server ppp gdisk tzdata cpio file lsof zram-tools pciutils dmidecode curl efibootmgr firmware-linux-free firmware-realtek firmware-bnx2 firmware-misc-nonfree
+iperf3 iperf3/start_daemon boolean false
 d-i pkgsel/upgrade select safe-upgrade
 popularity-contest popularity-contest/participate boolean false
 
@@ -512,9 +745,16 @@ d-i finish-install/reboot_in_progress note
 d-i preseed/late_command string \
     mkdir -p /target/tmp/jeconas-payload; \
     cp -a /cdrom/jeconas/* /target/tmp/jeconas-payload/; \
+    [ -f /tmp/jeconas-disk-choice.env ] && cp -f /tmp/jeconas-disk-choice.env /target/tmp/jeconas-payload/jeconas-disk-choice.env || true; \
     chmod +x /target/tmp/jeconas-payload/install-jeconas-target.sh; \
     in-target /tmp/jeconas-payload/install-jeconas-target.sh; \
     rm -rf /target/tmp/jeconas-payload
+EOF
+
+cat > "$PAYLOAD_AMD64/preseed-wizard.cfg" <<'EOF'
+# JecoNAS - Instalacion con asistente TUI nativo de discos (UEFI + BIOS Legacy)
+d-i preseed/include string preseed-common.cfg
+d-i partman/early_command string /bin/sh /cdrom/jeconas/amd64-disk-wizard.sh
 EOF
 
 cat > "$PAYLOAD_AMD64/preseed-interactive.cfg" <<'EOF'
@@ -524,109 +764,17 @@ d-i grub-installer/bootdev string default
 EOF
 
 cat > "$PAYLOAD_AMD64/preseed-raid1.cfg" <<'EOF'
-# JecoNAS - Instalacion automatica RAID 1 espejo (2 primeros discos fijos -> 16G / ext4 + resto /data btrfs)
-d-i preseed/include string preseed-common.cfg
-
-d-i partman/early_command string \
-  INST_DISKS=""; \
-  BOOT_SRC=$(grep -E ' (/cdrom|/hd-media) ' /proc/mounts 2>/dev/null | awk '{print $1}'); \
-  for b in /sys/block/*; do \
-    dn=${b##*/}; \
-    case "$dn" in loop*|ram*|sr*|fd*|dm-*|md*|zram*) continue;; esac; \
-    [ -d "$b/device" ] || continue; \
-    [ "$(cat "$b/removable" 2>/dev/null || echo 1)" = "0" ] || continue; \
-    skip=0; \
-    for bs in $BOOT_SRC; do case "$bs" in /dev/${dn}*) skip=1;; esac; done; \
-    [ "$skip" -eq 1 ] && continue; \
-    INST_DISKS="$INST_DISKS $dn"; \
-  done; \
-  set -- $INST_DISKS; \
-  if [ "$#" -lt 2 ]; then echo "ERROR: Auto RAID 1 requiere al menos 2 discos fijos no extraibles (encontrados: $#)" >&2; exit 1; fi; \
-  D1="$1"; D2="$2"; \
-  case "$D1" in nvme*|mmcblk*) P1="${D1}p";; *) P1="${D1}";; esac; \
-  case "$D2" in nvme*|mmcblk*) P2="${D2}p";; *) P2="${D2}";; esac; \
-  debconf-set partman-auto/disk "/dev/$D1 /dev/$D2"; \
-  debconf-set partman-auto-raid/recipe "1 2 0 ext4 / /dev/${P1}1#/dev/${P2}1 . 1 2 0 btrfs /data /dev/${P1}2#/dev/${P2}2 ."; \
-  debconf-set grub-installer/bootdev "/dev/$D1 /dev/$D2"
-
-d-i partman-auto/disk string /dev/sda /dev/sdb
-d-i partman-auto/method string raid
-d-i partman-lvm/device_remove_lvm boolean true
-d-i partman-md/device_remove_md boolean true
-d-i partman-md/confirm boolean true
-d-i partman-auto/purge_lvm_from_device boolean true
-d-i partman-md/confirm_nooverwrite boolean true
-d-i partman-md/confirm_nochanges boolean true
-d-i partman-basicfilesystems/no_swap boolean false
-d-i mdadm/boot_degraded boolean true
-
-d-i partman-auto/expert_recipe string \
-  jeconas-raid1 :: \
-    16384 16384 16384 raid \
-      $primary{ } method{ raid } \
-    . \
-    1024 10000 -1 raid \
-      method{ raid } \
-    . \
-    512 512 512 free \
-      $iflabel{ gpt } \
-      $reusemethod{ } \
-      method{ efi } format{ } \
-    .
-
-d-i partman-auto/choose_recipe select jeconas-raid1
-d-i partman-auto-raid/recipe string \
-  1 2 0 ext4 / \
-    /dev/sda1#/dev/sdb1 \
-  . \
-  1 2 0 btrfs /data \
-    /dev/sda2#/dev/sdb2 \
-  .
-
-d-i partman-partitioning/confirm_write_new_label boolean true
-d-i partman/choose_partition select finish
-d-i partman/confirm boolean true
-d-i partman/confirm_nooverwrite boolean true
-
-d-i grub-installer/bootdev string /dev/sda /dev/sdb
+# JecoNAS - Instalacion automatica RAID 1 (redirigido al asistente fail-closed por seguridad)
+d-i preseed/include string preseed-wizard.cfg
 EOF
 
 cat > "$PAYLOAD_AMD64/preseed-single.cfg" <<'EOF'
-# JecoNAS - Instalacion automatica 1 disco (sda -> 16G / ext4 + resto /data btrfs)
-d-i preseed/include string preseed-common.cfg
-
-d-i partman-auto/disk string /dev/sda
-d-i partman-auto/method string regular
-d-i partman-lvm/device_remove_lvm boolean true
-d-i partman-md/device_remove_md boolean true
-d-i partman-basicfilesystems/no_swap boolean false
-
-d-i partman-auto/expert_recipe string \
-  jeconas-single :: \
-    16384 16384 16384 ext4 \
-      $primary{ } $bootable{ } \
-      method{ format } format{ } \
-      use_filesystem{ } filesystem{ ext4 } \
-      mountpoint{ / } \
-    . \
-    512 512 512 free \
-      $iflabel{ gpt } \
-      $reusemethod{ } \
-      method{ efi } format{ } \
-    . \
-    1024 10000 -1 btrfs \
-      method{ format } format{ } \
-      use_filesystem{ } filesystem{ btrfs } \
-      mountpoint{ /data } \
-    .
-
-d-i partman-auto/choose_recipe select jeconas-single
-d-i partman-partitioning/confirm_write_new_label boolean true
-d-i partman/choose_partition select finish
-d-i partman/confirm boolean true
-d-i partman/confirm_nooverwrite boolean true
-
-d-i grub-installer/bootdev string /dev/sda
+# JecoNAS - Instalacion automatica 1 disco (redirigido al asistente fail-closed por seguridad)
+d-i preseed/include string preseed-wizard.cfg
 EOF
+
+# Validar scripts generados en el payload
+bash -n "$PAYLOAD_AMD64/install-jeconas-target.sh"
+sh -n "$PAYLOAD_AMD64/amd64-disk-wizard.sh"
 
 echo "[amd64-payload] OK"

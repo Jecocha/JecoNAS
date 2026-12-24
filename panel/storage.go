@@ -601,7 +601,7 @@ func volumesFrom(allDevs []lsblkDev) []Volume {
 			}
 		} else if a.Level == "raid5" || a.Level == "raid6" {
 			for _, m := range a.Devices {
-				base := strings.TrimRight(m.Name, "0123456789p")
+				base := baseBlockName(m.Name)
 				if diskSSDOrTrim[m.Name] || diskSSDOrTrim[base] {
 					mdRaid56SSDWarn[a.Name] = true
 					break
@@ -1263,7 +1263,7 @@ func getStorage(r *http.Request) (any, error) {
 			arrs[i].System = isSystemArrayFrom(arrs[i].Name, nil)
 		}
 		vols := volumesFrom(nil)
-		return H{"disks": disks(), "arrays": arrs, "volumes": vols, "free": freeDevices(), "snapshots": listAllSnapshotsFor(vols), "snapSchedule": loadSnapSchedule(), "trim": getTrimStatus()}, nil
+		return H{"disks": disks(), "arrays": arrs, "volumes": vols, "free": freeDevices(), "snapshots": listAllSnapshotsFor(vols), "snapSchedule": loadSnapSchedule(), "trim": getTrimStatus(), "osBootHealth": getOSBootHealth()}, nil
 	}
 	allDevs := lsblk()
 	for i := range arrs {
@@ -1279,6 +1279,7 @@ func getStorage(r *http.Request) (any, error) {
 		"snapshots":    listAllSnapshotsFor(vols),
 		"snapSchedule": loadSnapSchedule(),
 		"trim":         getTrimStatus(),
+		"osBootHealth": getOSBootHealth(),
 	}, nil
 }
 

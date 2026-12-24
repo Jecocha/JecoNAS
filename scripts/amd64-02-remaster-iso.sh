@@ -24,21 +24,11 @@ MENU TITLE JecoNAS ${JN_VERSION} (x86-64 / Debian 13 Trixie)
 MENU WIDTH 78
 MENU MARGIN 1
 
-LABEL jeconas-interactive
-    MENU LABEL Instalar JecoNAS ${JN_VERSION} (Interactivo - elegir discos/RAID)
+LABEL jeconas-wizard
+    MENU LABEL Instalar JecoNAS OS ${JN_VERSION} (Asistente interactivo de discos)
     MENU DEFAULT
     KERNEL /install.amd/vmlinuz
-    APPEND initrd=/install.amd/initrd.gz priority=high preseed/file=/cdrom/jeconas/preseed-interactive.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
-
-LABEL jeconas-raid1
-    MENU LABEL Instalar JecoNAS ${JN_VERSION} (Auto RAID 1 espejo: 2 discos -> OS + /data)
-    KERNEL /install.amd/vmlinuz
-    APPEND initrd=/install.amd/initrd.gz auto=true priority=critical preseed/file=/cdrom/jeconas/preseed-raid1.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
-
-LABEL jeconas-single
-    MENU LABEL Instalar JecoNAS ${JN_VERSION} (Auto 1 disco: sda -> OS + /data)
-    KERNEL /install.amd/vmlinuz
-    APPEND initrd=/install.amd/initrd.gz auto=true priority=critical preseed/file=/cdrom/jeconas/preseed-single.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
+    APPEND initrd=/install.amd/initrd.gz auto=true priority=critical preseed/file=/cdrom/jeconas/preseed-wizard.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
 
 LABEL rescue
     MENU LABEL Modo Rescate Debian 13
@@ -70,21 +60,9 @@ set menu_color_highlight=white/blue
 set timeout=8
 set default=0
 
-menuentry "Instalar JecoNAS ${JN_VERSION} (Interactivo - elegir discos/RAID)" {
+menuentry "Instalar JecoNAS OS ${JN_VERSION} (Asistente interactivo de discos)" {
     set background_color=black
-    linux    /install.amd/vmlinuz priority=high preseed/file=/cdrom/jeconas/preseed-interactive.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
-    initrd   /install.amd/initrd.gz
-}
-
-menuentry "Instalar JecoNAS ${JN_VERSION} (Auto RAID 1 espejo: 2 discos -> OS + /data)" {
-    set background_color=black
-    linux    /install.amd/vmlinuz auto=true priority=critical preseed/file=/cdrom/jeconas/preseed-raid1.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
-    initrd   /install.amd/initrd.gz
-}
-
-menuentry "Instalar JecoNAS ${JN_VERSION} (Auto 1 disco: sda -> OS + /data)" {
-    set background_color=black
-    linux    /install.amd/vmlinuz auto=true priority=critical preseed/file=/cdrom/jeconas/preseed-single.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
+    linux    /install.amd/vmlinuz auto=true priority=critical preseed/file=/cdrom/jeconas/preseed-wizard.cfg locale=es_ES.UTF-8 keymap=es vga=788 --- nowatchdog
     initrd   /install.amd/initrd.gz
 }
 

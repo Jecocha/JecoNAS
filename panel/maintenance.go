@@ -13,6 +13,7 @@ type MaintenanceConfig struct {
 	SmartDay         int    `json:"smartDay"`  // 0=Dom..6=Sab
 	SmartHour        string `json:"smartHour"` // HH:MM
 	SmartMode        string `json:"smartMode"` // short | long
+	SmartSkipStandby bool   `json:"smartSkipStandby"`
 	LastSmartRun     string `json:"lastSmartRun,omitempty"`
 	LastSmartSummary string `json:"lastSmartSummary,omitempty"`
 
@@ -30,13 +31,14 @@ func loadMaintConfigLocked() MaintenanceConfig {
 	var c MaintenanceConfig
 	if err := loadJSON("maintenance.json", &c); err != nil {
 		c = MaintenanceConfig{
-			SmartEnabled:    false,
-			SmartDay:        0,
-			SmartHour:       "03:00",
-			SmartMode:       "short",
-			ScrubEnabled:    false,
-			ScrubDayOfMonth: 1,
-			ScrubHour:       "04:00",
+			SmartEnabled:     false,
+			SmartDay:         0,
+			SmartHour:        "03:00",
+			SmartMode:        "short",
+			SmartSkipStandby: true,
+			ScrubEnabled:     false,
+			ScrubDayOfMonth:  1,
+			ScrubHour:        "04:00",
 		}
 	}
 	if c.SmartHour == "" {
@@ -126,15 +128,25 @@ func runScheduledSmart(mode string) {
 	if mode != "long" {
 		mode = "short"
 	}
+	skipStandby := loadMaintConfig().SmartSkipStandby
 	ds := disks()
 	started := 0
+	skippedStandby := 0
 	var warnings []string
 	for _, d := range ds {
 		if d.Health == "FAILED" || d.Realloc > 0 || d.Pending > 0 {
 			warnings = append(warnings, fmt.Sprintf("%s (%s, realloc=%d, pending=%d)", d.Name, d.Health, d.Realloc, d.Pending))
 		}
+		if skipStandby && !mock && d.Rota && isDiskInStandby(d.Name) {
+			skippedStandby++
+			continue
+		}
 		if !mock {
-			if _, err := run("smartctl", "-t", mode, "--", "/dev/"+d.Name); err == nil {
+			args := []string{"-t", mode, "--", "/dev/" + d.Name}
+			if skipStandby && d.Rota {
+				args = []string{"-n", "standby", "-t", mode, "--", "/dev/" + d.Name}
+			}
+			if _, err := run("smartctl", args...); err == nil {
 				started++
 			}
 		} else {
@@ -142,6 +154,9 @@ func runScheduledSmart(mode string) {
 		}
 	}
 	summary := fmt.Sprintf("Test %s lanzado en %d disco(s)", mode, started)
+	if skippedStandby > 0 {
+		summary += fmt.Sprintf(" (%d en reposo omitido(s))", skippedStandby)
+	}
 	if len(warnings) > 0 {
 		summary += " — AVISO: " + strings.Join(warnings, "; ")
 		notifyAlert("maint-smart", "Aviso SMART en mantenimiento programado", summary)

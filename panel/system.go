@@ -437,6 +437,17 @@ func temps() []Temp {
 				}
 				name = "SATA (" + blk + ")"
 			}
+		} else if name == "nvme" {
+			if blks, _ := filepath.Glob(d + "/device/nvme*n*"); len(blks) > 0 {
+				blk := filepath.Base(blks[0])
+				name = "NVMe (" + blk + ")"
+			} else if mdl := readFileTrim(d + "/device/model"); mdl != "" {
+				name = "NVMe (" + mdl + ")"
+			} else {
+				name = "NVMe"
+			}
+		} else if name == "coretemp" || name == "k10temp" || name == "zenpower" {
+			name = "CPU (" + name + ")"
 		}
 		ins, _ := filepath.Glob(d + "/temp*_input")
 		for _, in := range ins {
@@ -959,6 +970,8 @@ func getHome(r *http.Request) (any, error) {
 		"temps": temps(), "bays": bays, "extPorts": extPorts, "sampleIntervalSec": 2, "volumes": vols,
 		"appsSummary": getHomeAppsSummaryCached(), "ifaces": ifAddrs(), "lcd": lcdState(),
 		"degradedSysArrays": degradedSys,
+		"osBootHealth":      getOSBootHealth(),
+		"dockerSupported":   isDockerSupported(),
 		"pendingUpdates":    updTot, "securityUpdates": updSec,
 		"fwUpdateAvailable": fwAvail, "fwLatestVersion": fwTag,
 	}, nil

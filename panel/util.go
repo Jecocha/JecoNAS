@@ -888,6 +888,7 @@ func hasSMTPRecoveryConfig() bool {
 }
 
 func getLoginInfo(r *http.Request) (any, error) {
+	host := getHostname()
 	authMu.Lock()
 	firstBoot := auth.MustChange && !auth.SetupDone
 	defUser := auth.User
@@ -897,13 +898,13 @@ func getLoginInfo(r *http.Request) (any, error) {
 	authMu.Unlock()
 	smtpOK := !firstBoot && hasSMTPRecoveryConfig()
 	if !firstBoot {
-		out := H{"firstBoot": false}
+		out := H{"firstBoot": false, "hostname": host}
 		if smtpOK {
 			out["smtpRecovery"] = true
 		}
 		return out, nil
 	}
-	return H{"firstBoot": true, "defaultUser": defUser, "defaultPass": "password"}, nil
+	return H{"firstBoot": true, "hostname": host, "defaultUser": defUser, "defaultPass": "password"}, nil
 }
 
 func getSession(r *http.Request) (any, error) {

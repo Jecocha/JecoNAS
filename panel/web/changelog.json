@@ -8,6 +8,25 @@
   "migrationNote": "Numeración renovada: JecoNAS usa SemVer propio desde 1.0.0. Las antiguas 7.x.x solo existían para que ReadyNAS OS 6.10.10 aceptara el firmware. Desde la 1.6.1 la cabecera interna del .img y /etc/os_version llevan siempre la versión fija 7.0.0 (superior a 6.10.10); la versión real visible es 1.Y.Z y la detección de imagen nueva usa la marca de tiempo de compilación.",
   "releases": [
     {
+      "version": "2.1.0",
+      "type": "minor",
+      "date": "2026-12-24",
+      "title": "Nuevo asistente TUI de discos x86-64, Docker/Compose (x86-64), WoL, backup automático y PWA",
+      "changes": [
+        "Instalador x86-64: nuevo asistente TUI nativo debconf con detección universal (SATA/NVMe/SAS/IDE/USB/VirtIO), bloqueo fail-closed del medio de instalación (/cdrom, JECONAS_*), 3 modos (1 unidad OS, 2 unidades RAID 1 con ESP dual sincronizada, y estilo RN104 con espacio libre para datos), swap fija 2 GB + zram, preseed iperf3/start_daemon=false y confirmación explícita BORRAR vs INTACTOS.",
+        "Consola tty1 dinámica en x86-64 (jeconas-update-issue + hook if-up.d) mostrando modelo, IPs, URL HTTPS, volúmenes, RAID y estado de sincronización ESP dual; paridad de seguridad SSH deshabilitado por defecto hasta activarlo en el panel.",
+        "Gestor Docker / Docker Compose integrado (EXCLUSIVO x86-64, HTTP 501 y oculto en RN104 armhf): instalación 1-clic con data-root en volumen de datos, control de contenedores y logs, stacks Compose con 5 plantillas seguras (Jellyfin, Home Assistant, Pi-hole, Vaultwarden, Immich) e imágenes/prune.",
+        "Almacenamiento y mantenimiento: vigilancia de RAID 1 OS y ESP dual con botón de sincronización y alertas, sensores térmicos NVMe/coretemp/k10temp claros, asistente guiado paso a paso para reemplazo de disco RAID degradado y SMART programado respetando reposo (smartctl -n standby).",
+        "Panel web y clientes Windows v2.1.0: hostname visible en pestaña antes del login, PWA ligera (manifest.json + iconos), backup automático programado de configuración a volumen de datos con retención, canal Webhook JSON con firma HMAC-SHA256 anti-SSRF, presets rápidos 7/15/30d en papelera Samba, cierre limpio de ventana desde bandeja en JecoNAS Sync, refresco instantáneo de GitHub Releases (?force=1), Wake-on-LAN con NAS offline guardados, reconexión automática por MAC ante cambios DHCP y accesos rápidos en bandeja.",
+        "Auditoría: scripts/audit-release.sh ampliado con validación MBR 55 AA, El Torito BIOS+UEFI, preseed iperf3 y sintaxis/guardia fail-closed del asistente TUI de discos."
+      ],
+      "firmwareHeader": "7.0.0",
+      "platforms": [
+        "rn104",
+        "amd64"
+      ]
+    },
+    {
       "version": "2.0.2",
       "type": "patch",
       "date": "2026-12-20",

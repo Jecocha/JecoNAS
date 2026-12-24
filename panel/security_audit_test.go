@@ -121,7 +121,7 @@ func TestSecurityAudit_AuthMWAndCSRF(t *testing.T) {
 		}
 	}
 
-	// 2. /api/login-info no debe filtrar usuario, contraseña ni versión una vez completado el asistente
+	// 2. /api/login-info solo puede exponer firstBoot, hostname y (opcional) smtpRecovery tras el asistente
 	infoRec := doAuditReq(h, http.MethodGet, "/api/login-info", "", nil)
 	if infoRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/login-info devolvió %d", infoRec.Code)
@@ -130,8 +130,16 @@ func TestSecurityAudit_AuthMWAndCSRF(t *testing.T) {
 	if err := json.Unmarshal(infoRec.Body.Bytes(), &infoBody); err != nil {
 		t.Fatalf("JSON inválido en login-info: %v", err)
 	}
-	if first, _ := infoBody["firstBoot"].(bool); first || len(infoBody) != 1 {
-		t.Fatalf("/api/login-info filtró campos inesperados tras setup: %+v", infoBody)
+	if first, _ := infoBody["firstBoot"].(bool); first {
+		t.Fatalf("/api/login-info devolvió firstBoot=true tras setup: %+v", infoBody)
+	}
+	if hn, ok := infoBody["hostname"].(string); !ok || hn == "" {
+		t.Fatalf("/api/login-info no incluyó hostname válido: %+v", infoBody)
+	}
+	for k := range infoBody {
+		if k != "firstBoot" && k != "hostname" && k != "smtpRecovery" {
+			t.Fatalf("/api/login-info filtró campo inesperado %q tras setup: %+v", k, infoBody)
+		}
 	}
 
 	// 3. Defensas CSRF: Sec-Fetch-Site cross-site, Origin ajeno y POST sin X-JN

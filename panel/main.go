@@ -85,6 +85,7 @@ func main() {
 	go ddnsLoop()
 	go recyclePurgeLoop()
 	go cloudBackupSchedulerLoop()
+	go configBackupSchedulerLoop()
 	go acmeRenewalLoop()
 	go startOrReloadWebDAV()
 
@@ -232,6 +233,10 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/storage/array/delete", api(postDeleteArray))
 	m.HandleFunc("POST /api/storage/array/member", api(postArrayMember))
 	m.HandleFunc("POST /api/storage/array/grow", api(postArrayGrow))
+	m.HandleFunc("GET /api/storage/os-boot-health", api(getOSBootHealthAPI))
+	m.HandleFunc("POST /api/storage/esp/sync", api(postESPSync))
+	m.HandleFunc("GET /api/storage/raid/replace/plan", api(getRaidReplacePlan))
+	m.HandleFunc("POST /api/storage/raid/replace/step", api(postRaidReplaceStep))
 	m.HandleFunc("GET /api/storage/quotas", api(getQuotas))
 	m.HandleFunc("POST /api/storage/quotas/toggle", api(postQuotasToggle))
 	m.HandleFunc("POST /api/storage/quotas/set", api(postQuotaSet))
@@ -368,6 +373,15 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/apps/drive/client/windows", handleDriveWinClientDownload)
 	m.HandleFunc("GET /api/apps/dlna", api(getDLNA))
 	m.HandleFunc("POST /api/apps/dlna", api(postDLNA))
+	// DOCKER / COMPOSE (EXCLUSIVO x86-64; HTTP 501 en armhf)
+	m.HandleFunc("GET /api/docker/status", api(getDockerStatus))
+	m.HandleFunc("POST /api/docker/install", api(postDockerInstall))
+	m.HandleFunc("POST /api/docker/service", api(postDockerService))
+	m.HandleFunc("POST /api/docker/container", api(postDockerContainer))
+	m.HandleFunc("GET /api/docker/container/logs", api(getDockerContainerLogs))
+	m.HandleFunc("POST /api/docker/stack/save", api(postDockerStackSave))
+	m.HandleFunc("POST /api/docker/stack/action", api(postDockerStackAction))
+	m.HandleFunc("POST /api/docker/prune", api(postDockerPrune))
 	m.HandleFunc("GET /api/drive/sync/info", handleDriveSyncInfo)
 	m.HandleFunc("GET /api/drive/sync/client", handleDriveSyncClient)
 	m.HandleFunc("GET /api/drive/sync/manifest", handleDriveSyncManifest)
@@ -390,6 +404,12 @@ func routes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/firmware/online/download", api(postFWOnlineDownload))
 	m.HandleFunc("GET /api/config/backup", handleConfigBackup)
 	m.HandleFunc("POST /api/config/restore", handleConfigRestore)
+	m.HandleFunc("GET /api/system/config-backup/schedule", api(getConfigBackupSchedule))
+	m.HandleFunc("POST /api/system/config-backup/schedule", api(postConfigBackupSchedule))
+	m.HandleFunc("POST /api/system/config-backup/run", api(postConfigBackupRun))
+	m.HandleFunc("GET /api/system/config-backup/list", api(getConfigBackupList))
+	m.HandleFunc("GET /api/system/config-backup/download", handleConfigBackupDownload)
+	m.HandleFunc("POST /api/system/config-backup/delete", api(postConfigBackupDelete))
 	m.HandleFunc("GET /api/system/timezone", api(getTimezone))
 	m.HandleFunc("POST /api/system/timezone", api(postTimezone))
 	m.HandleFunc("POST /api/system/time/sync-browser", api(postSyncBrowserTime))
@@ -510,7 +530,7 @@ func logMW(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		p := r.URL.Path
 		dur := time.Since(t)
-		sensitiveGet := p == "/api/config/backup" || p == "/api/wg/client" || p == "/api/logs/stream" || p == "/api/files/download" || p == "/api/devlog/download" || p == "/api/apps/rustdesk/client-setup.exe"
+		sensitiveGet := p == "/api/config/backup" || p == "/api/system/config-backup/download" || p == "/api/wg/client" || p == "/api/logs/stream" || p == "/api/files/download" || p == "/api/devlog/download" || p == "/api/apps/rustdesk/client-setup.exe"
 		if strings.HasPrefix(p, "/api/") && (r.Method != "GET" || sensitiveGet) {
 			log.Printf("%s %s %s %d %s", r.RemoteAddr, r.Method, p, rec.code, dur.Round(time.Millisecond))
 		}

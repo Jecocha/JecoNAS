@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	_ "embed"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -23,7 +25,42 @@ import (
 var (
 	pendingTabMu sync.Mutex
 	pendingTab   string
+	localHTTPSrv *http.Server
+	localSrvMu   sync.Mutex
 )
+
+func shutdownLocalUIAndExit() {
+	localSrvMu.Lock()
+	srv := localHTTPSrv
+	localSrvMu.Unlock()
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	}
+	os.Exit(0)
+}
+
+func configuredNASHostAndMAC() (string, string) {
+	cfgMu.Lock()
+	srv := appCfg.ServerURL
+	mac := appCfg.ServerMAC
+	known := append([]KnownNAS(nil), appCfg.KnownNAS...)
+	cfgMu.Unlock()
+	host := ""
+	if u, err := url.Parse(strings.TrimSpace(srv)); err == nil {
+		host = u.Hostname()
+	}
+	if mac == "" && host != "" {
+		for _, k := range known {
+			if k.IP == host && k.MAC != "" {
+				mac = k.MAC
+				break
+			}
+		}
+	}
+	return host, mac
+}
 
 func setPendingUITab(tab string) {
 	pendingTabMu.Lock()
@@ -146,9 +183,17 @@ func startLocalUI() {
 		}
 		tok := strings.TrimSpace(req.Token)
 		if tok == "" {
+			normReq, nerr := normalizeServerURL(req.ServerURL)
 			cfgMu.Lock()
-			tok = appCfg.Token
+			sameTarget := nerr == nil && normReq == appCfg.ServerURL && strings.EqualFold(strings.TrimSpace(req.Fingerprint), appCfg.Fingerprint)
+			if sameTarget {
+				tok = appCfg.Token
+			}
 			cfgMu.Unlock()
+			if tok == "" {
+				writeJSON(w, 400, map[string]string{"error": "Has cambiado la URL o huella del NAS: introduce el token de vinculación de nuevo"})
+				return
+			}
 		}
 		info, folders, fp, err := apiInfo(req.ServerURL, tok, req.Fingerprint)
 		if err != nil {
@@ -180,9 +225,39 @@ func startLocalUI() {
 			req.IntervalSec = 15
 		}
 		cfgMu.Lock()
+		prevURL := appCfg.ServerURL
+		urlChanged := base != prevURL
 		appCfg.ServerURL = base
+		if strings.TrimSpace(req.ServerMAC) != "" {
+			if nm, _, merr := finderlib.NormalizeMAC(req.ServerMAC); merr == nil {
+				appCfg.ServerMAC = nm
+			} else {
+				cfgMu.Unlock()
+				writeJSON(w, 400, map[string]string{"error": merr.Error()})
+				return
+			}
+		} else {
+			if urlChanged {
+				appCfg.ServerMAC = ""
+			}
+			if appCfg.ServerMAC == "" {
+				if u, uerr := url.Parse(base); uerr == nil {
+					h := u.Hostname()
+					for _, k := range appCfg.KnownNAS {
+						if k.IP == h && k.MAC != "" {
+							appCfg.ServerMAC = k.MAC
+							break
+						}
+					}
+				}
+			}
+		}
 		if strings.TrimSpace(req.Token) != "" {
 			appCfg.Token = strings.TrimSpace(req.Token)
+		} else if urlChanged && appCfg.Token != "" {
+			cfgMu.Unlock()
+			writeJSON(w, 400, map[string]string{"error": "Has cambiado la URL del NAS: introduce el token de vinculación de nuevo"})
+			return
 		}
 		appCfg.Fingerprint = fp
 		appCfg.IntervalSec = req.IntervalSec
@@ -257,8 +332,9 @@ func startLocalUI() {
 		if !checkCSRF(w, r) {
 			return
 		}
+		force := r.URL.Query().Get("force") == "1"
 		devs := finderlib.DiscoverAll(1200 * time.Millisecond)
-		finderlib.AnnotateLatestVersion(devs)
+		finderlib.AnnotateLatestVersionForce(devs, force)
 		for i := range devs {
 			if devs[i].HTTPSPort > 0 && !finderlib.ProbeTCPPort(devs[i].IP, devs[i].HTTPSPort) {
 				if devs[i].HTTPPort > 0 && finderlib.ProbeTCPPort(devs[i].IP, devs[i].HTTPPort) {
@@ -266,7 +342,73 @@ func startLocalUI() {
 				}
 			}
 		}
-		writeJSON(w, 200, map[string]any{"devices": devs})
+		seen := map[string]bool{}
+		for _, d := range devs {
+			if nm, _, merr := finderlib.NormalizeMAC(d.MAC); merr == nil {
+				seen[nm] = true
+			}
+			if d.IP != "" {
+				seen[d.IP] = true
+			}
+		}
+		type finderRow struct {
+			finderlib.NASDevice
+			Online bool `json:"online"`
+		}
+		rows := make([]finderRow, 0, len(devs))
+		for _, d := range devs {
+			rows = append(rows, finderRow{NASDevice: d, Online: true})
+		}
+		cfgMu.Lock()
+		if len(devs) > 0 {
+			mergeKnownNASLocked(devs)
+			_ = saveClientConfigLocked()
+		}
+		for _, k := range appCfg.KnownNAS {
+			if (k.MAC != "" && seen[strings.ToLower(k.MAC)]) || (k.IP != "" && seen[k.IP]) {
+				continue
+			}
+			rows = append(rows, finderRow{
+				NASDevice: finderlib.NASDevice{
+					Product:     "JecoNAS",
+					Hostname:    k.Hostname,
+					Model:       k.Model,
+					Platform:    k.Platform,
+					Arch:        k.Arch,
+					IP:          k.IP,
+					MAC:         k.MAC,
+					FullVersion: k.Version,
+					HTTPSPort:   443,
+					Mode:        "panel",
+					Status:      "Apagado / Sin respuesta",
+					Via:         "cache",
+				},
+				Online: false,
+			})
+		}
+		cfgMu.Unlock()
+		writeJSON(w, 200, map[string]any{"devices": rows})
+	})
+	mux.HandleFunc("POST /api/finder/wol", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
+		var req struct{ MAC string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "JSON inválido"})
+			return
+		}
+		nm, _, err := finderlib.NormalizeMAC(req.MAC)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := finderlib.SendWakeOnLAN(nm); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		addLog("-", "INFO", nm, "Paquete Wake-on-LAN enviado (UDP puerto 9)")
+		writeJSON(w, 200, map[string]any{"ok": true, "mac": nm})
 	})
 	mux.HandleFunc("GET /api/finder/ping", func(w http.ResponseWriter, r *http.Request) {
 		if !checkCSRF(w, r) {
@@ -363,6 +505,9 @@ func startLocalUI() {
 		return
 	}
 	srv := &http.Server{Handler: localSecMW(mux), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 1 << 16}
+	localSrvMu.Lock()
+	localHTTPSrv = srv
+	localSrvMu.Unlock()
 	_ = srv.Serve(ln)
 }
 

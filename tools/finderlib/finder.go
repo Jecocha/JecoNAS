@@ -65,7 +65,7 @@ func LANBroadcastTargets() []string {
 		return out
 	}
 	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || ifc.Flags&net.FlagPointToPoint != 0 {
 			continue
 		}
 		addrs, err := ifc.Addrs()
@@ -79,6 +79,10 @@ func LANBroadcastTargets() []string {
 			}
 			v4 := ipn.IP.To4()
 			if v4 == nil || v4.IsLoopback() || len(ipn.Mask) != 4 {
+				continue
+			}
+			ones, bits := ipn.Mask.Size()
+			if bits != 32 || ones >= 31 {
 				continue
 			}
 			bcast := make(net.IP, 4)
@@ -446,8 +450,13 @@ func CompareSemVer(a, b string) int {
 
 // LatestGitHubVersion consulta con caché (30 min) la última release publicada de JecoNAS OS en GitHub.
 func LatestGitHubVersion() string {
+	return LatestGitHubVersionForce(false)
+}
+
+// LatestGitHubVersionForce consulta la última release en GitHub; si force es true ignora la caché de 30 min.
+func LatestGitHubVersionForce(force bool) string {
 	ghLatestMu.Lock()
-	if !ghLatestChecked.IsZero() && time.Since(ghLatestChecked) < 30*time.Minute {
+	if !force && !ghLatestChecked.IsZero() && time.Since(ghLatestChecked) < 30*time.Minute {
 		v := ghLatestTag
 		ghLatestMu.Unlock()
 		return v
@@ -455,13 +464,13 @@ func LatestGitHubVersion() string {
 	url := ghLatestURL
 	ghLatestMu.Unlock()
 
-	cli := &http.Client{Timeout: 2500 * time.Millisecond}
+	cli := &http.Client{Timeout: 3500 * time.Millisecond}
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return ""
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "JecoNAS-Finder/1.16.3")
+	req.Header.Set("User-Agent", "JecoNAS-Finder/2.1.0")
 	resp, err := cli.Do(req)
 	var tag string
 	if err == nil {
@@ -481,9 +490,11 @@ func LatestGitHubVersion() string {
 		}
 	}
 	ghLatestMu.Lock()
-	ghLatestChecked = time.Now()
 	if tag != "" {
 		ghLatestTag = tag
+		ghLatestChecked = time.Now()
+	} else if !force {
+		ghLatestChecked = time.Now()
 	}
 	v := ghLatestTag
 	ghLatestMu.Unlock()
@@ -492,7 +503,12 @@ func LatestGitHubVersion() string {
 
 // AnnotateLatestVersion marca los dispositivos cuyo firmware está por debajo de la última release.
 func AnnotateLatestVersion(devs []NASDevice) {
-	latest := LatestGitHubVersion()
+	AnnotateLatestVersionForce(devs, false)
+}
+
+// AnnotateLatestVersionForce marca los dispositivos usando la última release (forzando refresco si force es true).
+func AnnotateLatestVersionForce(devs []NASDevice, force bool) {
+	latest := LatestGitHubVersionForce(force)
 	if latest == "" {
 		return
 	}

@@ -21,9 +21,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"jeconas-finderlib"
 )
 
-const clientVersion = "2.0.1"
+const clientVersion = "2.1.0"
 
 var (
 	latestClientVer string
@@ -86,12 +88,25 @@ type SyncPair struct {
 	Enabled    bool     `json:"enabled"`
 }
 
+type KnownNAS struct {
+	Hostname string `json:"hostname"`
+	IP       string `json:"ip"`
+	MAC      string `json:"mac"`
+	Model    string `json:"model"`
+	Platform string `json:"platform"`
+	Arch     string `json:"arch,omitempty"`
+	Version  string `json:"version,omitempty"`
+	LastSeen string `json:"lastSeen,omitempty"`
+}
+
 type ClientConfig struct {
 	ServerURL   string     `json:"serverURL"`
+	ServerMAC   string     `json:"serverMAC,omitempty"`
 	Token       string     `json:"token"`
 	Fingerprint string     `json:"fingerprint"`
 	IntervalSec int        `json:"intervalSec"`
 	Pairs       []SyncPair `json:"pairs"`
+	KnownNAS    []KnownNAS `json:"knownNAS,omitempty"`
 }
 
 type FileMeta struct {
@@ -663,6 +678,123 @@ func deleteRemoteFile(hc *http.Client, baseURL, token, folderID, rel string) err
 	return nil
 }
 
+func isNetworkRelocateErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "no route to host") ||
+		strings.Contains(msg, "host is down") ||
+		strings.Contains(msg, "network is unreachable") ||
+		strings.Contains(msg, "dial tcp") ||
+		strings.Contains(msg, "i/o timeout")
+}
+
+func relocateServerByMAC(currentURL, rawMAC, token, pinnedFP string) (string, bool) {
+	wantMAC, _, err := finderlib.NormalizeMAC(rawMAC)
+	if err != nil {
+		return "", false
+	}
+	if strings.TrimSpace(pinnedFP) == "" || strings.TrimSpace(token) == "" {
+		return "", false
+	}
+	u, err := url.Parse(strings.TrimSpace(currentURL))
+	if err != nil || u.Scheme != "https" {
+		return "", false
+	}
+	oldHost := u.Hostname()
+	port := u.Port()
+	devs := finderlib.DiscoverAll(1500 * time.Millisecond)
+	for _, d := range devs {
+		gotMAC, _, merr := finderlib.NormalizeMAC(d.MAC)
+		if merr != nil || gotMAC != wantMAC {
+			continue
+		}
+		if _, ok := finderlib.IsValidPrivateIPv4(d.IP); !ok || d.IP == oldHost {
+			continue
+		}
+		newHost := d.IP
+		if port != "" && port != "443" {
+			newHost = net.JoinHostPort(d.IP, port)
+		}
+		newURL := "https://" + newHost
+		// Verify pinned TLS fingerprint + API auth BEFORE persisting new ServerURL!
+		if _, _, _, verr := apiInfo(newURL, token, pinnedFP); verr != nil {
+			addLog("-", "WARN", newURL, fmt.Sprintf("Candidato MAC (%s) rechazado por verificación TLS: %s", wantMAC, verr.Error()))
+			continue
+		}
+		cfgMu.Lock()
+		appCfg.ServerURL = newURL
+		mergeKnownNASLocked([]finderlib.NASDevice{d})
+		_ = saveClientConfigLocked()
+		cfgMu.Unlock()
+		addLog("-", "INFO", newURL, fmt.Sprintf("IP del NAS actualizada automáticamente por MAC (%s): %s -> %s", wantMAC, oldHost, d.IP))
+		return newURL, true
+	}
+	return "", false
+}
+
+func mergeKnownNASLocked(devs []finderlib.NASDevice) {
+	now := time.Now().Format("2006-01-02 15:04")
+	byKey := map[string]int{}
+	for i, k := range appCfg.KnownNAS {
+		key := strings.ToLower(strings.TrimSpace(k.MAC))
+		if key == "" {
+			key = strings.TrimSpace(k.IP)
+		}
+		if key != "" {
+			byKey[key] = i
+		}
+	}
+	for _, d := range devs {
+		mac := ""
+		if nm, _, err := finderlib.NormalizeMAC(d.MAC); err == nil {
+			mac = nm
+		}
+		key := mac
+		if key == "" {
+			key = strings.TrimSpace(d.IP)
+		}
+		if key == "" {
+			continue
+		}
+		ver := d.FullVersion
+		if ver == "" {
+			ver = d.Version
+		}
+		entry := KnownNAS{
+			Hostname: d.Hostname,
+			IP:       d.IP,
+			MAC:      mac,
+			Model:    d.Model,
+			Platform: d.Platform,
+			Arch:     d.Arch,
+			Version:  ver,
+			LastSeen: now,
+		}
+		if idx, ok := byKey[key]; ok {
+			if entry.MAC == "" {
+				entry.MAC = appCfg.KnownNAS[idx].MAC
+			}
+			if entry.Hostname == "" {
+				entry.Hostname = appCfg.KnownNAS[idx].Hostname
+			}
+			appCfg.KnownNAS[idx] = entry
+		} else {
+			byKey[key] = len(appCfg.KnownNAS)
+			appCfg.KnownNAS = append(appCfg.KnownNAS, entry)
+		}
+	}
+	if len(appCfg.KnownNAS) > 32 {
+		appCfg.KnownNAS = appCfg.KnownNAS[len(appCfg.KnownNAS)-32:]
+	}
+}
+
 func syncAllPairs() {
 	if !syncMu.TryLock() {
 		return
@@ -681,6 +813,7 @@ func syncAllPairs() {
 	cfgMu.Unlock()
 
 	hadErr := false
+	relocated := false
 	defer func() {
 		cfgMu.Lock()
 		if !syncPaused {
@@ -695,7 +828,12 @@ func syncAllPairs() {
 	}()
 
 	if needUpdCheck {
-		_, _, _, _ = apiInfo(cfg.ServerURL, cfg.Token, cfg.Fingerprint)
+		if _, _, _, err := apiInfo(cfg.ServerURL, cfg.Token, cfg.Fingerprint); err != nil && isNetworkRelocateErr(err) && cfg.ServerMAC != "" && !relocated {
+			relocated = true
+			if newURL, ok := relocateServerByMAC(cfg.ServerURL, cfg.ServerMAC, cfg.Token, cfg.Fingerprint); ok {
+				cfg.ServerURL = newURL
+			}
+		}
 	}
 
 	baseURL, err := normalizeServerURL(cfg.ServerURL)
@@ -727,6 +865,14 @@ func syncAllPairs() {
 			continue
 		}
 		remRaw, err := fetchRemoteManifest(hc, baseURL, cfg.Token, pair.FolderID)
+		if err != nil && isNetworkRelocateErr(err) && cfg.ServerMAC != "" && !relocated {
+			relocated = true
+			if newURL, ok := relocateServerByMAC(cfg.ServerURL, cfg.ServerMAC, cfg.Token, cfg.Fingerprint); ok {
+				cfg.ServerURL = newURL
+				baseURL = newURL
+				remRaw, err = fetchRemoteManifest(hc, baseURL, cfg.Token, pair.FolderID)
+			}
+		}
 		if err != nil {
 			hadErr = true
 			addLog(pair.FolderName, "ERROR", pair.FolderName, err.Error())

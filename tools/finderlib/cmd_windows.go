@@ -39,12 +39,16 @@ var (
 	pFindWindowW             = u32.NewProc("FindWindowW")
 	pPostMessageW            = u32.NewProc("PostMessageW")
 
-	enumMu     sync.Mutex
-	enumOnce   sync.Once
-	enumCb     uintptr
-	enumTarget string
-	enumFound  bool
+	enumMu      sync.Mutex
+	enumOnce    sync.Once
+	enumCb      uintptr
+	enumCloseCb uintptr
+	enumTarget  string
+	enumFound   bool
+	enumClosed  int
 )
+
+const wmCloseMsg = 0x0010
 
 // EnsureSingleInstance creates a named Windows mutex and returns true only for the first instance.
 func EnsureSingleInstance(mutexName string) bool {
@@ -113,6 +117,42 @@ func FocusWindowByTitle(substr string) bool {
 	enumFound = false
 	pEnumWindows.Call(enumCb, 0)
 	return enumFound
+}
+
+var enumCloseOnce sync.Once
+
+// CloseWindowByTitle posts WM_CLOSE to all visible top-level windows whose title contains substr.
+func CloseWindowByTitle(substr string) int {
+	if strings.TrimSpace(substr) == "" {
+		return 0
+	}
+	enumMu.Lock()
+	defer enumMu.Unlock()
+
+	enumCloseOnce.Do(func() {
+		enumCloseCb = syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
+			vis, _, _ := pIsWindowVisible.Call(hwnd)
+			if vis == 0 {
+				return 1
+			}
+			var buf [256]uint16
+			n, _, _ := pGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+			if n == 0 {
+				return 1
+			}
+			title := syscall.UTF16ToString(buf[:n])
+			if strings.Contains(strings.ToLower(title), enumTarget) {
+				pPostMessageW.Call(hwnd, wmCloseMsg, 0, 0)
+				enumClosed++
+			}
+			return 1
+		})
+	})
+
+	enumTarget = strings.ToLower(substr)
+	enumClosed = 0
+	pEnumWindows.Call(enumCloseCb, 0)
+	return enumClosed
 }
 
 // SignalTrayWindow sends an asynchronous message to a hidden tray window identified by its Win32 class name.

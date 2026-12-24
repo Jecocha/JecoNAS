@@ -130,7 +130,7 @@ const finderHTML = `<!DOCTYPE html>
     <div class="brand">
       <svg width="32" height="32" viewBox="0 0 64 64"><rect x="4" y="8" width="56" height="48" rx="8" fill="#0f172a" stroke="#0ea5e9" stroke-width="3"/><rect x="11" y="16" width="8" height="30" rx="2" fill="#1e293b" stroke="#334155" stroke-width="1.5"/><rect x="22" y="16" width="8" height="30" rx="2" fill="#1e293b" stroke="#334155" stroke-width="1.5"/><rect x="33" y="16" width="8" height="30" rx="2" fill="#1e293b" stroke="#334155" stroke-width="1.5"/><rect x="44" y="16" width="9" height="30" rx="2" fill="#1e293b" stroke="#334155" stroke-width="1.5"/><circle cx="15" cy="50.5" r="2.5" fill="#22c55e"/></svg>
       <div>
-        <h1>JecoNAS Finder</h1>
+        <h1>JecoNAS Finder <span style="font-size:11px;color:#94a3b8;font-weight:400">v2.1.0</span></h1>
         <div class="sub">Descubridor instantáneo de red local (UDP 57750 + mDNS)</div>
       </div>
     </div>
@@ -168,7 +168,7 @@ async function scan(){
   b.disabled=true; b.innerText='Buscando...';
   st.innerText='Enviando broadcast en tu red local...';
   try{
-    const r=await apiFetch('/api/scan');
+    const r=await apiFetch('/api/scan?force=1');
     if(!r.ok) throw new Error(await r.text() || ('HTTP '+r.status));
     const devs=await r.json();
     const tb=document.getElementById('rows');
@@ -194,6 +194,7 @@ async function scan(){
           '<button type="button" class="btn prim" data-act="panel" data-url="'+esc(webUrl)+'">🌐 Abrir Panel</button>'+
           '<button type="button" class="btn" data-act="ping" data-ip="'+esc(d.ip)+'" data-host="'+esc(d.hostname||'jeconas')+'" data-hp="'+hp+'" data-htp="'+htp+'" data-url="'+esc(webUrl)+'">📡 Ping</button>'+
           smbBtn+
+          (d.mac?'<button type="button" class="btn" data-act="wol" data-mac="'+esc(d.mac)+'">⚡ WoL</button>':'')+
           '<button type="button" class="btn" data-act="copy" data-ip="'+esc(d.ip)+'">📋 Copiar IP</button>'+
         '</td></tr>';
     }).join('');
@@ -288,12 +289,21 @@ async function openSMB(ip){
     if(!r.ok) document.getElementById('st').innerText='Error abriendo carpeta SMB (HTTP '+r.status+')';
   }catch(e){document.getElementById('st').innerText='Error abriendo carpeta SMB: '+e.message;}
 }
+async function sendWoL(mac){
+  if(!mac) return;
+  try{
+    const r=await apiFetch('/api/wol?mac='+encodeURIComponent(mac),{method:'POST'});
+    if(!r.ok) document.getElementById('st').innerText='Error WoL (HTTP '+r.status+')';
+    else document.getElementById('st').innerText='⚡ Paquete Wake-on-LAN enviado a '+mac;
+  }catch(e){document.getElementById('st').innerText='Error WoL: '+e.message;}
+}
 document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-act]');
   if(!b) return;
   const act=b.dataset.act;
   if(act==='panel') openPanel(b.dataset.url||'');
   else if(act==='smb') openSMB(b.dataset.ip||'');
+  else if(act==='wol') sendWoL(b.dataset.mac||'');
   else if(act==='copy') copyIP(b.dataset.ip||'');
   else if(act==='ping') startPing(b.dataset.ip||'', b.dataset.host||'jeconas', Number(b.dataset.hp||0), Number(b.dataset.htp||80), b.dataset.url||'');
 });
@@ -387,10 +397,27 @@ func runGUI() error {
 			return
 		}
 		lastPing.Store(time.Now().Unix())
+		force := r.URL.Query().Get("force") == "1"
 		devs := discoverAll(1100 * time.Millisecond)
-		finderlib.AnnotateLatestVersion(devs)
+		finderlib.AnnotateLatestVersionForce(devs, force)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(devs)
+	})
+	mux.HandleFunc("POST /api/wol", func(w http.ResponseWriter, r *http.Request) {
+		if !checkCSRF(w, r) {
+			return
+		}
+		lastPing.Store(time.Now().Unix())
+		nm, _, err := finderlib.NormalizeMAC(r.URL.Query().Get("mac"))
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if err := finderlib.SendWakeOnLAN(nm); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		w.WriteHeader(204)
 	})
 	mux.HandleFunc("GET /api/host-ping", func(w http.ResponseWriter, r *http.Request) {
 		if !checkCSRF(w, r) {

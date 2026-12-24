@@ -21,6 +21,11 @@ func FocusWindowByTitle(_ string) bool {
 	return false
 }
 
+// CloseWindowByTitle is a no-op outside Windows.
+func CloseWindowByTitle(_ string) int {
+	return 0
+}
+
 // SignalTrayWindow is a no-op outside Windows.
 func SignalTrayWindow(_ string, _ uint32) bool {
 	return false
